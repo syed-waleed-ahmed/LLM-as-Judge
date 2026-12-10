@@ -385,7 +385,7 @@ curl -s http://127.0.0.1:8000/api/v1/evaluate/pairwise \
 | `POST /api/v1/jobs`, `GET /api/v1/jobs/{id}[/rows]`, `DELETE /api/v1/jobs/{id}` | Background dataset jobs (bounded queue, cancellable, idempotent with `Idempotency-Key`) |
 | `POST /api/v1/datasets/validate` | Validate rows or CSV/JSONL/JSON/YAML content |
 | `GET /api/v1/benchmarks`, `POST /api/v1/benchmarks/{name}/jobs` | Bundled sample benchmarks |
-| `GET /api/v1/experiments`, `/runs`, `/runs/{id}[/rows]`, `/runs/compare` | Experiment history and regression checks |
+| `GET /api/v1/experiments[/{name}]`, `/runs`, `/runs/{id}[/rows]`, `/runs/{id}/report`, `/runs/compare` | Experiment history, Markdown run reports and regression checks |
 | `GET /api/v1/system/status`, `/providers`, `/criteria`, `/statistics`, `GET /health` | Service information |
 
 Protections, all configurable:
@@ -742,6 +742,7 @@ and the design principles.
 ```text
 src/llm_judge/           # Installable package (src layout)
 ├─ config.py             # Typed settings (pydantic-settings); no import-time crash
+├─ exceptions.py         # LLMJudgeError hierarchy (configuration, provider, parsing, validation)
 ├─ models.py             # Criterion / CriterionScore / JudgeResult (validated)
 ├─ criteria.py           # Built-in criteria presets + resolver
 ├─ prompts.py            # Versioned, injection-resistant prompt construction
@@ -769,6 +770,8 @@ src/llm_judge/           # Installable package (src layout)
    ├─ base.py            #   LLMProvider protocol, health, usage counters
    ├─ registry.py        #   Name -> provider factory, plugin discovery
    ├─ fallback.py        #   Opt-in fallback chain, recorded on every result
+   ├─ quota.py           #   Call budgets that refuse requests once exhausted
+   ├─ embeddings.py      #   Optional embeddings for semantic similarity
    ├─ groq_provider.py   #   Groq (default cloud judge)
    ├─ ollama_provider.py #   Local models via Ollama
    ├─ openai_compatible.py # Any /chat/completions endpoint

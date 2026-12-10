@@ -6,6 +6,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- The package classifiers list Python 3.14, which the CI matrix already tests
+  (3.11 to 3.14), so the PyPI page no longer understates support.
+
 ## [2.4.0] - 2026-11-11
 
 Security hardening, a working PyPI page, and Supabase verified live.

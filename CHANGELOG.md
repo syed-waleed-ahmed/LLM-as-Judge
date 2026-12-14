@@ -12,6 +12,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `CLAUDE.md`, a guide for AI coding agents: setup, commands, an architecture
   map and the conventions that are easy to miss.
+- Test coverage is reported to Codecov on every CI run (#21).
 
 ### Fixed
 
@@ -20,6 +21,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `DEPLOYMENT.md`: the smoke test looks for the demo limits on the **Settings**
   page, where they are shown, not on About, and the browser check no longer quotes
   a stale number of checks.
+- The README matches the code: the REST API table lists the experiment and
+  report routes, and the package tree includes `exceptions.py`,
+  `providers/quota.py` and `providers/embeddings.py` (#17, #19). `.env.example`
+  lists `JUDGE_TEST_POSTGRES_URL`, which the PostgreSQL store tests read.
 
 ### Security
 

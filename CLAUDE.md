@@ -14,9 +14,9 @@ at $0: Groq free tier, local Ollama, or the offline `mock` provider.
 
 ## Environment
 
-Python 3.11 virtualenv in `.venv/`, made with uv:
+Python 3.12 virtualenv in `.venv/`, made with uv:
 
-    uv venv --seed --python 3.11 .venv
+    uv venv --seed --python 3.12 .venv
     uv pip install --python .venv/Scripts/python.exe -r requirements-dev.txt
 
 (requirements-dev.txt is an editable install with the ui and dev extras.) Run tools through the venv, not a global

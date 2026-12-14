@@ -6,10 +6,26 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `CLAUDE.md`, a guide for AI coding agents: setup, commands, an architecture
+  map and the conventions that are easy to miss.
+
 ### Fixed
 
 - The package classifiers list Python 3.14, which the CI matrix already tests
   (3.11 to 3.14), so the PyPI page no longer understates support.
+
+- `DEPLOYMENT.md`: the smoke test looks for the demo limits on the **Settings**
+  page, where they are shown, not on About, and the browser check no longer quotes
+  a stale number of checks.
+
+### Security
+
+- Every workflow pins its actions to full commit SHAs, with a version comment
+  that Dependabot updates, and `actions/checkout` no longer leaves the job token
+  in the local git config (`persist-credentials: false`). `.gitignore` also covers
+  `.env.*` files other than `.env.example`.
 
 ## [2.4.0] - 2026-11-11
 

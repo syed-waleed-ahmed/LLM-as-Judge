@@ -96,7 +96,7 @@ exercises the demo quota until it is exhausted, and fails on any Streamlit
 exception or browser console error. See the script's docstring for setup. It
 was run against a fresh clone installed only from `requirements.txt`, with
 configuration from `.streamlit/secrets.toml` exactly as on Community Cloud,
-and all 48 checks passed.
+and every check passed.
 
 ### Smoke test after deploying
 
@@ -110,7 +110,7 @@ and all 48 checks passed.
    "Mock judge (not an LLM)" badge.
 4. **Benchmarks:** run `safety`. **Experiments:** run it a second time and
    compare the two runs. The verdict is usually "No significant change".
-5. **About** lists the demo limits that are in effect.
+5. **Settings** lists the demo limits that are in effect.
 
 ## 2. Running the dashboard locally
 

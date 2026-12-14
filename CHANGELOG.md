@@ -6,6 +6,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.4.1] - 2026-12-14
+
 ### Added
 
 - `CLAUDE.md`, a guide for AI coding agents: setup, commands, an architecture
@@ -15,7 +17,6 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The package classifiers list Python 3.14, which the CI matrix already tests
   (3.11 to 3.14), so the PyPI page no longer understates support.
-
 - `DEPLOYMENT.md`: the smoke test looks for the demo limits on the **Settings**
   page, where they are shown, not on About, and the browser check no longer quotes
   a stale number of checks.
@@ -681,7 +682,8 @@ of scripts into an installable, tested, and documented framework.
 - Legacy flat modules (`config.py`, `judge.py`, `prompts.py`) superseded by the
   package.
 
-[Unreleased]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.4.0...HEAD
+[Unreleased]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.4.1...HEAD
+[2.4.1]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.4.0...v2.4.1
 [2.4.0]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.1.0...v2.2.0

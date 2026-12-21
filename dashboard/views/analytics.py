@@ -32,6 +32,7 @@ if not runs:
         "experiment', and the analysis appears here.",
         icon=":material/insights:",
     )
+    st.page_link("dashboard/views/benchmarks.py", label="Run a benchmark", icon=":material/speed:")
     st.stop()
 
 # --- scope -----------------------------------------------------------------------------

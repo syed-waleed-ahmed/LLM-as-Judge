@@ -1,0 +1,156 @@
+"""The dashboard theme: fonts served by the app, readable colors, charts in step with the theme.
+
+The theme lives in ``.streamlit/config.toml`` and the chart colors in
+``dashboard/charts.py``. These tests compute WCAG 2 contrast for every color
+pair a visitor reads, so a palette change can't quietly drop below the floor.
+"""
+
+from __future__ import annotations
+
+import tomllib
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+CONFIG = tomllib.loads((ROOT / ".streamlit" / "config.toml").read_text(encoding="utf-8"))
+THEME = CONFIG["theme"]
+MODES = ("light", "dark")
+
+
+def _luminance(color: str) -> float:
+    value = color.lstrip("#")
+    channels = [int(value[i : i + 2], 16) / 255 for i in (0, 2, 4)]
+    r, g, b = (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def _blend(color: str, surface: str, alpha: float) -> str:
+    """``color`` drawn at ``alpha`` opacity over ``surface``, as an opaque hex color."""
+    top, bottom = color.lstrip("#"), surface.lstrip("#")
+    mixed = (
+        round(int(top[i : i + 2], 16) * alpha + int(bottom[i : i + 2], 16) * (1 - alpha))
+        for i in (0, 2, 4)
+    )
+    return "#" + "".join(f"{v:02x}" for v in mixed)
+
+
+def contrast(first: str, second: str) -> float:
+    high, low = sorted((_luminance(first), _luminance(second)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+def test_contrast_matches_known_values():
+    assert contrast("#000000", "#ffffff") == pytest.approx(21.0)
+    assert contrast("#777777", "#ffffff") == pytest.approx(4.48, abs=0.01)
+
+
+def test_fonts_are_served_by_the_app():
+    assert CONFIG["server"]["enableStaticServing"] is True
+    faces = THEME["fontFaces"]
+    assert faces, "the theme names its fonts"
+    for face in faces:
+        url = face["url"]
+        assert url.startswith("app/static/"), f"{url} must be served by the app itself"
+        assert (ROOT / "static" / url.removeprefix("app/static/")).is_file(), url
+    families = {face["family"] for face in faces}
+    for key in ("font", "headingFont"):
+        assert THEME[key].split(",")[0].strip() in families
+
+
+def test_font_licenses_ship_with_the_fonts():
+    fonts = ROOT / "static" / "fonts"
+    assert sorted(p.name for p in fonts.glob("OFL-*.txt")) == [
+        "OFL-PublicSans.txt",
+        "OFL-ZillaSlab.txt",
+    ]
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_text_and_controls_are_readable(mode):
+    colors = THEME[mode]
+    sidebar = colors["sidebar"]["backgroundColor"]
+    surfaces = (colors["backgroundColor"], colors["secondaryBackgroundColor"], sidebar)
+    for surface in surfaces:
+        assert contrast(colors["textColor"], surface) >= 7, surface
+        assert contrast(colors["linkColor"], surface) >= 4.5, surface
+        # Captions are the text color at 60% opacity.
+        assert contrast(_blend(colors["textColor"], surface, 0.6), surface) >= 4.5, surface
+    # Control borders and the primary color (focus rings, toggles, sliders) on the page.
+    for surface in (colors["backgroundColor"], sidebar):
+        assert contrast(colors["borderColor"], surface) >= 3, surface
+        assert contrast(colors["primaryColor"], surface) >= 3, surface
+    # Button and chip labels are white on the primary color.
+    assert contrast("#ffffff", colors["primaryColor"]) >= 4.5
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("hue", ["blue", "orange", "yellow", "red", "green", "gray"])
+def test_alert_and_badge_text_is_readable(mode, hue):
+    colors = THEME[mode]
+    assert contrast(colors[f"{hue}TextColor"], colors[f"{hue}BackgroundColor"]) >= 4.5
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_charts_follow_the_theme(mode):
+    pytest.importorskip("plotly")
+    from dashboard import charts
+
+    chart = charts.theme_for(mode)
+    colors = THEME[mode]
+    page = colors["backgroundColor"]
+    # Winner badges use the theme's blue and orange; the charts draw A and B in the same inks.
+    assert chart.series_a.lower() == colors["blueColor"].lower()
+    assert chart.series_b.lower() == colors["orangeColor"].lower()
+    assert chart.ruling.lower() == colors["primaryColor"].lower()
+    for text in (chart.text_primary, chart.text_secondary):
+        assert contrast(text, page) >= 4.5
+    for mark in (chart.series_a, chart.series_b, chart.negative, chart.neutral, chart.ruling):
+        assert contrast(mark, page) >= 3, mark
+
+
+def test_ruling_line_draws_the_verdict_against_its_band():
+    pytest.importorskip("plotly")
+    from dashboard import charts
+
+    fig = charts.ruling_line(
+        1.4,
+        band=0.05,
+        extent=1.0,
+        theme=charts.LIGHT,
+        left_label="B scored 0.10",
+        right_label="A scored 0.90",
+        band_label="Tie within ±0.05",
+        value_label="A by 1.40",
+        interval=(-2.0, 0.5),
+        marks=[("Original order", 0.3)],
+    )
+    band = next(s for s in fig.layout.shapes if s.type == "rect")
+    assert (band.x0, band.x1) == (-0.05, 0.05)
+    interval = next(s for s in fig.layout.shapes if s.type == "line" and s.line.width == 4)
+    assert (interval.x0, interval.x1) == (-1.0, 0.5)  # clamped to the axis
+    assert [trace.x[0] for trace in fig.data] == [1.0, 0.3]  # the verdict, then the mark
+    texts = {a.text for a in fig.layout.annotations}
+    assert {"<b>A by 1.40</b>", "B scored 0.10", "A scored 0.90", "Tie within ±0.05"} <= texts
+    with pytest.raises(ValueError):
+        charts.ruling_line(
+            0.0,
+            band=0.0,
+            extent=0.0,
+            theme=charts.LIGHT,
+            left_label="",
+            right_label="",
+            band_label="",
+            value_label="",
+        )
+
+
+def test_nice_extent_rounds_up_to_a_round_half_width():
+    pytest.importorskip("plotly")
+    from dashboard import charts
+
+    assert charts.nice_extent(0.01) == 0.05
+    assert charts.nice_extent(0.08, None) == 0.1
+    assert charts.nice_extent(-0.3, 0.1) == 0.5
+    assert charts.nice_extent(1.5) == 2.0
+    assert charts.nice_extent() == 0.05

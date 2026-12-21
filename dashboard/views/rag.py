@@ -86,7 +86,7 @@ if st.button("Evaluate", type="primary", key="rag:run"):
                 help="Reference statements covered by the contexts (needs a reference)",
             )
             render_warnings(result.warnings)
-            st.markdown("**Claims in the answer**")
+            st.markdown("#### Claims in the answer")
             st.dataframe(
                 [
                     {
@@ -98,7 +98,7 @@ if st.button("Evaluate", type="primary", key="rag:run"):
                 ],
                 hide_index=True,
             )
-            st.markdown("**Retrieved contexts**")
+            st.markdown("#### Retrieved contexts")
             st.dataframe(
                 [
                     {

@@ -4,7 +4,16 @@ from __future__ import annotations
 
 import streamlit as st
 
-from dashboard.common import app_settings, current_judge, experiment_store, judge_mode, run_safely
+from dashboard import charts
+from dashboard.common import (
+    app_settings,
+    chart_theme,
+    current_judge,
+    experiment_store,
+    judge_mode,
+    run_safely,
+    session_settings,
+)
 from llm_judge.reliability import judge_agreement, measure_consistency
 
 settings = app_settings()
@@ -64,9 +73,30 @@ with consistency_tab:
             c2.metric("Modal verdict", report.modal_winner or "-")
             c3.metric("Successful samples", f"{report.succeeded}/{report.samples}")
             if report.mean is not None:
+                tie = session_settings().tie_margin
+                st.plotly_chart(
+                    charts.ruling_line(
+                        report.mean,
+                        band=tie,
+                        extent=1.0,
+                        theme=chart_theme(),
+                        left_label="B preferred",
+                        right_label="A preferred",
+                        band_label=f"Tie within ±{tie:g}",
+                        value_label=f"{report.mean:+.2f}",
+                        interval=(
+                            (report.ci_low, report.ci_high)
+                            if report.ci_low is not None and report.ci_high is not None
+                            else None
+                        ),
+                    ),
+                    key="rel:ruling",
+                    config=charts.CHART_CONFIG,
+                )
                 st.caption(
-                    f"Score margin (A - B): mean {report.mean:+.3f}, sd {report.std:.3f}, "
-                    f"95% bootstrap CI [{report.ci_low:+.3f}, {report.ci_high:+.3f}]."
+                    f"Score margin (A - B) over the samples: mean {report.mean:+.3f}, sd "
+                    f"{report.std:.3f}, 95% bootstrap CI [{report.ci_low:+.3f}, "
+                    f"{report.ci_high:+.3f}]. The diamond is the mean and the bar the interval."
                 )
             st.dataframe(
                 [{"verdict": k, "samples": v} for k, v in report.winner_counts.items()],
@@ -84,7 +114,13 @@ with agreement_tab:
     )
     runs = experiment_store().list_runs(limit=200)
     if len(runs) < 2:
-        st.info("Record at least two runs (e.g. on the Benchmarks page) to compare judges.")
+        st.info(
+            "Record at least two runs (e.g. on the Benchmarks page) to compare judges.",
+            icon=":material/history:",
+        )
+        st.page_link(
+            "dashboard/views/benchmarks.py", label="Run a benchmark", icon=":material/speed:"
+        )
     else:
         labels = {r.id: f"{r.name} [{r.kind}] {r.judge_provider}/{r.judge_model}" for r in runs}
         left, right = st.columns(2)

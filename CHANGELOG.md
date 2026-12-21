@@ -8,6 +8,27 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The dashboard has its own look. Oxblood marks the judge (the primary action, a
+  live judge's name and each verdict), while Output A and Output B get two
+  colours of equal weight, ink blue and umber, so neither side looks favoured.
+  Light and dark themes are both defined in `.streamlit/config.toml`, and
+  `tests/test_theme.py` checks the contrast of every text, border and chart
+  colour in both.
+- Verdicts are drawn on a ruling line: a pairwise result shows where the margin
+  between A and B falls against the tie band (with the margin in each order when
+  position-bias mitigation is on), an experiment comparison shows the mean
+  change and its confidence interval against the minimum effect, and the
+  consistency check shows the mean margin and its interval. The score-margin
+  histogram on Analytics shades the same tie band.
+- Results read more clearly: each criterion shows who won it as a badge in that
+  output's colour, pointwise scores show their scale ("7 of 10"), reliability
+  warnings carry a flag icon, and empty Experiments, Analytics and Reliability
+  pages link to Benchmarks.
+- The dashboard serves its fonts itself, Public Sans for text and Zilla Slab for
+  headings (SIL Open Font License, `static/fonts/`), through Streamlit's static
+  file serving; the Docker image copies them. The documentation site uses the
+  same colours and fonts, also served from the site, so it no longer loads
+  Roboto from Google Fonts.
 - The local development setup uses Python 3.12, the version CI
   and the Docker image run.
 - `.gitignore` also covers private keys and certificates, machine-local

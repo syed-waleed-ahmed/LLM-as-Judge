@@ -144,17 +144,21 @@ def judge_mode() -> str:
     return str(st.session_state.get("judge_mode", "mock"))
 
 
-def current_judge(*, mitigate: bool | None = None, temperature: float | None = None) -> Judge:
-    """The judge for this session, with demo safeguards applied when enabled."""
+def session_settings() -> Settings:
+    """The settings with this session's choices from the Settings page applied."""
     settings = app_settings()
-    # Per-session choices from the Settings page; an explicit argument still wins.
     overrides = {
         name: st.session_state[f"set:{name}"]
         for name in SESSION_SETTINGS
         if st.session_state.get(f"set:{name}") is not None
     }
-    if overrides:
-        settings = settings.model_copy(update=overrides)
+    return settings.model_copy(update=overrides) if overrides else settings
+
+
+def current_judge(*, mitigate: bool | None = None, temperature: float | None = None) -> Judge:
+    """The judge for this session, with demo safeguards applied when enabled."""
+    # Per-session choices from the Settings page; an explicit argument still wins.
+    settings = session_settings()
     if temperature is not None:
         settings = settings.model_copy(update={"temperature": temperature})
     if mitigate is None:
@@ -265,10 +269,11 @@ def render_judge_badge(metadata: dict[str, Any]) -> None:
         return
     provider, model = judge.get("provider"), judge.get("model")
     if provider == "mock":
-        st.badge("Mock judge (not an LLM)", icon=":material/science:", color="orange")
+        st.badge("Mock judge (not an LLM)", icon=":material/science:", color="yellow")
         st.caption(MOCK_NOTICE)
     else:
-        st.badge(f"{provider} · {model}", icon=":material/gavel:", color="blue")
+        # The judge's name is written in the judge's ink, the theme's primary color.
+        st.badge(f"Judged by {provider}/{model}", icon=":material/gavel:", color="primary")
     if metadata.get("instructions"):
         if provider == "mock":
             st.caption("The mock judge ignores instructions; they apply to live judges only.")
@@ -339,10 +344,10 @@ def instructions_input(key: str) -> str | None:
 
 
 def render_warnings(warnings: Sequence[EvaluationWarning]) -> None:
+    """Reliability flags, shown beside the scores (they never change them)."""
     for warning in warnings:
-        st.warning(
-            f"**{warning.code.replace('_', ' ')}**: {warning.message}", icon=":material/info:"
-        )
+        title = warning.code.replace("_", " ").capitalize()
+        st.warning(f"**{title}.** {warning.message}", icon=":material/flag:")
 
 
 def _download(label: str, payload: Any, file_name: str, key: str) -> None:
@@ -357,22 +362,87 @@ def _download(label: str, payload: Any, file_name: str, key: str) -> None:
     )
 
 
-def render_pairwise(result: JudgeResult, criteria: Sequence[Criterion], key: str) -> None:
-    render_judge_badge(result.metadata)
+#: Badge color per criterion winner: the colors of Output A and Output B in the charts.
+_WINNER_BADGE = {
+    Winner.A: ":blue-badge[A wins]",
+    Winner.B: ":orange-badge[B wins]",
+    Winner.TIE: ":gray-badge[Tie]",
+}
+
+
+def _order_margins(metadata: dict[str, Any]) -> list[tuple[str, float]]:
+    """A minus B in each order, when position-bias mitigation judged both."""
+    runs = metadata.get("runs")
+    if not isinstance(runs, dict):
+        return []
+    margins = []
+    for order, name in (("original", "In the original order"), ("swapped", "With A and B swapped")):
+        run = runs.get(order)
+        if not isinstance(run, dict):
+            continue
+        a, b = run.get("overall_score_a"), run.get("overall_score_b")
+        if isinstance(a, int | float) and isinstance(b, int | float):
+            margins.append((name, float(a) - float(b)))
+    return margins
+
+
+def render_verdict(result: JudgeResult) -> None:
+    """The overall verdict, drawn on a ruling line between the two outputs."""
     verdict = {
         Winner.A: "Output A is preferred overall.",
         Winner.B: "Output B is preferred overall.",
         Winner.TIE: "The judge calls it a tie overall.",
     }[result.overall_winner]
     st.subheader(verdict)
+    a, b = result.overall_score_a, result.overall_score_b
+    latency = result.metadata.get("latency_seconds")
+    if a is None or b is None:
+        return
+    margin = a - b
+    tie = session_settings().tie_margin
+    marks = _order_margins(result.metadata)
+    st.plotly_chart(
+        charts.ruling_line(
+            margin,
+            band=tie,
+            extent=1.0,
+            theme=chart_theme(),
+            left_label=f"B scored {b:.2f}",
+            right_label=f"A scored {a:.2f}",
+            band_label=f"Tie within ±{tie:g}",
+            value_label={
+                Winner.A: f"A by {margin:.2f}",
+                Winner.B: f"B by {-margin:.2f}",
+                Winner.TIE: f"{abs(margin):.2f} apart",
+            }[result.overall_winner],
+            marks=marks,
+        ),
+        key=f"verdict:{id(result)}",
+        config=charts.CHART_CONFIG,
+    )
+    notes = [
+        f"Overall scores are weighted means on a 0-1 scale; A minus B is {margin:+.2f}, and "
+        f"a difference within {tie:g} counts as a tie."
+    ]
+    if marks:
+        notes.append(
+            "The rings are the margin in each order: "
+            + " and ".join(f"{value:+.2f} {name[0].lower()}{name[1:]}" for name, value in marks)
+            + "."
+        )
+    if isinstance(latency, int | float):
+        notes.append(f"Judged in {latency:g} s.")
+    st.caption(" ".join(notes))
+
+
+def render_pairwise(result: JudgeResult, criteria: Sequence[Criterion], key: str) -> None:
+    render_judge_badge(result.metadata)
+    render_verdict(result)
     if result.overall_comment:
         st.write(result.overall_comment)
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Overall score A", f"{result.overall_score_a:.2f}")
-    c2.metric("Overall score B", f"{result.overall_score_b:.2f}")
-    c3.metric("Latency", f"{result.metadata.get('latency_seconds', 0)} s")
     render_warnings(result.warnings)
 
+    st.markdown("#### By criterion")
     scales = {(c.scale_min, c.scale_max) for c in criteria}
     by_name = {c.name: c for c in criteria}
     names = [s.criterion for s in result.criteria]
@@ -390,21 +460,29 @@ def render_pairwise(result: JudgeResult, criteria: Sequence[Criterion], key: str
         config=charts.CHART_CONFIG,
     )
     for score in result.criteria:
-        with st.container(border=True):
-            st.markdown(f"**{score.criterion}**: winner `{score.winner.value}`")
-            left, right = st.columns(2)
-            left.markdown(f"**A: {score.output_a_score:g}** · {score.output_a_explanation or '-'}")
-            right.markdown(f"**B: {score.output_b_score:g}** · {score.output_b_explanation or '-'}")
+        st.markdown(f"**{score.criterion}** {_WINNER_BADGE[score.winner]}")
+        left, right = st.columns(2)
+        for column, side, value, why in (
+            (left, "A", score.output_a_score, score.output_a_explanation),
+            (right, "B", score.output_b_score, score.output_b_explanation),
+        ):
+            column.markdown(f"**{side} scored {value:g}**  \n{why or 'No explanation.'}")
     _download("Download JSON", result.model_dump(mode="json"), "judgment.json", f"{key}:dl")
 
 
-def render_pointwise(result: PointwiseResult, key: str) -> None:
+def render_pointwise(result: PointwiseResult, key: str, criteria: Sequence[Criterion] = ()) -> None:
+    """A graded output. Pass the criteria to show each score against its scale."""
     render_judge_badge(result.metadata)
     title = "Reference grading" if result.mode == "reference" else "Pointwise grading"
     st.subheader(f"{title}: {result.overall_score:.2f} overall")
+    tops = {c.name: c.scale_max for c in criteria}
     columns = st.columns(max(1, len(result.criteria)))
     for column, score in zip(columns, result.criteria, strict=True):
-        column.metric(score.criterion, f"{score.score:g}")
+        top = tops.get(score.criterion)
+        column.metric(
+            score.criterion,
+            f"{score.score:g} of {top:g}" if top is not None else f"{score.score:g}",
+        )
     if result.feedback:
         st.info(result.feedback, icon=":material/lightbulb:")
     if result.mode == "reference":
@@ -429,8 +507,11 @@ def render_pointwise(result: PointwiseResult, key: str) -> None:
                 f"exact match {'yes' if m.exact_match else 'no'}{semantic}."
             )
     render_warnings(result.warnings)
+    st.markdown("#### By criterion")
     for score in result.criteria:
-        st.markdown(f"**{score.criterion} ({score.score:g})**: {score.explanation or '-'}")
+        st.markdown(
+            f"**{score.criterion}, {score.score:g}**  \n{score.explanation or 'No explanation.'}"
+        )
     _download("Download JSON", result.model_dump(mode="json"), "grade.json", f"{key}:dl")
 
 
@@ -478,12 +559,12 @@ def render_summary(summary: DatasetSummary, key: str) -> None:
         c3.metric("Mean overall score", f"{summary.mean_overall_score:.3f}")
     if summary.mean_token_f1 is not None:
         st.caption(
-            f"Mean token F1 vs reference: {summary.mean_token_f1:.3f} · rows with unsupported "
-            f"claims: {summary.rows_with_unsupported_claims}"
+            f"Mean token F1 against the reference: {summary.mean_token_f1:.3f}. Rows with "
+            f"unsupported claims: {summary.rows_with_unsupported_claims}."
         )
     if summary.models:
         pairwise = summary.kind == "pairwise"
-        st.markdown("**By model**")
+        st.markdown("#### By model")
         st.plotly_chart(
             charts.ranked_bars(
                 [m.model for m in summary.models],

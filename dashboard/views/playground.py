@@ -113,7 +113,7 @@ with pointwise_tab:
                     )
                 )
             if graded:
-                render_pointwise(graded, key="pt")
+                render_pointwise(graded, key="pt", criteria=criteria)
 
 with reference_tab:
     st.pills(
@@ -143,7 +143,7 @@ with reference_tab:
                     )
                 )
             if graded:
-                render_pointwise(graded, key="ref")
+                render_pointwise(graded, key="ref", criteria=criteria)
 
 with rank_tab:
     limit = settings.demo_max_candidates if settings.demo_mode else settings.max_candidates

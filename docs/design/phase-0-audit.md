@@ -8,19 +8,19 @@ Baseline, verified locally on Python 3.10.11: 59 tests pass, 97% line coverage,
 
 ## 1. Current architecture
 
-```text
-Streamlit app (app.py)   CLI (cli.py)   Python callers
-            \                 |               /
-             +-------- Judge (judge.py) -----+
-                 |        |         |        \
-           prompts.py  parsing.py  models.py  criteria.py
-                 |
-           LLMProvider protocol (providers/base.py)
-                 |
-           GroqProvider (providers/groq_provider.py)
-
-batch.py   -> drives Judge concurrently over CSV/JSONL rows
-config.py  -> pydantic-settings, lazily validated API key
+```mermaid
+flowchart TB
+  app["Streamlit app (app.py)"] --> judge["Judge (judge.py)"]
+  cli["CLI (cli.py)"] --> judge
+  callers[Python callers] --> judge
+  judge --> prompts[prompts.py]
+  judge --> parsing[parsing.py]
+  judge --> models[models.py]
+  judge --> criteria[criteria.py]
+  judge --> provider["LLMProvider protocol (providers/base.py)"]
+  provider --> groq["GroqProvider (providers/groq_provider.py)"]
+  batch["batch.py: drives Judge concurrently over CSV/JSONL rows"] --> judge
+  config["config.py: pydantic-settings, lazily validated API key"]
 ```
 
 The architecture is sound. The judging core depends only on the `LLMProvider`

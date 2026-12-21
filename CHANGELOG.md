@@ -8,6 +8,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The README and documentation screenshots and the repository's social preview show
+  the new design, from live runs on the public demo.
 - The dashboard has its own look. Oxblood marks the judge (the primary action, a
   live judge's name and each verdict), while Output A and Output B get two
   colours of equal weight, ink blue and umber, so neither side looks favoured.

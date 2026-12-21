@@ -35,27 +35,41 @@ c2.metric("Recorded runs", stats["runs"])
 c3.metric("Experiments", stats["experiments"])
 c4.metric("Rows evaluated", stats["rows_evaluated"])
 
-st.markdown("#### Start here")
-left, middle, right = st.columns(3)
-with left, st.container(border=True):
-    st.page_link("dashboard/views/playground.py", label="Playground", icon=":material/compare:")
-    st.caption("Judge a single example: A vs B, a grade, a reference check, or a ranking.")
-with middle, st.container(border=True):
-    st.page_link("dashboard/views/benchmarks.py", label="Benchmarks", icon=":material/speed:")
-    st.caption("Run a bundled sample dataset and compare systems.")
-with right, st.container(border=True):
-    st.page_link("dashboard/views/experiments.py", label="Experiments", icon=":material/history:")
-    st.caption("Compare two runs and check for regressions with confidence intervals.")
-
-st.markdown("#### How the judge stays honest")
-st.markdown(
-    "- **Structured, validated output:** the reply must match the schema and the exact "
-    "criteria requested, or it's repaired or rejected.\n"
-    "- **Position-bias mitigation:** optionally judge both orders and average.\n"
-    "- **Injection resistance:** candidate text is fenced as untrusted data.\n"
-    "- **Reliability warnings:** verbosity bias, self-preference, order sensitivity and "
-    "suspected prompt injection are flagged on every result."
-)
+start, honest = st.columns([2, 3], gap="large")
+with start:
+    st.markdown("#### Start here")
+    for page, label, icon, text in (
+        (
+            "playground",
+            "Playground",
+            ":material/compare:",
+            "Judge a single example: A against B, a grade, a reference check, or a ranking.",
+        ),
+        (
+            "benchmarks",
+            "Benchmarks",
+            ":material/speed:",
+            "Run a bundled sample dataset and compare systems.",
+        ),
+        (
+            "experiments",
+            "Experiments",
+            ":material/history:",
+            "Compare two runs and check for regressions with confidence intervals.",
+        ),
+    ):
+        st.page_link(f"dashboard/views/{page}.py", label=label, icon=icon)
+        st.caption(text)
+with honest:
+    st.markdown("#### How the judge stays honest")
+    st.markdown(
+        "- **Structured, validated output.** The reply must match the schema and the exact "
+        "criteria requested, or it's repaired or rejected.\n"
+        "- **Position-bias mitigation.** Optionally judge both orders and average.\n"
+        "- **Injection resistance.** Candidate text is fenced as untrusted data.\n"
+        "- **Reliability warnings.** Verbosity bias, self-preference, order sensitivity and "
+        "suspected prompt injection are flagged on every result."
+    )
 
 recent = experiment_store().list_runs(limit=5)
 if recent:

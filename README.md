@@ -199,8 +199,16 @@ A multi-page dashboard over the same engine:
 
 The sidebar switches between the **live judge** (when a key is configured) and
 the **offline mock judge**. The mock judge works without any key, and its
-results are always labelled as not coming from an LLM. Charts use a
-colorblind-validated palette with separate light and dark versions.
+results are always labelled as not coming from an LLM.
+
+The dashboard has light and dark themes (`.streamlit/config.toml`). Oxblood marks
+the judge: the primary action, a live judge's name and each verdict. Output A and
+Output B get two colours of equal weight, so neither looks favoured. Every verdict
+(a pairwise result, an experiment comparison, a consistency check) is drawn on a
+ruling line against the band in which no verdict is given: the tie margin, or the
+minimum effect. Charts use a colorblind-validated palette with separate light and
+dark versions, and the fonts (Public Sans and Zilla Slab, under the SIL Open Font
+License) are served by the app itself from `static/fonts/`.
 
 For a public deployment, set `JUDGE_DEMO_MODE=true`. That adds per-session
 and daily live-call budgets and input caps, and keeps each visitor's data
@@ -778,6 +786,7 @@ src/llm_judge/           # Installable package (src layout)
    └─ mock_provider.py   #   Offline heuristic judge (not an LLM)
 app.py                   # Streamlit entry point (navigation)
 dashboard/               # Dashboard pages, shared components, themed charts
+static/fonts/            # The dashboard's fonts, served by Streamlit (SIL OFL)
 tests/                   # Offline unit + property tests (fake providers)
 ```
 

@@ -15,18 +15,21 @@ theme:
   custom_dir: overrides  # Open Graph and Twitter card tags for link previews
   icon:
     logo: material/scale-balance
+  # Colors and fonts follow the dashboard (oxblood, Public Sans, Zilla Slab); they are
+  # set in docs/stylesheets/extra.css, and the fonts are served from docs/assets/fonts.
+  font: false
   palette:
     - media: "(prefers-color-scheme: light)"
       scheme: default
-      primary: blue
-      accent: blue
+      primary: custom
+      accent: custom
       toggle:
         icon: material/weather-night
         name: Switch to dark mode
     - media: "(prefers-color-scheme: dark)"
       scheme: slate
-      primary: blue
-      accent: blue
+      primary: custom
+      accent: custom
       toggle:
         icon: material/weather-sunny
         name: Switch to light mode
@@ -44,9 +47,12 @@ theme:
     - search.highlight
     - search.share
 
+extra_css:
+  - stylesheets/extra.css
+
 plugins:
   - search
-  # Downloads Google Fonts and other external assets at build time and serves
+  # Downloads external assets (such as the Mermaid library) at build time and serves
   # them from the site: faster first load, and no third-party requests. Enabled
   # in CI only (GitHub sets CI=true), because it needs symlinks, which Windows
   # restricts by default.

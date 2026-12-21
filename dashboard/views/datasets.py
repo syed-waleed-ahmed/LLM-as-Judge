@@ -72,7 +72,7 @@ else:
 
 if report is not None:
     with st.expander(
-        f"Validation: {report.valid_rows}/{report.rows} valid rows · kind {report.kind}",
+        f"Validation: {report.valid_rows} of {report.rows} rows valid ({report.kind} dataset)",
         expanded=not report.ok,
     ):
         if report.fingerprint:
@@ -123,6 +123,7 @@ if records:
             ]
             values = [s for s in scores if isinstance(s, float)]
             if values:
+                st.markdown("#### Score distribution")
                 st.plotly_chart(
                     charts.score_histogram(
                         values, theme=chart_theme(), x_title="Overall score (0-1)"

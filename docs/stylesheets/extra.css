@@ -1,0 +1,107 @@
+/* The documentation site in the dashboard's identity: oxblood, the judge's ink, as the
+   primary color, Public Sans for text and Zilla Slab for headings. The fonts are served
+   from the site itself (theme.font is off in mkdocs.yml), so no page asks a third party
+   for them. Both are under the SIL Open Font License (assets/fonts/OFL-*.txt). */
+
+@font-face {
+  font-family: "Public Sans";
+  src: url("../assets/fonts/public-sans-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Public Sans";
+  src: url("../assets/fonts/public-sans-latin-wght-italic.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Zilla Slab";
+  src: url("../assets/fonts/zilla-slab-latin-600-normal.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --md-text-font: "Public Sans";
+}
+
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: #7a1e2e;
+  --md-primary-fg-color--light: #a8384a;
+  --md-primary-fg-color--dark: #5c1622;
+  --md-primary-bg-color: #ffffff;
+  --md-primary-bg-color--light: rgba(255, 255, 255, 0.78);
+  --md-accent-fg-color: #a8384a;
+  --md-accent-fg-color--transparent: rgba(122, 30, 46, 0.1);
+  --md-typeset-a-color: #7a1e2e;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-hue: 345;
+  /* The dashboard's dark page, a near-neutral charcoal, instead of the tinted default. */
+  --md-default-bg-color: #1a1718;
+  --md-default-bg-color--light: rgba(26, 23, 24, 0.54);
+  --md-default-bg-color--lighter: rgba(26, 23, 24, 0.26);
+  --md-default-bg-color--lightest: rgba(26, 23, 24, 0.07);
+  --md-code-bg-color: #242021;
+  --md-footer-bg-color: #141213;
+  --md-footer-bg-color--dark: #100e0f;
+  --md-primary-fg-color: #4a1a22;
+  --md-primary-fg-color--light: #6b2a35;
+  --md-primary-fg-color--dark: #331116;
+  --md-primary-bg-color: #ede8e8;
+  --md-primary-bg-color--light: rgba(237, 232, 232, 0.78);
+  --md-accent-fg-color: #f0b3bc;
+  --md-accent-fg-color--transparent: rgba(231, 154, 166, 0.12);
+  --md-accent-bg-color: #1a1718;
+  --md-typeset-a-color: #e79aa6;
+}
+
+/* The dark header oxblood is too dark for text on the page, so buttons use the link
+   color there, and the primary button a lighter oxblood that keeps white text readable. */
+[data-md-color-scheme="slate"] .md-typeset .md-button {
+  color: var(--md-typeset-a-color);
+  border-color: currentcolor;
+}
+
+[data-md-color-scheme="slate"] .md-typeset .md-button--primary {
+  background-color: #8c2a3a;
+  border-color: #8c2a3a;
+  color: #ffffff;
+}
+
+[data-md-color-scheme="slate"] .md-typeset .md-button:focus,
+[data-md-color-scheme="slate"] .md-typeset .md-button:hover {
+  background-color: var(--md-accent-fg-color);
+  border-color: var(--md-accent-fg-color);
+  color: var(--md-accent-bg-color);
+}
+
+.md-typeset h1,
+.md-typeset h2,
+.md-typeset h3,
+.md-header__topic:first-child {
+  font-family: "Zilla Slab", var(--md-text-font-family);
+  font-weight: 600;
+}
+
+.md-typeset h1 {
+  color: var(--md-default-fg-color);
+}
+
+.md-typeset a {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.15em;
+}
+
+.md-typeset .md-button,
+.md-typeset .headerlink {
+  text-decoration: none;
+}

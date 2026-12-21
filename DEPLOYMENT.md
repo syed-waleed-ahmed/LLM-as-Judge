@@ -51,6 +51,11 @@ The dashboard copies `JUDGE_*` and `GROQ_*` secrets into the environment at
 start-up, so every setting in [`.env.example`](.env.example) can also be set
 as a secret.
 
+The theme and fonts need no setup: `.streamlit/config.toml` turns on
+Streamlit's static file serving, and the fonts in `static/fonts/` are served
+from the app at `app/static/`. A deployment that leaves out `static/` still
+works, with the browser's own sans-serif in place of the theme's fonts.
+
 ### What demo mode protects
 
 `JUDGE_DEMO_MODE=true` turns on safeguards for an anonymous audience:

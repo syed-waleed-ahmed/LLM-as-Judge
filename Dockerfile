@@ -20,6 +20,7 @@ RUN pip install ".[all]"
 
 COPY app.py ./
 COPY dashboard ./dashboard
+COPY static ./static
 COPY .streamlit/config.toml ./.streamlit/config.toml
 
 USER app

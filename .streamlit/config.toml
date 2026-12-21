@@ -4,13 +4,121 @@
 [server]
 maxUploadSize = 5          # MB; dataset uploads are also capped by JUDGE_MAX_DATASET_BYTES
 enableXsrfProtection = true
+enableStaticServing = true # serves static/ at app/static/: the dashboard's own fonts
 
 [browser]
 gatherUsageStats = false
 
-[theme]
-primaryColor = "#2a78d6"
-font = "sans serif"
-
 [client]
 toolbarMode = "minimal"
+
+# --- theme ------------------------------------------------------------------------------
+# Oxblood is the judge's ink: the primary action, the live judge's badge and the verdict
+# mark on each ruling line. Outputs A and B get two equal-weight inks (blue and umber), so
+# neither side looks favoured. Light and dark are both defined and follow the visitor's
+# system setting. tests/test_theme.py checks the contrast of every text and border color
+# below and that each font file exists. The chart colors live in dashboard/charts.py.
+
+[theme]
+font = "Public Sans, sans-serif"
+headingFont = "Zilla Slab, Public Sans, serif"
+headingFontSizes = ["2.5rem", "1.875rem", "1.5rem", "1.25rem", "1.0625rem", "1rem"]
+headingFontWeights = [600, 600, 600, 600, 600, 600]
+metricValueFontSize = "1.875rem"
+metricValueFontWeight = 500
+baseRadius = "0.25rem"
+buttonRadius = "0.25rem"
+showWidgetBorder = true
+linkUnderline = true
+
+# Public Sans (body) and Zilla Slab (headings), both under the SIL Open Font License
+# (static/fonts/*.txt). Served by the app itself, so no page asks a third party for fonts.
+[[theme.fontFaces]]
+family = "Public Sans"
+url = "app/static/fonts/public-sans-latin-wght-normal.woff2"
+weight = "100 900"
+style = "normal"
+
+[[theme.fontFaces]]
+family = "Public Sans"
+url = "app/static/fonts/public-sans-latin-wght-italic.woff2"
+weight = "100 900"
+style = "italic"
+
+[[theme.fontFaces]]
+family = "Zilla Slab"
+url = "app/static/fonts/zilla-slab-latin-600-normal.woff2"
+weight = "600"
+style = "normal"
+
+[theme.light]
+primaryColor = "#7A1E2E"
+backgroundColor = "#F3F4F5"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#140F11"
+linkColor = "#7A1E2E"
+borderColor = "#7E838A"
+dataframeBorderColor = "#D3D5D9"
+dataframeHeaderBackgroundColor = "#E8E9EB"
+dataframeHeaderTextColor = "#140F11"
+codeTextColor = "#140F11"
+codeBackgroundColor = "#E8E9EB"
+blueColor = "#33679F"
+blueBackgroundColor = "#E3EAF2"
+blueTextColor = "#24497A"
+orangeColor = "#A3622B"
+orangeBackgroundColor = "#F3E6DA"
+orangeTextColor = "#6E3F17"
+yellowColor = "#9A6B00"
+yellowBackgroundColor = "#F5ECD4"
+yellowTextColor = "#6B4A00"
+redColor = "#B3261E"
+redBackgroundColor = "#F7E1DF"
+redTextColor = "#8A1C17"
+greenColor = "#2E6E46"
+greenBackgroundColor = "#E2EFE6"
+greenTextColor = "#1F5434"
+grayColor = "#6B6E73"
+grayBackgroundColor = "#E6E7E9"
+grayTextColor = "#45484C"
+chartCategoricalColors = ["#33679F", "#A3622B", "#7A1E2E", "#868A91"]
+
+[theme.light.sidebar]
+backgroundColor = "#E8E9EB"
+secondaryBackgroundColor = "#FFFFFF"
+
+[theme.dark]
+primaryColor = "#C74C5F"
+backgroundColor = "#1A1718"
+secondaryBackgroundColor = "#242021"
+textColor = "#EDE8E8"
+linkColor = "#E79AA6"
+borderColor = "#7D7477"
+dataframeBorderColor = "#3A3436"
+dataframeHeaderBackgroundColor = "#242021"
+dataframeHeaderTextColor = "#EDE8E8"
+codeTextColor = "#EDE8E8"
+codeBackgroundColor = "#2A2627"
+blueColor = "#6B99D3"
+blueBackgroundColor = "#1F2A38"
+blueTextColor = "#A9C4E8"
+orangeColor = "#C98446"
+orangeBackgroundColor = "#33241A"
+orangeTextColor = "#E7B184"
+yellowColor = "#D4A53A"
+yellowBackgroundColor = "#2E2715"
+yellowTextColor = "#E8C978"
+redColor = "#E0675F"
+redBackgroundColor = "#351C1C"
+redTextColor = "#F0A49E"
+greenColor = "#5FAE7A"
+greenBackgroundColor = "#1C2B22"
+greenTextColor = "#9ED4AE"
+grayColor = "#9A9396"
+grayBackgroundColor = "#2A2627"
+grayTextColor = "#CFC8CA"
+chartCategoricalColors = ["#6B99D3", "#C98446", "#E07A8A", "#7D7578"]
+
+[theme.dark.sidebar]
+backgroundColor = "#141213"
+secondaryBackgroundColor = "#242021"

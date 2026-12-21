@@ -72,7 +72,8 @@ if st.button("Evaluate", type="primary", key="ag:run"):
                 "n/a" if m.expected_tool_recall is None else f"{m.expected_tool_recall:.0%}",
             )
             if result.checks:
-                st.markdown("**Trajectory checks** (deterministic, no LLM)")
+                st.markdown("#### Trajectory checks")
+                st.caption("Deterministic checks of the trace; no LLM is involved.")
                 for check in result.checks:
                     where = f"step {check.step}: " if check.step else ""
                     message = f"{where}{check.message}"
@@ -82,5 +83,5 @@ if st.button("Evaluate", type="primary", key="ag:run"):
                         st.warning(message, icon=":material/warning:")
             else:
                 st.success("No trajectory problems found.", icon=":material/check_circle:")
-            st.markdown("**Judged grade**")
+            st.markdown("#### Judged grade")
             render_pointwise(result.grade, key="ag")

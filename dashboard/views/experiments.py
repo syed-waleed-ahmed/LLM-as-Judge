@@ -11,8 +11,15 @@ from llm_judge.experiments import compare_runs, run_report
 settings = app_settings()
 store = experiment_store()
 st.title("Experiments")
-if settings.demo_mode:
-    st.caption("Public demo: runs live only in your browser session and disappear when it ends.")
+st.caption(
+    "Recorded runs, a report for each, and a comparison of two runs of the same kind that "
+    "says whether the candidate regressed."
+    + (
+        " Public demo: runs live only in your browser session and disappear when it ends."
+        if settings.demo_mode
+        else ""
+    )
+)
 
 runs = store.list_runs(limit=200)
 if not runs:
@@ -21,6 +28,7 @@ if not runs:
         "then come back to compare runs.",
         icon=":material/history:",
     )
+    st.page_link("dashboard/views/benchmarks.py", label="Run a benchmark", icon=":material/speed:")
     st.stop()
 
 st.dataframe(
@@ -97,6 +105,29 @@ message = {
 message[1](message[0], icon=message[2])
 
 if comparison.mean_delta is not None:
+    # The verdict needs the whole interval on one side of zero and a mean change at
+    # least the minimum effect: both conditions are visible on the line.
+    st.plotly_chart(
+        charts.ruling_line(
+            comparison.mean_delta,
+            band=min_effect,
+            extent=charts.nice_extent(
+                comparison.ci_low, comparison.ci_high, comparison.mean_delta, 2 * min_effect
+            ),
+            theme=chart_theme(),
+            left_label="Regression",
+            right_label="Improvement",
+            band_label=f"Smaller than the minimum effect, ±{min_effect:g}",
+            value_label=f"{comparison.mean_delta:+.3f}",
+            interval=(
+                (comparison.ci_low, comparison.ci_high)
+                if comparison.ci_low is not None and comparison.ci_high is not None
+                else None
+            ),
+        ),
+        key="ex:ruling",
+        config=charts.CHART_CONFIG,
+    )
     c1, c2, c3 = st.columns(3)
     c1.metric("Baseline mean", f"{comparison.baseline_mean:.3f}")
     c2.metric(
@@ -106,8 +137,9 @@ if comparison.mean_delta is not None:
     )
     c3.metric("Matched rows", comparison.matched_rows)
     st.caption(
-        f"95% confidence interval for the mean change: [{comparison.ci_low:+.3f}, "
-        f"{comparison.ci_high:+.3f}] ({comparison.ci_method}). Metric: {comparison.metric}. "
+        "On the line, the diamond is the mean change and the bar its 95% confidence "
+        f"interval, [{comparison.ci_low:+.3f}, {comparison.ci_high:+.3f}] "
+        f"({comparison.ci_method}). Metric: {comparison.metric}. "
         "These are judge-scored differences, so the judge's own noise is part of them."
     )
 for warning in comparison.warnings:
@@ -166,7 +198,7 @@ if deltas:
 with st.expander("Run details"):
     for run_id in (baseline_id, candidate_id):
         run = store.require_run(run_id)
-        st.markdown(f"**{run.name}** · `{run.id}`")
+        st.markdown(f"**{run.name}** (`{run.id}`)")
         st.json(
             {
                 "judge": f"{run.judge_provider}/{run.judge_model}",

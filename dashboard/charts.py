@@ -1,18 +1,22 @@
 """Theme-aware Plotly charts for the dashboard.
 
-Colors come from the reference data-viz palette and were checked with its
-validator in both modes (lightness band, chroma floor, colorblind separation,
-normal-vision separation, contrast). Every check passes:
+The colors follow the dashboard theme in ``.streamlit/config.toml``. The two
+outputs a judge compares get two inks of equal weight, so neither side looks
+favoured; oxblood, the theme's primary color, is kept for the judge's own
+marks (the verdict on a ruling line and the band around it). The pairs were
+checked with a data-viz palette validator in both modes (lightness band,
+chroma floor, colorblind separation, normal-vision separation, contrast
+against the page) and every check passes:
 
-* Output A / Output B: categorical slots 1-2 (blue, orange). The smallest
-  colorblind-simulated difference is 24.7 in light mode and 26.8 in dark (8 is
-  the target).
-* Improvement / regression: the diverging blue / red pair around a neutral zero.
+* Output A / Output B: ink blue and umber. The smallest colorblind-simulated
+  difference is 18.1 in light mode and 19.6 in dark (8 is the target).
+* Improvement / regression: blue and red around a neutral zero (19.9 light,
+  17.3 dark).
 
 Mark specs follow the same guidance: bars at most about 24px thick with 4px
 rounded data ends, hairline solid gridlines, text in text colors (never the
 series color), a legend for two or more series, and values at bar tips.
-Every chart has a table view next to it in the UI.
+Every chart has a table view or a caption with its numbers next to it in the UI.
 """
 
 from __future__ import annotations
@@ -41,33 +45,43 @@ class Theme:
     negative: str
     neutral: str
     hover_bg: str
+    #: The judge's ink (the theme's primary color): verdict marks on a ruling line.
+    ruling: str
+    #: The same ink, translucent: the band in which the judge withholds a verdict.
+    ruling_band: str
 
 
 LIGHT = Theme(
-    text_primary="#0b0b0b",
-    text_secondary="#52514e",
-    grid="#e6e5e0",
-    series_a="#2a78d6",
-    series_b="#eb6834",
-    positive="#2a78d6",
-    negative="#e34948",
-    neutral="#a3a29b",
-    hover_bg="#fcfcfb",
+    text_primary="#140f11",
+    text_secondary="#5a5456",
+    grid="#dcdde0",
+    series_a="#33679f",
+    series_b="#a3622b",
+    positive="#33679f",
+    negative="#b3261e",
+    neutral="#868a91",
+    hover_bg="#ffffff",
+    ruling="#7a1e2e",
+    ruling_band="rgba(122, 30, 46, 0.13)",
 )
 DARK = Theme(
-    text_primary="#f0efec",
-    text_secondary="#c3c2b7",
-    grid="#2f2f2d",
-    series_a="#3987e5",
-    series_b="#d95926",
-    positive="#3987e5",
-    negative="#e66767",
-    neutral="#6c6b66",
-    hover_bg="#1a1a19",
+    text_primary="#ede8e8",
+    text_secondary="#b8b0b2",
+    grid="#353031",
+    series_a="#6b99d3",
+    series_b="#c98446",
+    positive="#6b99d3",
+    negative="#e0675f",
+    neutral="#7d7578",
+    hover_bg="#242021",
+    ruling="#c74c5f",
+    ruling_band="rgba(199, 76, 95, 0.24)",
 )
 
 _ROW_PX = 34  # with bargap 0.35 this keeps single bars near 22px thick
-_FONT = "Source Sans Pro, Source Sans 3, system-ui, sans-serif"
+# The dashboard serves Public Sans itself (see .streamlit/config.toml), so charts
+# use the same face as the text around them.
+_FONT = "Public Sans, system-ui, sans-serif"
 CHART_CONFIG = {"displayModeBar": False, "responsive": True}
 
 
@@ -166,7 +180,7 @@ def criterion_comparison(
             textposition="outside",
             textfont={"color": theme.text_primary},
             cliponaxis=False,
-            hovertemplate=f"{label} · %{{y}}: {fmt}<extra></extra>",
+            hovertemplate=f"{label}<br>%{{y}}: {fmt}<extra></extra>",
         )
     fig.update_layout(barmode="group", bargroupgap=0.08)
     _layout(
@@ -251,7 +265,7 @@ def delta_bars(
                 x=[0.0] * len(items),
                 mode="markers",
                 marker={"color": color, "size": 9},
-                hovertemplate=f"{label} · %{{y}}<extra></extra>",
+                hovertemplate=f"{label}<br>%{{y}}<extra></extra>",
             )
             continue
         fig.add_bar(
@@ -260,7 +274,7 @@ def delta_bars(
             x=[p[1] for p in items],
             orientation="h",
             marker={"color": color},
-            hovertemplate=f"{label} · %{{y}}: %{{x:+.3f}}<extra></extra>",
+            hovertemplate=f"{label}<br>%{{y}}: %{{x:+.3f}}<extra></extra>",
         )
     fig.update_layout(barmode="relative")
     _layout(
@@ -377,9 +391,179 @@ def margin_histogram(
         )
     )
     _layout(fig, theme, height=240, x_title=x_title, legend=False)
+    # The tie band, drawn as on the ruling lines, so ties read the same everywhere. It is
+    # labelled and edged, so it can't be taken for a bar.
+    if tie_margin > 0:
+        fig.add_vrect(
+            x0=-tie_margin,
+            x1=tie_margin,
+            fillcolor=theme.ruling_band,
+            line={"color": theme.ruling, "width": 1, "dash": "dot"},
+            layer="below",
+        )
+        fig.add_annotation(
+            x=0,
+            y=1,
+            yref="paper",
+            yanchor="bottom",
+            text=f"Tie band, ±{tie_margin:g}",
+            showarrow=False,
+            font={"color": theme.text_secondary, "size": 13},
+        )
+        fig.update_layout(margin={"t": 28})
     step = max(1, math.ceil(max(counts, default=1) / 4))
     fig.update_xaxes(range=[-1, 1], tickvals=[-1, -0.5, 0, 0.5, 1], tickformat="+.1f")
     fig.update_yaxes(
         title_text="Rows", showgrid=True, dtick=step, tickformat="d", ticksuffix="", automargin=True
     )
+    return fig
+
+
+def nice_extent(*values: float | None, least: float = 0.05) -> float:
+    """The smallest round axis half-width that holds every value with some room."""
+    largest = max((abs(v) for v in values if v is not None), default=0.0) * 1.15
+    for step in (0.05, 0.1, 0.2, 0.25, 0.5, 1.0, 2.0):
+        if step >= max(largest, least):
+            return step
+    return math.ceil(largest)
+
+
+def _signed(value: float) -> str:
+    """A compact signed tick label: "-1", "-0.5", "0", "+0.25"."""
+    if abs(value) < 1e-12:
+        return "0"
+    return f"{value:+.3f}".rstrip("0").rstrip(".")
+
+
+def ruling_line(
+    value: float,
+    *,
+    band: float,
+    extent: float,
+    theme: Theme,
+    left_label: str,
+    right_label: str,
+    band_label: str,
+    value_label: str,
+    interval: tuple[float, float] | None = None,
+    marks: Sequence[tuple[str, float]] = (),
+) -> go.Figure:
+    """One verdict on a number line, against the band in which no verdict is given.
+
+    The band runs from ``-band`` to ``+band`` around zero: a pairwise margin
+    inside the tie margin is a tie, and a mean change smaller than the minimum
+    effect is no change. ``interval`` draws a confidence interval around
+    ``value``; ``marks`` adds hollow markers with a name each (for example the
+    margin in each order when position bias is mitigated). The axis runs from
+    ``-extent`` to ``+extent``; anything beyond it is drawn at the edge, and
+    ``value_label`` still carries the exact value.
+    """
+    if extent <= 0:
+        raise ValueError("extent must be positive")
+
+    def clamp(x: float) -> float:
+        return max(-extent, min(extent, x))
+
+    fig = go.Figure()
+    fig.add_shape(  # the line itself
+        type="line",
+        x0=-extent,
+        x1=extent,
+        y0=0,
+        y1=0,
+        line={"color": theme.text_secondary, "width": 1.5},
+    )
+    if band > 0:
+        fig.add_shape(
+            type="rect",
+            x0=-min(band, extent),
+            x1=min(band, extent),
+            y0=-0.24,
+            y1=0.24,
+            fillcolor=theme.ruling_band,
+            line_width=0,
+            layer="below",
+        )
+    fig.add_shape(  # zero
+        type="line", x0=0, x1=0, y0=-0.24, y1=0.24, line={"color": theme.text_secondary, "width": 1}
+    )
+    if interval is not None:
+        low, high = clamp(interval[0]), clamp(interval[1])
+        fig.add_shape(
+            type="line", x0=low, x1=high, y0=0, y1=0, line={"color": theme.ruling, "width": 4}
+        )
+        for end in (low, high):
+            fig.add_shape(
+                type="line",
+                x0=end,
+                x1=end,
+                y0=-0.16,
+                y1=0.16,
+                line={"color": theme.ruling, "width": 2},
+            )
+    fig.add_scatter(
+        x=[clamp(value)],
+        y=[0],
+        mode="markers",
+        marker={
+            "symbol": "diamond",
+            "size": 17,
+            "color": theme.ruling,
+            "line": {"color": theme.hover_bg, "width": 2},
+        },
+        hovertemplate=f"{value_label}<extra></extra>",
+        showlegend=False,
+    )
+    # Drawn over the verdict, so a mark that coincides with it still shows as a ring.
+    for name, x in marks:
+        fig.add_scatter(
+            x=[clamp(x)],
+            y=[0],
+            mode="markers",
+            marker={
+                "symbol": "circle-open",
+                "size": 14,
+                "color": theme.ruling,
+                "line": {"width": 2},
+            },
+            hovertemplate=f"{name}: {x:+.3f}<extra></extra>",
+            showlegend=False,
+        )
+    label = {"font": {"color": theme.text_secondary, "size": 13}, "showarrow": False}
+    fig.add_annotation(
+        x=clamp(value),
+        y=0.3,
+        text=f"<b>{value_label}</b>",
+        yanchor="bottom",
+        font={"color": theme.text_primary, "size": 15},
+        showarrow=False,
+    )
+    fig.add_annotation(x=-extent, y=1.0, text=left_label, xanchor="left", yanchor="top", **label)
+    fig.add_annotation(x=extent, y=1.0, text=right_label, xanchor="right", yanchor="top", **label)
+    fig.add_annotation(x=0, y=-0.32, text=band_label, yanchor="top", **label)
+    ticks = [-extent, -extent / 2, 0.0, extent / 2, extent]
+    fig.update_layout(
+        height=140,
+        margin={"l": 14, "r": 14, "t": 4, "b": 24},
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font={"family": _FONT, "color": theme.text_secondary, "size": 13},
+        showlegend=False,
+        hoverlabel={
+            "bgcolor": theme.hover_bg,
+            "bordercolor": theme.grid,
+            "font": {"color": theme.text_primary, "family": _FONT},
+        },
+    )
+    fig.update_xaxes(
+        range=[-extent * 1.03, extent * 1.03],
+        tickvals=ticks,
+        ticktext=[_signed(t) for t in ticks],
+        tickfont={"color": theme.text_secondary},
+        showgrid=False,
+        zeroline=False,
+        showline=False,
+        fixedrange=True,
+    )
+    fig.update_yaxes(range=[-0.72, 1.0], visible=False, fixedrange=True)
     return fig

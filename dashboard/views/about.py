@@ -12,10 +12,10 @@ st.title("About")
 st.markdown(
     f"**LLM-as-Judge {__version__}**: an open-source evaluation platform that runs on free "
     "tiers and local models. The same engine powers this dashboard, a Python library, a "
-    "command-line tool and a REST API. "
-    "[Documentation](https://syed-waleed-ahmed.github.io/LLM-as-Judge/) · "
-    "[Source on GitHub](https://github.com/syed-waleed-ahmed/LLM-as-Judge) · "
-    "[Report an issue](https://github.com/syed-waleed-ahmed/LLM-as-Judge/issues/new/choose)"
+    "command-line tool and a REST API. Read the "
+    "[documentation](https://syed-waleed-ahmed.github.io/LLM-as-Judge/), browse the "
+    "[source on GitHub](https://github.com/syed-waleed-ahmed/LLM-as-Judge), or "
+    "[report an issue](https://github.com/syed-waleed-ahmed/LLM-as-Judge/issues/new/choose)."
 )
 
 st.markdown("#### How the results stay honest")

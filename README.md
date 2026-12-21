@@ -110,15 +110,16 @@ this project handles the parts that usually get skipped:
 
 ## Screenshots
 
-The dashboard with the live Groq judge (`openai/gpt-oss-120b`). Try it in the
+The dashboard with the live Groq judge (`openai/gpt-oss-120b`), captured on the
+public demo on 2026-12-21. Try it in the
 [live demo](https://llm-as-judge.streamlit.app/).
 
 | | |
 |---|---|
 | ![Playground: a pairwise verdict](docs/assets/screenshots/playground.png) | ![RAG evaluation results](docs/assets/screenshots/rag.png) |
-| **Playground.** A pairwise verdict with per-criterion scores, explanations and a verbosity-bias warning. | **RAG evaluation.** Faithfulness, relevance and context metrics, with a verdict for every claim. |
+| **Playground.** A pairwise verdict on the ruling line, judged in both orders (the two rings), with per-criterion scores, explanations and a verbosity-bias warning. | **RAG evaluation.** Faithfulness, relevance and context metrics, with a verdict for every claim. |
 | ![Experiments: comparing two runs](docs/assets/screenshots/experiments.png) | ![Analytics: trends across runs](docs/assets/screenshots/analytics.png) |
-| **Experiments.** A regression check between two recorded runs, with a confidence interval and a caveat that their judge instructions differ. | **Analytics.** Score trends across recorded runs, computed only from stored results. |
+| **Experiments.** Two runs of the same benchmark with the same judge: the mean change, +0.011, lies inside its 95% confidence interval, so it reports no significant change. | **Analytics.** Score trends across recorded runs, computed only from stored results. |
 
 ---
 

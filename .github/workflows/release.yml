@@ -38,6 +38,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       sha: ${{ steps.meta.outputs.sha }}
@@ -112,6 +113,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.pypi) ||
       (github.event_name == 'push' && vars.PUBLISH_TO_PYPI == 'true')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment:
       name: pypi
       url: https://pypi.org/project/llm-as-judge-platform/
@@ -128,6 +130,7 @@ jobs:
   github-release:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:

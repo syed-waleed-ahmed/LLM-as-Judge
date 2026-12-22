@@ -16,11 +16,20 @@ from pathlib import Path
 
 import streamlit as st
 
-from dashboard.common import package_version_mismatch, render_sidebar, render_sidebar_status
+from dashboard.reload import reload_if_stale
+
+ROOT = Path(__file__).resolve().parent
+reload_if_stale(ROOT)  # before anything below imports the package
+
+from dashboard.common import (  # noqa: E402
+    package_version_mismatch,
+    render_sidebar,
+    render_sidebar_status,
+)
 
 st.set_page_config(page_title="LLM-as-Judge", page_icon=":material/balance:", layout="wide")
 
-mismatch = package_version_mismatch(Path(__file__).resolve().parent)
+mismatch = package_version_mismatch(ROOT)
 if mismatch:
     installed, source = mismatch
     st.error(

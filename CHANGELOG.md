@@ -18,6 +18,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - mypy moves to the 2.5 line (`>=2.5,<2.6`, was 2.4) and the pre-commit Ruff hook to
   0.17.8, in step with the `ruff` pin; the CodeQL and Pages actions move to their
   latest patch releases.
+- The README and the roadmap mention the 2.5.0 redesign, and `CONTRIBUTING.md`
+  lists the PostgreSQL job and the weekly run of CI.
 
 ## [2.5.0] - 2026-12-22
 

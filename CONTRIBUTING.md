@@ -54,9 +54,10 @@ mkdocs build --strict                         # docs, if you changed them
 ```
 
 With `make`, `make check` runs all of these except the docs build, and
-`make docs` builds the site. CI also runs the tests on Python 3.11 to 3.14,
-audits dependencies with `pip-audit`, builds the Docker image and the wheel,
-and runs CodeQL.
+`make docs` builds the site. CI also runs the tests on Python 3.11 to 3.14 and
+the experiment store's tests against PostgreSQL 16, audits dependencies with
+`pip-audit`, builds the Docker image and the wheel, and runs CodeQL. It runs
+once a week as well, so a new security advisory shows up without a push.
 
 `ruff` and `mypy` are pinned to minor versions in `pyproject.toml`, because
 newer releases format and infer differently. Use the pinned versions to avoid

@@ -4,6 +4,9 @@ This report closes the platform plan that started with the
 [Phase 0 audit](phase-0-audit.md). Version 2.1 completed the plan, and 2.2 took
 on the "What's next" items. The report covers what was built, how it was
 verified, and what is still open. It follows the plan's final-report checklist.
+It describes the project as of 2.4.0; the
+[changelog](https://github.com/syed-waleed-ahmed/LLM-as-Judge/blob/main/CHANGELOG.md)
+covers the releases since.
 Three labels are used throughout:
 
 - **Implemented and tested**: covered by the offline test suite and CI.

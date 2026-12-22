@@ -53,7 +53,15 @@ has tests.
 | Abuse of the REST API | Authentication and rate limiting in middleware, before the body is parsed; the rate-limit identity is the *authenticated* key or the client address, never an unverified header, and failed authentication is rate-limited too. Optional API keys use constant-time comparison. Admin routes are disabled unless `JUDGE_API_ADMIN_KEY` is set. Also a request-size limit that covers chunked bodies, a concurrency cap that sheds load with 503 (jobs included), and a bounded job queue. | `api/security.py`, `api/app.py`, `api/jobs.py` |
 | Information disclosure in API errors | One JSON error envelope with request ids; stack traces and internals are never returned | `api/app.py` |
 | Privacy of evaluated content | The experiment store keeps hashes of raw inputs, not the inputs. Public-demo sessions keep nothing after the session ends. | `experiments/store.py`, `dashboard/common.py` |
-| Vulnerable dependencies | `pip-audit` runs in CI | `.github/workflows/ci.yml` |
+| Vulnerable dependencies | `pip-audit` runs in CI and fails on any advisory except the accepted ones below | `.github/workflows/ci.yml` |
+
+## Accepted advisories
+
+- **`GHSA-rr9w-vmjp-9cg9` (CVE-2026-137940), Pillow 13.0.0 and earlier.** Integer
+  division or modulo in `PIL.ImageMath` can raise a hardware exception. No fixed
+  release exists yet. Pillow comes in through Streamlit, and neither the library nor
+  the dashboard calls `ImageMath`, so the code path is unreachable. CI ignores this
+  one ID; the exception goes when Pillow ships a fix, which Dependabot will propose.
 
 ## Static analysis
 

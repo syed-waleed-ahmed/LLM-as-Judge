@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.5.1] - 2026-12-22
+
+### Added
+
+- The README links to a short silent video of the playground.
+
 ### Fixed
 
 - After a release, the hosted dashboard could keep the previous package in memory and
@@ -733,7 +739,8 @@ of scripts into an installable, tested, and documented framework.
 - Legacy flat modules (`config.py`, `judge.py`, `prompts.py`) superseded by the
   package.
 
-[Unreleased]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.5.0...HEAD
+[Unreleased]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.5.1...HEAD
+[2.5.1]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.5.0...v2.5.1
 [2.5.0]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.4.1...v2.5.0
 [2.4.1]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.4.0...v2.4.1
 [2.4.0]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.3.0...v2.4.0

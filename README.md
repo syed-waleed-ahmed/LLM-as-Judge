@@ -110,6 +110,11 @@ this project handles the parts that usually get skipped:
 
 ## Screenshots
 
+[![Play the demo video: a pairwise verdict in the playground](docs/assets/screenshots/demo-video.jpg)](https://www.syedwaleedahmed.me/work/llm-as-judge/#demo)
+
+The playground as a [silent video of 41 seconds](https://www.syedwaleedahmed.me/work/llm-as-judge/#demo):
+two answers compared live, in both orders, with an added criterion.
+
 The dashboard with the live Groq judge (`openai/gpt-oss-120b`), captured on the
 public demo on 2026-12-21. Try it in the
 [live demo](https://llm-as-judge.streamlit.app/).

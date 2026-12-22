@@ -5,9 +5,10 @@ into an open-source LLM evaluation platform, in the phases below. Version 2.1.0
 closed the remaining gaps that a line-by-line review against the original plan
 found. Versions 2.2.0 to 2.4.0 added a PostgreSQL/Supabase store, live CI
 checks against a real Ollama server, publishing to PyPI, and security
-hardening driven by CodeQL. The
-[delivery report](docs/design/delivery-report.md) lists each release. The
-guiding constraints, which still apply to new work:
+hardening driven by CodeQL. Version 2.5.0 redesigned the dashboard and the
+documentation site. The [delivery report](docs/design/delivery-report.md)
+covers each release up to 2.4.0, and the [changelog](CHANGELOG.md) covers them
+all. The guiding constraints, which still apply to new work:
 
 - **$0 to run.** Use only open-source software and free tiers, with no
   mandatory paid service and no credit card. Every cloud integration is

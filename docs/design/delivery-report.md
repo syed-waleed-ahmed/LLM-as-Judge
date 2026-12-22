@@ -207,7 +207,7 @@ expires. Back-to-back benchmarks went from 8 of 11 to 11 of 11 rows.
 
 | Workflow | Runs on | Jobs |
 |---|---|---|
-| CI | every pull request and push to `main` | tests on 3.11 to 3.14, audit, the PostgreSQL store against a service container, Bandit, Docker build and smoke tests, strict docs build, package build and smoke test |
+| CI | every pull request, push to `main`, and weekly | tests on 3.11 to 3.14, audit, the PostgreSQL store against a service container, Bandit, Docker build and smoke tests, strict docs build, package build and smoke test |
 | CodeQL | pull requests, `main`, weekly | Python and Actions analysis |
 | Live Ollama | weekly, on demand, and pull requests touching those backends | the Ollama provider and embeddings against the official `ollama/ollama` image |
 | Docs | push to `main` | site build, coverage badge, GitHub Pages deploy |

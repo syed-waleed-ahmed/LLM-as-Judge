@@ -105,7 +105,7 @@ class Settings(BaseSettings):
     # public deployment): live-call budgets, input caps, and session-only storage.
     demo_mode: bool = Field(default=False, alias="JUDGE_DEMO_MODE")
     demo_session_calls: int = Field(default=25, ge=0, alias="JUDGE_DEMO_SESSION_CALLS")
-    demo_daily_calls: int = Field(default=500, ge=0, alias="JUDGE_DEMO_DAILY_CALLS")
+    demo_daily_calls: int = Field(default=90, ge=0, alias="JUDGE_DEMO_DAILY_CALLS")
     demo_max_input_chars: int = Field(default=4_000, gt=0, alias="JUDGE_DEMO_MAX_INPUT_CHARS")
     demo_max_rows: int = Field(default=25, ge=1, alias="JUDGE_DEMO_MAX_ROWS")
     demo_max_candidates: int = Field(default=5, ge=2, alias="JUDGE_DEMO_MAX_CANDIDATES")

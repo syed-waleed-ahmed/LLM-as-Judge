@@ -79,7 +79,7 @@ runs out, visitors are offered the mock judge instead of an error.
 Set the daily budget comfortably below your Groq plan's limits. Those limits
 vary by model and change over time, so check
 <https://console.groq.com/settings/limits>. The daily counter lives in the app
-process, so it resets if Community Cloud restarts the app. Treat it as abuse
+process, so it resets when the app restarts or loads a new version. Treat it as abuse
 protection, not billing-grade accounting.
 
 ### Free-tier behaviour to expect

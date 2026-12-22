@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # Weekly as well: a new security advisory, or a dependency release that breaks the build,
+  # then shows up without waiting for the next push.
+  schedule:
+    - cron: "53 4 * * 1"
 
 permissions:
   contents: read

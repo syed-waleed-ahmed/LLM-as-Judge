@@ -6,6 +6,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- After a release, the hosted dashboard could keep the previous package in memory and
+  show every visitor a version warning until someone rebooted the app. Streamlit
+  notices changed files only while a session is open; the dashboard now checks for
+  itself when a page loads and reads the current code.
+
 ## [2.5.0] - 2026-12-22
 
 ### Changed

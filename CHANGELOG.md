@@ -6,6 +6,15 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.5.2] - 2026-12-22
+
+### Changed
+
+- The public demo's shared daily budget (`JUDGE_DEMO_DAILY_CALLS`) defaults to 90 live
+  judge calls, down from 500. Groq's free plan now allows 100 requests a day per model,
+  so with the old budget Groq's quota ran out first, and a visitor would have seen an
+  error instead of the offer to use the mock judge.
+
 ## [2.5.1] - 2026-12-22
 
 ### Added
@@ -739,7 +748,8 @@ of scripts into an installable, tested, and documented framework.
 - Legacy flat modules (`config.py`, `judge.py`, `prompts.py`) superseded by the
   package.
 
-[Unreleased]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.5.1...HEAD
+[Unreleased]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.5.2...HEAD
+[2.5.2]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.5.1...v2.5.2
 [2.5.1]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.5.0...v2.5.1
 [2.5.0]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.4.1...v2.5.0
 [2.4.1]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.4.0...v2.4.1

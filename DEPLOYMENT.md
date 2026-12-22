@@ -31,7 +31,7 @@ Cloud account (sign in with GitHub at <https://share.streamlit.io>).
    GROQ_API_KEY = "gsk_..."
    JUDGE_DEMO_MODE = "true"
    JUDGE_DEMO_SESSION_CALLS = "25"
-   JUDGE_DEMO_DAILY_CALLS = "500"
+   JUDGE_DEMO_DAILY_CALLS = "90"
    ```
 
    You can leave `GROQ_API_KEY` out. The demo then runs with the offline mock
@@ -65,7 +65,7 @@ works, with the browser's own sans-serif in place of the theme's fonts.
 | Safeguard | Setting | Default |
 |---|---|---|
 | Live judge calls per visitor session | `JUDGE_DEMO_SESSION_CALLS` | 25 |
-| Live judge calls per day, all visitors | `JUDGE_DEMO_DAILY_CALLS` | 500 |
+| Live judge calls per day, all visitors | `JUDGE_DEMO_DAILY_CALLS` | 90 |
 | Characters per input | `JUDGE_DEMO_MAX_INPUT_CHARS` | 4,000 |
 | Rows per dataset run | `JUDGE_DEMO_MAX_ROWS` | 25 |
 | Ranking candidates | `JUDGE_DEMO_MAX_CANDIDATES` | 5 |
@@ -76,9 +76,9 @@ Quotas are enforced at the provider layer, so every request counts, including
 retries, repair attempts and both bias-mitigation orderings. When a budget
 runs out, visitors are offered the mock judge instead of an error.
 
-Set the daily budget comfortably below your Groq plan's limits. Those limits
-vary by model and change over time, so check
-<https://console.groq.com/settings/limits>. The daily counter lives in the app
+Keep the daily budget below your Groq plan's limits. The default of 90 fits the free
+plan's 100 requests a day per model (checked on 2026-12-22). Limits vary by model and
+change over time, so check <https://console.groq.com/settings/limits>. The daily counter lives in the app
 process, so it resets when the app restarts or loads a new version. Treat it as abuse
 protection, not billing-grade accounting.
 

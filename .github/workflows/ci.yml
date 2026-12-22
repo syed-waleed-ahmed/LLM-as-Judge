@@ -74,8 +74,13 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[ui]" pip-audit
 
+      # One accepted advisory, reviewed in SECURITY.md (Accepted advisories): Pillow's
+      # ImageMath, unfixed and never called here. Every other advisory fails CI.
       - name: Audit dependencies for known vulnerabilities
-        run: pip-audit --skip-editable
+        run: >-
+          pip-audit --skip-editable
+          --ignore-vuln GHSA-rr9w-vmjp-9cg9
+          --ignore-vuln CVE-2026-137940
 
   # The experiment store against a real PostgreSQL server (what Supabase runs).
   postgres:

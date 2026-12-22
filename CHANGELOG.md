@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- mypy moves to the 2.5 line (`>=2.5,<2.6`, was 2.4) and the pre-commit Ruff hook to
+  0.17.8, in step with the `ruff` pin; the CodeQL and Pages actions move to their
+  latest patch releases.
+
 ## [2.5.0] - 2026-12-22
 
 ### Changed

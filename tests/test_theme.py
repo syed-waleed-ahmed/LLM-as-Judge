@@ -113,6 +113,37 @@ def test_the_judge_badge_uses_a_checked_color(provider):
 
 
 @pytest.mark.parametrize("mode", MODES)
+def test_the_primary_color_is_never_small_text_below_the_floor(mode, monkeypatch):
+    """Streamlit writes the active tab and slider values in the primary color, which is
+    only 3.9:1 on the dark page: white button labels keep it from being any lighter."""
+    pytest.importorskip("streamlit")
+    pytest.importorskip("plotly")
+    from streamlit.testing.v1 import AppTest
+
+    from dashboard import charts, common
+
+    monkeypatch.setattr(common, "chart_theme", lambda: charts.theme_for(mode))
+
+    def script():
+        from dashboard.common import render_readable_accents
+
+        render_readable_accents()
+
+    at = AppTest.from_function(script, default_timeout=60)
+    at.run()
+    assert not at.exception
+    styles = "".join(element.proto.body for element in at.get("html"))
+    colors = THEME[mode]
+    page = colors["backgroundColor"]
+    if contrast(colors["primaryColor"], page) >= 4.5:
+        assert not styles
+    else:
+        for part in ("stTab", "stSliderThumbValue", colors["linkColor"]):
+            assert part in styles
+        assert contrast(colors["linkColor"], page) >= 4.5
+
+
+@pytest.mark.parametrize("mode", MODES)
 def test_charts_follow_the_theme(mode):
     pytest.importorskip("plotly")
     from dashboard import charts

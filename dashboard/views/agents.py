@@ -10,6 +10,7 @@ from pydantic import ValidationError as PydanticValidationError
 from dashboard.common import (
     current_judge,
     forget_results,
+    kept,
     plain,
     render_pointwise,
     run_safely,
@@ -62,8 +63,10 @@ if upload:
         st.error(f"Can't read {plain(upload.name)}: it's not valid UTF-8 text. Save it as UTF-8.")
 # Keyed by the upload, so a new file replaces the text instead of being ignored
 # (a keyed widget keeps its old value when only ``value=`` changes).
-source_key = upload.file_id if upload else "example"
-text = st.text_area("Trace", value=default, height=360, key=f"ag:trace:{source_key}")
+if upload:
+    text = st.text_area("Trace", value=default, height=360, key=f"ag:trace:{upload.file_id}")
+else:
+    text = st.text_area("Trace", height=360, key=kept("ag:trace:example", default))
 
 if st.button("Evaluate", type="primary", key="ag:run"):
     forget_results("ag")

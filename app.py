@@ -22,7 +22,9 @@ ROOT = Path(__file__).resolve().parent
 reload_if_stale(ROOT)  # before anything below imports the package
 
 from dashboard.common import (  # noqa: E402
+    keep_inputs,
     package_version_mismatch,
+    render_readable_accents,
     render_sidebar,
     render_sidebar_status,
 )
@@ -65,6 +67,8 @@ navigation = st.navigation(
         ],
     }
 )
+keep_inputs(navigation.url_path)
+render_readable_accents()
 render_sidebar()
 navigation.run()
 render_sidebar_status()  # after the page, so quota counts are current

@@ -8,9 +8,11 @@ from dashboard.common import (
     app_settings,
     current_judge,
     forget_results,
+    kept,
     plain,
     render_judge_badge,
     render_warnings,
+    rows_editor,
     run_safely,
     save_result,
     saved_result,
@@ -28,34 +30,33 @@ st.caption(
 
 question = st.text_input(
     "Question",
-    value="What is the range of the Aurora 3 e-bike, and how long does it take to charge?",
-    key="rag:question",
+    key=kept(
+        "rag:question",
+        "What is the range of the Aurora 3 e-bike, and how long does it take to charge?",
+    ),
     max_chars=max_chars,
 )
 st.caption(f"Retrieved contexts, in rank order (up to {MAX_CONTEXTS}).")
-table = st.data_editor(
+table = rows_editor(
+    "rag:contexts",
     [
         {"passage": "The Aurora 3 e-bike has a 500 Wh battery and a range of up to 80 km."},
         {"passage": "Our showroom is open Monday to Saturday from 10:00 to 18:00."},
         {"passage": "A full charge of the Aurora 3 battery takes about 5 hours."},
     ],
-    num_rows="dynamic",
-    key="rag:contexts",
-    width="stretch",
 )
 answer = st.text_area(
     "Generated answer",
-    value=(
+    key=kept(
+        "rag:answer",
         "The Aurora 3 has a range of up to 80 km and charges fully in about 5 hours. "
-        "It also comes with a free helmet."
+        "It also comes with a free helmet.",
     ),
-    key="rag:answer",
     max_chars=max_chars,
 )
 reference = st.text_area(
     "Reference answer (optional, enables context recall)",
-    value="Up to 80 km; a full charge takes about 5 hours.",
-    key="rag:reference",
+    key=kept("rag:reference", "Up to 80 km; a full charge takes about 5 hours."),
     max_chars=max_chars,
 )
 

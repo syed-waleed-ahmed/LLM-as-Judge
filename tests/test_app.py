@@ -43,6 +43,8 @@ def app(tmp_path, monkeypatch):
 
 def _open(at: AppTest, page: str) -> AppTest:
     at.switch_page(f"dashboard/views/{page}.py")
+    # A browser no longer sends the old page's inputs once another page opens; AppTest would.
+    at.main.children.clear()
     at.run()
     assert not at.exception, at.exception
     return at
@@ -605,3 +607,109 @@ def test_plain_text_escapes_markdown_but_keeps_ordinary_sentences():
     # Streamlit looks for icons and emoji after Markdown is parsed, so a backslash before the
     # first colon alone doesn't stop them (checked in a browser).
     assert plain(":material/home: :smile:") == r"\:material\/home\: \:smile\:"
+
+
+# --- what a visitor typed survives a visit to another page ------------------------------------
+
+
+def _visit_another_page(at: AppTest, page: str) -> None:
+    _open(at, "about")
+    at.run()  # Streamlit drops a page's widgets after the first run without them
+    _open(at, page)
+
+
+@pytest.mark.parametrize(
+    ("page", "typed"),
+    [
+        ("playground", {"pw:task": "Explain DNS", "pw:a": "A phone book.", "pw:b": "No."}),
+        ("playground", {"pt:task": "Explain DNS", "pt:output": "A phone book."}),
+        ("playground", {"ref:task": "Explain DNS", "ref:output": "x", "ref:reference": "y"}),
+        ("playground", {"rk:task": "Name a cafe", "pw:instructions": "Be strict."}),
+        ("rag", {"rag:answer": "It has a range of 80 km.", "rag:reference": ""}),
+        ("reliability", {"rel:a": "One.", "rel:b": "Two."}),
+        ("agents", {"ag:trace:example": '{"task": "Edited"}'}),
+    ],
+)
+def test_typed_text_survives_a_visit_to_another_page(app, page, typed):
+    _open(app, page)
+    for key, text in typed.items():
+        app.text_area(key=key).set_value(text)
+    app.run()
+    for _ in range(2):  # the second visit must not bring back an older text
+        _visit_another_page(app, page)
+        assert {key: app.text_area(key=key).value for key in typed} == typed
+        typed = {key: f"{text} Edited." for key, text in typed.items()}
+        for key, text in typed.items():
+            app.text_area(key=key).set_value(text)
+        app.run()
+    assert not app.warning
+
+
+def test_text_is_drawn_again_when_a_click_reopens_the_same_page(app):
+    """Leaving a text box by clicking a page link can open that page and then this one again,
+    with the text still in session state but the boxes on screen new and empty."""
+    _open(app, "playground")
+    app.text_area(key="pw:task").set_value("Explain DNS").run()
+    assert not app.text_area(key="pw:b").proto.set_value  # nothing pushed while typing
+    sent = app._tree.get_widget_states()
+    _open(app, "rag")
+    app.switch_page("dashboard/views/playground.py")._run(sent)
+    assert app.text_area(key="pw:task").value == "Explain DNS"
+    assert app.text_area(key="pw:task").proto.set_value
+
+
+def test_criteria_weights_and_the_verdict_survive_a_visit_to_another_page(app):
+    _open(app, "playground")
+    _fill_comparison(app)
+    app.multiselect(key="pw:criteria").set_value(["Safety"])
+    app.text_input(key="pw:custom").set_value("Politeness").run()
+    app.slider(key="pw:w:Politeness").set_value(3.0).run()
+    app.button(key="pw:run").click().run()
+    verdict = [s.value for s in app.subheader]
+    assert verdict
+    _visit_another_page(app, "playground")
+    assert app.multiselect(key="pw:criteria").value == ["Safety"]
+    assert app.text_input(key="pw:custom").value == "Politeness"
+    assert app.slider(key="pw:w:Politeness").value == 3.0
+    assert [s.value for s in app.subheader] == verdict
+
+
+@pytest.mark.parametrize(
+    ("page", "edited", "after"),
+    [
+        ("playground", [{"id": "one", "output": "First."}, {"id": None, "output": "Second."}], 2),
+        ("rag", [{"passage": "Only passage."}], 1),
+        ("rag", [], 1),  # every row deleted: a blank row keeps the table's columns
+    ],
+)
+def test_edited_tables_survive_a_visit_to_another_page(app, monkeypatch, page, edited, after):
+    import streamlit as st
+
+    given = []
+
+    def editor(rows, **kwargs):
+        given.append(rows)
+        return edited
+
+    monkeypatch.setattr(st, "data_editor", editor)
+    _open(app, page)
+    app.run()
+    assert given[0] == given[1]  # new data on the same page would reset the editor
+    _visit_another_page(app, page)
+    assert len(given[-1]) == after
+    assert set(given[-1][0]) == set(given[0][0])
+    assert [list(row.values()) for row in given[-1]] == (
+        [[value or "" for value in row.values()] for row in edited] or [[""]]
+    )
+
+
+def test_deleting_the_session_also_clears_what_was_typed(tmp_path, monkeypatch):
+    at = _demo_app(tmp_path, monkeypatch)
+    _open(at, "playground")
+    _fill_comparison(at)
+    at.run()
+    _open(at, "settings")
+    at.button(key="set:forget").click().run()
+    assert not at.exception
+    _open(at, "playground")
+    assert at.text_area(key="pw:task").value == ""

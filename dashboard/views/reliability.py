@@ -14,6 +14,7 @@ from dashboard.common import (
     experiment_store,
     forget_results,
     judge_mode,
+    kept,
     plain,
     run_safely,
     save_result,
@@ -35,33 +36,32 @@ consistency_tab, agreement_tab = st.tabs(["Repeated-judgment consistency", "Judg
 with consistency_tab:
     task = st.text_input(
         "Task",
-        value="Explain what an API is to a non-technical reader",
-        key="rel:task",
+        key=kept("rel:task", "Explain what an API is to a non-technical reader"),
         max_chars=max_chars,
     )
     left, right = st.columns(2)
     output_a = left.text_area(
         "Output A",
-        value="An API is like a waiter: it carries your order to the kitchen and brings back "
-        "what you asked for.",
-        key="rel:a",
+        key=kept(
+            "rel:a",
+            "An API is like a waiter: it carries your order to the kitchen and brings back "
+            "what you asked for.",
+        ),
         max_chars=max_chars,
     )
     output_b = right.text_area(
         "Output B",
-        value="An API is an application programming interface.",
-        key="rel:b",
+        key=kept("rel:b", "An API is an application programming interface."),
         max_chars=max_chars,
     )
     max_samples = 5 if settings.demo_mode else 10
-    samples = st.slider("Samples", 2, max_samples, min(5, max_samples), key="rel:samples")
+    samples = st.slider("Samples", 2, max_samples, key=kept("rel:samples", min(5, max_samples)))
     temperature = st.slider(
         "Judge temperature",
         0.0,
         1.0,
-        0.7,
-        0.1,
-        key="rel:temperature",
+        step=0.1,
+        key=kept("rel:temperature", 0.7),
         help="At 0, only provider nondeterminism shows. Higher values probe sensitivity.",
     )
     if judge_mode() == "mock":

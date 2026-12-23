@@ -6,6 +6,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-23
+
 ### Added
 
 - `llm-judge validate` measures the judge against human labels: agreement with every vote,
@@ -68,6 +70,10 @@ Dashboard:
 - Ranking candidates that share an id silently dropped all but the last one. The page now
   asks for unique ids. A shared first place names every winner, and the chart lists equal
   scores in the same order as the table.
+- What you typed was lost when you opened another page. Text, criteria, weights, sliders and
+  edited tables on the Playground, RAG, Agent and Reliability pages now stay for the session,
+  and so does the result they produced. In the public demo, **Delete my session's runs**
+  clears them too.
 - A custom criterion longer than 120 characters crashed the page, and one that repeated a
   preset in another case ("helpfulness") failed the evaluation.
 - The Agent page crashed on a trace that isn't UTF-8 and rejected one saved with a byte
@@ -79,7 +85,8 @@ Dashboard:
 - The demo quota and the note that nothing is stored were missing from the sidebar while the
   Experiments or Analytics page had nothing to show.
 - An upload recorded as an experiment is listed under its file name, not a temporary path.
-- The live judge's badge had 2.8:1 text contrast on the dark theme; it now has over 4.5:1.
+- Some text was hard to read on the dark theme: 2.8:1 contrast for the live judge's badge and
+  3.9:1 for the open tab's name and slider values. All of it now has over 4.5:1.
 
 ## [2.5.2] - 2026-12-22
 
@@ -823,7 +830,8 @@ of scripts into an installable, tested, and documented framework.
 - Legacy flat modules (`config.py`, `judge.py`, `prompts.py`) superseded by the
   package.
 
-[Unreleased]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.5.2...HEAD
+[Unreleased]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.6.0...HEAD
+[2.6.0]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.5.2...v2.6.0
 [2.5.2]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.5.1...v2.5.2
 [2.5.1]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.5.0...v2.5.1
 [2.5.0]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.4.1...v2.5.0

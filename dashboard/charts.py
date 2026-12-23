@@ -207,8 +207,11 @@ def ranked_bars(
     value_range: tuple[float, float] = (0.0, 1.0),
     hover_suffix: Sequence[str] | None = None,
 ) -> go.Figure:
-    """Single-series horizontal bars, best at the top (leaderboards, model stats)."""
-    order = sorted(range(len(values)), key=lambda i: values[i])
+    """Single-series horizontal bars, best at the top (leaderboards, model stats).
+
+    Equal values keep the given order from the top, as in the table under the chart.
+    """
+    order = sorted(range(len(values)), key=lambda i: (values[i], -i))  # drawn bottom up
     names = [labels[i] for i in order]
     vals = [values[i] for i in order]
     extra = [hover_suffix[i] for i in order] if hover_suffix else [""] * len(order)

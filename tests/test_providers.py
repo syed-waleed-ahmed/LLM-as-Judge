@@ -88,3 +88,21 @@ def test_retired_model_error_is_actionable():
     result = GroqProvider._to_provider_error(exc)
     assert result.retryable is False
     assert "GROQ_MODEL" in str(result) and "llm-judge health" in str(result)
+
+
+def test_provider_errors_leave_out_account_ids():
+    """Groq and OpenAI name the account in rate-limit errors, which a public demo shows."""
+    from llm_judge.providers.base import shorten
+
+    message = (
+        "Rate limit reached for model openai/gpt-oss-120b in organization "
+        "org_01abcdefgh2345jkmnpq service tier on_demand on tokens per minute (TPM). "
+        "Please try again in 5.2s."
+    )
+    error = GroqProvider._to_provider_error(type("RateLimitError", (Exception,), {})(message))
+    assert "org_01abcdefgh2345jkmnpq" not in str(error)
+    assert "tokens per minute" in str(error) and "gpt-oss-120b" in str(error)
+    assert error.retryable and error.retry_after == pytest.approx(5.2)
+    openai = shorten("Rate limit reached in organization org-AbCdEf0123456789 and proj_A1b2C3d4E5")
+    assert "AbCdEf0123456789" not in openai and "A1b2C3d4E5" not in openai
+    assert shorten("The org_chart field is missing") == "The org_chart field is missing"

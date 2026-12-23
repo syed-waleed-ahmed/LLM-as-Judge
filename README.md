@@ -196,7 +196,7 @@ A multi-page dashboard over the same engine:
 |---|---|
 | **Overview** | Which judge is active, session and stored-run statistics, recent runs |
 | **Playground** | Compare two outputs, grade one, check against a reference, or rank candidates, with optional judge instructions, charts, explanations and warnings |
-| **Datasets** | Upload CSV/JSON/JSONL/YAML (or pick a sample), validate, evaluate, chart and download results; with a `human_winner` column, see how well the judge agrees with people |
+| **Datasets** | Upload CSV/JSON/JSONL/YAML (or pick a sample), validate, evaluate, chart, download and record results; with a `human_winner` column, see how well the judge agrees with people |
 | **Benchmarks** | Run a bundled sample and see per-system statistics |
 | **RAG evaluation** | Faithfulness, answer relevance, context precision and recall, with claim-level verdicts |
 | **Agent evaluation** | Paste or upload a trace: deterministic checks plus a judged grade |
@@ -211,12 +211,12 @@ the **offline mock judge**. The mock judge works without any key, and its
 results are always labelled as not coming from an LLM.
 
 The dashboard has light and dark themes (`.streamlit/config.toml`). Oxblood marks
-the judge: the primary action, a live judge's name and each verdict. Output A and
-Output B get two colours of equal weight, so neither looks favoured. Every verdict
-(a pairwise result, an experiment comparison, a consistency check) is drawn on a
-ruling line against the band in which no verdict is given: the tie margin, or the
-minimum effect. Charts use a colorblind-validated palette with separate light and
-dark versions, and the fonts (Public Sans and Zilla Slab, under the SIL Open Font
+the judge: the primary action and each verdict. Output A and Output B get two
+colours of equal weight, so neither looks favoured. Every verdict (a pairwise
+result, an experiment comparison, a consistency check) is drawn on a ruling line
+against the band in which no verdict is given: the tie margin, or the minimum
+effect. Charts use a colorblind-validated palette with separate light and dark
+versions, and the fonts (Public Sans and Zilla Slab, under the SIL Open Font
 License) are served by the app itself from `static/fonts/`.
 
 For a public deployment, set `JUDGE_DEMO_MODE=true`. That adds per-session

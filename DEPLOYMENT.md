@@ -44,10 +44,11 @@ installs the package *editable* (`-e .[ui]`) on purpose. Community Cloud
 reinstalls requirements only when that file changes, so a regular install
 would keep running the package version from the first deploy while the
 dashboard code moves on. An update that arrives while nobody has the app open
-leaves the old package in the running process; `dashboard/reload.py` notices
-the new version on the next visit and loads it. If the app still reports that
-the installed `llm_judge` package doesn't match its code, choose **Reboot app**
-in the app's menu on <https://share.streamlit.io>.
+leaves the old modules in the running process; `dashboard/reload.py` compares
+the source files on the next visit and loads the new code, whether or not the
+version number changed. If a page still fails with an `ImportError`, or the
+app reports that the installed `llm_judge` package doesn't match its code,
+choose **Reboot app** in the app's menu on <https://share.streamlit.io>.
 
 The dashboard copies `JUDGE_*` and `GROQ_*` secrets into the environment at
 start-up, so every setting in [`.env.example`](.env.example) can also be set

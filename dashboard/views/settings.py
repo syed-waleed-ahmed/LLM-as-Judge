@@ -9,6 +9,7 @@ from dashboard.common import (
     app_settings,
     demo_budgets,
     experiment_store,
+    forget_results,
     judge_mode,
 )
 from llm_judge.cache import shared_cache
@@ -43,12 +44,15 @@ judge_label = (
     f"live {settings.provider} judge" if judge_mode() == "live" else "mock judge (not an LLM)"
 )
 st.markdown(f"Judging with the **{judge_label}**. Switch judges in the sidebar.")
+# The values live in session state, not in ``value=``, so they survive a visit to another
+# page (see keep_session_settings).
+for name in SESSION_SETTINGS:
+    st.session_state.setdefault(f"set:{name}", float(getattr(settings, name)))
 left, right = st.columns(2)
 left.slider(
     "Judge temperature",
     0.0,
-    1.0,
-    value=float(settings.temperature),
+    max(1.0, float(settings.temperature)),
     step=0.1,
     key="set:temperature",
     help="0 gives the most repeatable judgments. Higher values add sampling variation, "
@@ -57,8 +61,7 @@ left.slider(
 right.slider(
     "Tie margin",
     0.0,
-    0.2,
-    value=float(settings.tie_margin),
+    max(0.2, float(settings.tie_margin)),
     step=0.01,
     key="set:tie_margin",
     help="Overall scores closer than this, on the 0-1 scale, count as a tie.",
@@ -185,9 +188,19 @@ if settings.demo_mode:
         "and isn't stored by this app beyond your session. Don't paste confidential data "
         "into a public demo."
     )
-    if st.button("Delete my session's runs", key="set:forget", icon=":material/delete:"):
+
+    def forget_session() -> None:
+        """Runs before the page is drawn again, so the counts above are already right."""
         st.session_state.demo_store = ExperimentStore(":memory:")
         st.session_state.evaluations = 0
+        forget_results()
+
+    if st.button(
+        "Delete my session's runs",
+        key="set:forget",
+        icon=":material/delete:",
+        on_click=forget_session,
+    ):
         st.success("Your session's runs were deleted.")
 else:
     st.markdown(

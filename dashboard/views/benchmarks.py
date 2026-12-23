@@ -7,9 +7,12 @@ import streamlit as st
 from dashboard.common import (
     current_judge,
     experiment_store,
+    forget_results,
     render_summary,
     row_limit,
     run_safely,
+    save_result,
+    saved_result,
     show_stop_reason,
 )
 from llm_judge.datasets import SAMPLE_DATASETS, DatasetRunner, load_sample, summarize
@@ -17,9 +20,9 @@ from llm_judge.experiments import record_dataset_run
 
 st.title("Benchmarks")
 st.caption(
-    "Six small, original, synthetic datasets. Their candidate systems (system-alpha, "
-    "system-beta) are neutral labels, not real models. They're too small to rank real "
-    "models; use them to see the pipeline work end to end."
+    f"{len(SAMPLE_DATASETS)} small, original, synthetic datasets. Their candidate systems "
+    "(system-alpha, system-beta) are neutral labels, not real models. They're too small to "
+    "rank real models; use them to see the pipeline work end to end."
 )
 
 name = st.selectbox(
@@ -34,6 +37,7 @@ records = load_sample(name)[: row_limit()]
 st.caption(f"{len(records)} row(s). Each run is recorded in the 'benchmarks' experiment.")
 
 if st.button("Run benchmark", type="primary", key="bm:run"):
+    forget_results("bm")
     judge = current_judge()
     bar = st.progress(0.0, text="Starting...")
 
@@ -44,17 +48,23 @@ if st.button("Run benchmark", type="primary", key="bm:run"):
         lambda: DatasetRunner(judge, list(sample.criteria), progress=progress).run(records)
     )
     if run:
-        show_stop_reason(run.stop_reason)
-    if run and run.succeeded:
         provider = getattr(judge.provider, "name", "judge")
-        info = record_dataset_run(
-            experiment_store(),
-            run,
-            judge,
-            experiment="benchmarks",
-            name=f"{name} · {provider}",
-            dataset_source=f"sample:{name}",
-        )
+        info = None
+        if run.succeeded:
+            info = record_dataset_run(
+                experiment_store(),
+                run,
+                judge,
+                experiment="benchmarks",
+                name=f"{name} · {provider}",
+                dataset_source=f"sample:{name}",
+            )
+        save_result("bm", name, (run, provider, info))
+
+if saved := saved_result("bm", name):
+    run, provider, info = saved
+    show_stop_reason(run.stop_reason)
+    if info:
         if provider == "mock":
             st.warning(
                 "These scores come from the mock heuristic, not an LLM. Switch to the live "

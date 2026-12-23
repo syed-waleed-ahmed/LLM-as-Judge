@@ -7,7 +7,15 @@ import json
 import streamlit as st
 from pydantic import ValidationError as PydanticValidationError
 
-from dashboard.common import current_judge, render_pointwise, run_safely
+from dashboard.common import (
+    current_judge,
+    forget_results,
+    plain,
+    render_pointwise,
+    run_safely,
+    save_result,
+    saved_result,
+)
 from llm_judge.agents import AgentTrace
 
 EXAMPLE = {
@@ -45,43 +53,55 @@ st.caption(
 )
 
 upload = st.file_uploader("Trace file (JSON)", type=["json"], key="ag:upload")
-default = upload.getvalue().decode("utf-8") if upload else json.dumps(EXAMPLE, indent=2)
+default = json.dumps(EXAMPLE, indent=2)
+if upload:
+    try:
+        default = upload.getvalue().decode("utf-8-sig")  # editors on Windows may add a mark
+    except UnicodeDecodeError:
+        default = ""
+        st.error(f"Can't read {plain(upload.name)}: it's not valid UTF-8 text. Save it as UTF-8.")
 # Keyed by the upload, so a new file replaces the text instead of being ignored
 # (a keyed widget keeps its old value when only ``value=`` changes).
 source_key = upload.file_id if upload else "example"
 text = st.text_area("Trace", value=default, height=360, key=f"ag:trace:{source_key}")
 
 if st.button("Evaluate", type="primary", key="ag:run"):
+    forget_results("ag")
     try:
         trace = AgentTrace.model_validate_json(text)
     except PydanticValidationError as exc:
+        problem = exc.errors()[0]
+        where = ".".join(str(part) for part in problem.get("loc", ()))
         st.error(
-            f"The trace is not valid: {exc.errors()[0].get('msg')} at {exc.errors()[0].get('loc')}"
+            f"The trace is not valid{f' at {plain(where)}' if where else ''}: "
+            f"{plain(problem.get('msg'))}"
         )
     else:
         with st.spinner("Checking and judging..."):
             result = run_safely(lambda: current_judge().evaluate_agent(trace))
-        if result:
-            m = result.metrics
-            c1, c2, c3, c4 = st.columns(4)
-            c1.metric("Steps", m.steps)
-            c2.metric("Tool calls", m.tool_calls)
-            c3.metric("Invalid / failed calls", f"{m.invalid_tool_calls} / {m.failed_tool_calls}")
-            c4.metric(
-                "Expected tools used",
-                "n/a" if m.expected_tool_recall is None else f"{m.expected_tool_recall:.0%}",
-            )
-            if result.checks:
-                st.markdown("#### Trajectory checks")
-                st.caption("Deterministic checks of the trace; no LLM is involved.")
-                for check in result.checks:
-                    where = f"step {check.step}: " if check.step else ""
-                    message = f"{where}{check.message}"
-                    if check.severity == "error":
-                        st.error(message, icon=":material/error:")
-                    else:
-                        st.warning(message, icon=":material/warning:")
+        save_result("ag", text, result)
+
+if result := saved_result("ag", text):
+    m = result.metrics
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Steps", m.steps)
+    c2.metric("Tool calls", m.tool_calls)
+    c3.metric("Invalid / failed calls", f"{m.invalid_tool_calls} / {m.failed_tool_calls}")
+    c4.metric(
+        "Expected tools used",
+        "n/a" if m.expected_tool_recall is None else f"{m.expected_tool_recall:.0%}",
+    )
+    if result.checks:
+        st.markdown("#### Trajectory checks")
+        st.caption("Deterministic checks of the trace; no LLM is involved.")
+        for check in result.checks:
+            where = f"step {check.step}: " if check.step else ""
+            message = f"{where}{plain(check.message)}"
+            if check.severity == "error":
+                st.error(message, icon=":material/error:")
             else:
-                st.success("No trajectory problems found.", icon=":material/check_circle:")
-            st.markdown("#### Judged grade")
-            render_pointwise(result.grade, key="ag")
+                st.warning(message, icon=":material/warning:")
+    else:
+        st.success("No trajectory problems found.", icon=":material/check_circle:")
+    st.markdown("#### Judged grade")
+    render_pointwise(result.grade, key="ag")

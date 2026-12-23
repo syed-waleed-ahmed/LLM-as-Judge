@@ -239,9 +239,10 @@ def compare_runs(
         return comparison
     if kind != "pairwise":
         names = [n for n in baseline.criteria if n in candidate.criteria]
-        matched = [rid for rid in shared if rid not in mismatched]
-        before = _criteria_means([base_rows[r] for r in matched], names)
-        after = _criteria_means([cand_rows[r] for r in matched], names)
+        # The headline's rows only: a row that failed in one run would otherwise shift
+        # that run's mean and show up as a criterion change.
+        before = _criteria_means([base_rows[d.row_id] for d in deltas], names)
+        after = _criteria_means([cand_rows[d.row_id] for d in deltas], names)
         comparison.criteria_deltas = {
             n: round(after[n] - before[n], 4) for n in names if n in before and n in after
         }

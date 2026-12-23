@@ -81,6 +81,8 @@ this project handles the parts that usually get skipped:
   verbosity bias, self-preference risk and order-dependent verdicts.
 - **Resilience.** Transient provider failures (rate limits, timeouts, 5xx) are
   retried with exponential backoff; permanent errors fail fast.
+- **Validation.** One command measures the judge against your own human labels,
+  so you know how far to trust it before you rely on it.
 - **Scale.** A concurrent batch runner grades thousands of rows from CSV/JSONL,
   isolating per-row failures so one bad row never aborts the run.
 
@@ -94,6 +96,7 @@ this project handles the parts that usually get skipped:
 |---|---|
 | **Library, CLI, UI & REST API** | One evaluation core, four ways to use it. |
 | **Evaluation modes** | Pairwise (A vs B), pointwise, reference-based, multi-candidate ranking, RAG (faithfulness, context precision/recall) and agent trajectories. |
+| **Judge validation** | `llm-judge validate` scores the judge against your human labels: agreement, kappa, position and length bias, each with a confidence interval and a yardstick. |
 | **Judge reliability** | Repeated-judgment consistency with confidence intervals; inter-judge agreement (Cohen's kappa, Spearman). |
 | **Multi-criteria** | Score on several criteria at once (built-in or custom), with optional weights. |
 | **Bias mitigation** | Optional A/B order swapping to reduce position bias. |
@@ -193,7 +196,7 @@ A multi-page dashboard over the same engine:
 |---|---|
 | **Overview** | Which judge is active, session and stored-run statistics, recent runs |
 | **Playground** | Compare two outputs, grade one, check against a reference, or rank candidates, with optional judge instructions, charts, explanations and warnings |
-| **Datasets** | Upload CSV/JSON/JSONL/YAML (or pick a sample), validate, evaluate, chart and download results |
+| **Datasets** | Upload CSV/JSON/JSONL/YAML (or pick a sample), validate, evaluate, chart and download results; with a `human_winner` column, see how well the judge agrees with people |
 | **Benchmarks** | Run a bundled sample and see per-system statistics |
 | **RAG evaluation** | Faithfulness, answer relevance, context precision and recall, with claim-level verdicts |
 | **Agent evaluation** | Paste or upload a trace: deterministic checks plus a judged grade |
@@ -488,6 +491,53 @@ available tools, the ordered steps (`thought`, `tool_call`, `tool_result`,
 
 CLI: `llm-judge agent --trace-file trace.json`.
 
+### Validating the judge against human labels
+
+A judge's verdicts are only worth something if they match what people would
+say about *your* data. Label some pairs yourself, then measure it:
+
+```csv
+id,task_description,output_a,output_b,human_winner
+1,Explain DNS,"DNS maps names to IP addresses.","It's internet stuff.",A
+2,Write a tagline,"Fast. Simple. Yours.","Our product is good.",A|A|tie
+```
+
+`human_winner` is `A`, `B` or `tie`, or several people's votes separated by
+`|`. The judge never sees it.
+
+```bash
+llm-judge validate --input labelled.csv --output verdicts.jsonl --report agreement.md
+```
+
+Every pair is judged in both orders, and the report puts each number next to
+what it should be read against:
+
+| Question | Reported | Read against |
+|---|---|---|
+| Does the judge agree with people? | Agreement with every vote, agreement where neither side said tie, Cohen's kappa | Always answering the most common label; a coin flip |
+| How well could it do? | The judge's agreement with a person | How often two people agree on the same rows (needs several votes per row) |
+| Does the order matter? | How often swapping the outputs changes the verdict, and how often the first one wins | 0%, and 50% |
+| Is judging both orders worth twice the calls? | The gain in agreement over one order | 0 |
+| Does it just pick the longer answer? | How often the longer answer wins | How often *people* pick it: longer is often better, so only the difference is bias |
+
+It also rescores the stored verdicts at other tie margins, at no extra cost.
+All intervals are 95% and treat the votes on one row as one piece of evidence,
+so extra votes on the same rows don't fake precision. Label at least 30 rows;
+a few hundred gives useful intervals.
+
+Correcting a label doesn't invalidate a checkpoint, so nothing is judged twice.
+On a free tier, `--max-calls 90` stops before the daily quota runs out, and
+`--resume` continues the next day. `--single-order` halves the calls and skips
+the position check. From Python, call
+`llm_judge.human_agreement.measure_human_agreement(report.outcomes)` on any
+labelled pairwise run.
+
+The default judge has been measured this way on public MT-Bench votes. In a
+30-pair pilot it agreed with 72% of the human votes (95% interval 54% to 85%),
+and with 82% of those where neither side said tie (64% to 92%). See
+[BENCHMARKS.md](BENCHMARKS.md#1-agreement-with-people-mt-bench) for the method, the
+comparison with GPT-4 and the limits.
+
 ### Judge reliability
 
 - `measure_consistency(judge, task, output_a=..., output_b=...)` judges the
@@ -515,7 +565,7 @@ from the columns:
 
 | Kind | Required columns | Optional |
 |---|---|---|
-| `pairwise` | `task_description`, `output_a`, `output_b` | `id`, `model_a`, `model_b` |
+| `pairwise` | `task_description`, `output_a`, `output_b` | `id`, `model_a`, `model_b`, `human_winner` |
 | `pointwise` | `task_description`, `output` | `id`, `model` |
 | `reference` | `task_description`, `output`, `reference` | `id`, `model` |
 
@@ -533,6 +583,7 @@ llm-judge datasets validate data.csv     # kinds, duplicates, missing values, fi
 llm-judge batch --input data.csv --output results.csv --workers 8
 llm-judge batch --input data.csv --output results.csv --resume   # after a crash or Ctrl+C
 llm-judge batch --input big.jsonl --output sample.csv --sample 200 --seed 1
+llm-judge batch --input big.jsonl --output big.csv --max-calls 90  # stop within a free tier's quota
 ```
 
 Batch runs are built for large, flaky workloads:
@@ -548,6 +599,9 @@ Batch runs are built for large, flaky workloads:
   before parsing.
 - **Failure isolation.** A failing row is recorded with its error and never
   aborts the run.
+- **Spent quotas stop the run.** When `--max-calls` or the provider's daily
+  quota is used up, the run stops, says why and keeps its checkpoint, instead
+  of failing every remaining row.
 
 Each run ends with a summary: winners and **per-model win rates** for
 pairwise data, and mean scores per model, mean token F1 and rows with
@@ -770,6 +824,7 @@ src/llm_judge/           # Installable package (src layout)
 ├─ rag.py                # RAG verdicts -> faithfulness, context precision/recall
 ├─ agents.py             # Agent trace checks + judged trajectory grade
 ├─ reliability.py        # Consistency, Cohen's kappa, Spearman agreement
+├─ human_agreement.py    # The judge measured against human labels
 ├─ batch.py              # v1 batch API (kept for compatibility)
 ├─ cache.py              # Opt-in in-memory cache of identical temperature-0 results
 ├─ csv_safety.py         # Neutralises spreadsheet formulas in exported CSV cells

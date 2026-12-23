@@ -68,6 +68,13 @@ def _temperature(value: str) -> float:
     return number
 
 
+def _call_limit(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return number
+
+
 def _read_text_arg(value: str | None, file_value: str | None, name: str) -> str:
     """Resolve a text argument from an inline value or a file path."""
     if file_value:
@@ -139,13 +146,15 @@ def _build_criteria(raw_criteria: str, raw_weights: str | None) -> list[Criterio
     return criteria
 
 
-def _add_dataset_run_options(p: argparse.ArgumentParser) -> None:
-    p.add_argument(
-        "--kind",
-        choices=["pairwise", "pointwise", "reference"],
-        default=None,
-        help="Dataset kind (default: inferred from the columns).",
-    )
+def _add_dataset_run_options(p: argparse.ArgumentParser, *, labelled: bool = False) -> None:
+    """Options shared by the dataset commands; ``labelled`` ones are always pairwise."""
+    if not labelled:
+        p.add_argument(
+            "--kind",
+            choices=["pairwise", "pointwise", "reference"],
+            default=None,
+            help="Dataset kind (default: inferred from the columns).",
+        )
     p.add_argument(
         "--criteria",
         default=None,
@@ -154,11 +163,19 @@ def _add_dataset_run_options(p: argparse.ArgumentParser) -> None:
     )
     p.add_argument("--weights", default=None, help='Relative weights, e.g. "Helpfulness=2".')
     p.add_argument("--workers", type=int, default=None, help="Max concurrent requests.")
-    p.add_argument(
-        "--mitigate-bias",
-        action="store_true",
-        help="Run each pair in both orders and average to reduce position bias.",
-    )
+    if labelled:
+        p.add_argument(
+            "--single-order",
+            action="store_true",
+            help="Judge each pair once instead of in both orders: half the calls, but "
+            "position bias is not measured.",
+        )
+    else:
+        p.add_argument(
+            "--mitigate-bias",
+            action="store_true",
+            help="Run each pair in both orders and average to reduce position bias.",
+        )
     p.add_argument("--limit", type=int, default=None, help="Only evaluate the first N rows.")
     p.add_argument(
         "--sample", type=int, default=None, help="Evaluate a reproducible random sample of N rows."
@@ -178,6 +195,30 @@ def _add_dataset_run_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--run-name", default=None, help="Label for the recorded run.")
     p.add_argument("--db", default=None, help="Experiment database (default: JUDGE_DB_PATH).")
     _add_instructions_args(p)
+
+
+def _add_checkpoint_options(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--checkpoint",
+        default=None,
+        help="Checkpoint file (default: <output>.checkpoint.jsonl). Removed after a "
+        "fully successful run.",
+    )
+    p.add_argument(
+        "--max-calls",
+        type=_call_limit,
+        default=None,
+        help="Stop after N judge requests and keep the checkpoint, e.g. to spread a run over "
+        "several days of a free tier. Repair retries count; requests refused by a rate limit "
+        "don't. Rows then run one at a time unless --workers is given.",
+    )
+    p.add_argument("--no-checkpoint", action="store_true", help="Don't write a checkpoint.")
+    p.add_argument("--resume", action="store_true", help="Continue from an existing checkpoint.")
+    p.add_argument(
+        "--no-retry-failed",
+        action="store_true",
+        help="On --resume, keep previously failed rows instead of retrying them.",
+    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -235,19 +276,23 @@ def _build_parser() -> argparse.ArgumentParser:
     ba.add_argument("--input", required=True, help="Dataset: .csv, .jsonl, .json or .yaml.")
     ba.add_argument("--output", required=True, help="Results: .csv, .jsonl or .json.")
     _add_dataset_run_options(ba)
-    ba.add_argument(
-        "--checkpoint",
-        default=None,
-        help="Checkpoint file (default: <output>.checkpoint.jsonl). Removed after a "
-        "fully successful run.",
+    _add_checkpoint_options(ba)
+
+    # validate ------------------------------------------------------------
+    va = sub.add_parser(
+        "validate",
+        help="Measure the judge against human labels: agreement, position and length bias.",
     )
-    ba.add_argument("--no-checkpoint", action="store_true", help="Don't write a checkpoint.")
-    ba.add_argument("--resume", action="store_true", help="Continue from an existing checkpoint.")
-    ba.add_argument(
-        "--no-retry-failed",
-        action="store_true",
-        help="On --resume, keep previously failed rows instead of retrying them.",
+    va.add_argument(
+        "--input",
+        required=True,
+        help="Pairwise dataset with a human_winner column: A, B or tie, or several votes "
+        "as 'A|A|tie'.",
     )
+    va.add_argument("--output", required=True, help="Every verdict: .csv, .jsonl or .json.")
+    va.add_argument("--report", default=None, help="Also write a Markdown report to this file.")
+    _add_dataset_run_options(va, labelled=True)
+    _add_checkpoint_options(va)
 
     # datasets ------------------------------------------------------------
     ds = sub.add_parser("datasets", help="Validate datasets and work with bundled samples.")
@@ -435,7 +480,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _settings(args: argparse.Namespace) -> Settings:
-    """Load settings and apply command-line overrides (--provider, --mitigate-bias)."""
+    """Load settings and apply command-line overrides (--provider, --mitigate-bias, ...)."""
     from .config import get_settings
 
     updates: dict[str, object] = {}
@@ -443,6 +488,8 @@ def _settings(args: argparse.Namespace) -> Settings:
         updates["provider"] = args.provider.strip().lower().replace("-", "_")
     if getattr(args, "mitigate_bias", False):
         updates["mitigate_position_bias"] = True
+    if hasattr(args, "single_order"):
+        updates["mitigate_position_bias"] = not args.single_order
     settings = get_settings()
     return settings.model_copy(update=updates) if updates else settings
 
@@ -554,33 +601,45 @@ def _cmd_evaluate(args: argparse.Namespace) -> int:
     return 0
 
 
-def _print_report(report: DatasetReport) -> None:
+def _print_report(args: argparse.Namespace, report: DatasetReport) -> None:
     kind = report.kind or "unknown"
-    print(f"{report.source}: {report.format}, kind {kind}, {report.rows} row(s)")
-    print(f"  valid rows: {report.valid_rows}/{report.rows}")
+    _info(args, f"{report.source}: {report.format}, kind {kind}, {report.rows} row(s)")
+    _info(args, f"  valid rows: {report.valid_rows}/{report.rows}")
     if report.fingerprint:
-        print(f"  fingerprint (dataset version): {report.fingerprint}")
+        _info(args, f"  fingerprint (dataset version): {report.fingerprint}")
     if report.aliases:
         aliases = ", ".join(f"{k} -> {v}" for k, v in report.aliases.items())
-        print(f"  column aliases: {aliases}")
+        _info(args, f"  column aliases: {aliases}")
     if report.unknown_columns:
-        print(f"  ignored columns: {', '.join(report.unknown_columns)}")
+        _info(args, f"  ignored columns: {', '.join(report.unknown_columns)}")
     for issue in report.issues:
         where = f"row {issue.row}" if issue.row else "dataset"
-        print(f"  {issue.severity}: {where}: {issue.message}")
+        _info(args, f"  {issue.severity}: {where}: {issue.message}")
     if report.issues_truncated:
-        print(f"  ... and {report.issues_truncated} more issue(s)")
+        _info(args, f"  ... and {report.issues_truncated} more issue(s)")
 
 
-def _load_for_run(args: argparse.Namespace, source: str | Path, kind: str | None) -> list[Record]:
-    from .datasets import load_dataset, sample_records
+def _load_for_run(
+    args: argparse.Namespace, source: str | Path, kind: str | None, *, labelled: bool = False
+) -> list[Record]:
+    from .datasets import PairwiseRecord, load_dataset, sample_records
 
     records, report = load_dataset(source, kind=kind, settings=_settings(args))  # type: ignore[arg-type]
     if not report.ok:
-        _print_report(report)
+        _print_report(args, report)
         if not (args.skip_invalid and records):
             raise CliError("the dataset has problems (see above); fix them or pass --skip-invalid")
-        print(f"Continuing with {len(records)} valid row(s) (--skip-invalid).")
+        _info(args, f"Continuing with {len(records)} valid row(s) (--skip-invalid).")
+    if labelled:
+        scored = [r for r in records if isinstance(r, PairwiseRecord) and r.human_votes]
+        if not scored:
+            raise CliError(
+                "no row has a human label; add a human_winner column with A, B or tie "
+                "(several votes: 'A|A|tie')"
+            )
+        if len(scored) < len(records):
+            _info(args, f"Skipping {len(records) - len(scored)} row(s) without a human label.")
+        records = [*scored]
     if args.sample is not None:
         records = sample_records(records, args.sample, seed=args.seed)
     if args.limit is not None:
@@ -600,10 +659,17 @@ def _run_dataset(
     from .judge import Judge
 
     judge = Judge(settings=_settings(args))
+    workers = args.workers
+    if max_calls := getattr(args, "max_calls", None):
+        from .providers.quota import CallBudget, QuotaProvider
+
+        budget = CallBudget(max_calls, name="--max-calls budget")
+        judge.provider = QuotaProvider(judge.provider, [budget])
+        workers = workers or 1  # so the last calls aren't split between unfinished rows
     runner = DatasetRunner(
         judge,
         criteria,
-        max_workers=args.workers,
+        max_workers=workers,
         checkpoint=checkpoint,
         resume=getattr(args, "resume", False),
         retry_failed=not getattr(args, "no_retry_failed", False),
@@ -681,10 +747,7 @@ def _cmd_batch(args: argparse.Namespace) -> int:
     _check_output_path(args.output)
     records = _load_for_run(args, args.input, args.kind)
     criteria = _build_criteria(args.criteria, args.weights) if args.criteria else None
-    checkpoint: Path | None = None
-    if not args.no_checkpoint:
-        checkpoint = Path(args.checkpoint or f"{args.output}.checkpoint.jsonl")
-
+    checkpoint = _checkpoint_path(args)
     report, judge = _run_dataset(args, records, criteria, checkpoint)
     write_outcomes(report.outcomes, args.output)
     summary = summarize(report)
@@ -698,8 +761,20 @@ def _cmd_batch(args: argparse.Namespace) -> int:
         f"({report.succeeded} ok, {report.failed} failed).",
     )
     _maybe_record(args, report, judge, str(args.input))
+    return _finish_run(report, checkpoint)
 
+
+def _checkpoint_path(args: argparse.Namespace) -> Path | None:
+    if args.no_checkpoint:
+        return None
+    return Path(args.checkpoint or f"{args.output}.checkpoint.jsonl")
+
+
+def _finish_run(report: RunReport, checkpoint: Path | None) -> int:
+    """The exit code of a run; its checkpoint is kept for --resume unless every row succeeded."""
     if report.interrupted:
+        if report.stop_reason:
+            print(f"Stopped early: {report.stop_reason}", file=sys.stderr)
         print(f"Interrupted. Resume with: --resume (checkpoint: {checkpoint})", file=sys.stderr)
         return 130
     if report.failed:
@@ -711,6 +786,43 @@ def _cmd_batch(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_validate(args: argparse.Namespace) -> int:
+    from .datasets import write_outcomes
+    from .human_agreement import (
+        human_agreement_markdown,
+        human_agreement_rows,
+        measure_human_agreement,
+    )
+
+    _check_output_path(args.output)
+    records = _load_for_run(args, args.input, "pairwise", labelled=True)
+    criteria = _build_criteria(args.criteria, args.weights) if args.criteria else None
+    checkpoint = _checkpoint_path(args)
+    run, judge = _run_dataset(args, records, criteria, checkpoint)
+    write_outcomes(run.outcomes, args.output)
+    _maybe_record(args, run, judge, str(args.input))
+    if run.interrupted and not run.succeeded:
+        return _finish_run(run, checkpoint)  # nothing to measure yet
+    report = measure_human_agreement(run.outcomes, tie_margin=judge.settings.tie_margin)
+
+    if args.json:
+        print(_json_text(report.model_dump(mode="json")))
+    else:
+        print(f"\n{report.judge} on {report.items} labelled row(s), {report.votes} human vote(s)\n")
+        for measure, value, interval, against in human_agreement_rows(report):
+            print(f"  {measure:<43} {value:>12}  [{interval}]")
+            print(f"  {'':<43} {'':>12}  {against}")
+        for note in report.notes:
+            print(f"\n  note: {note}")
+    _info(args, f"\nWrote {len(run.outcomes)} verdict(s) to {args.output}.")
+    if args.report:
+        out = Path(args.report)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(human_agreement_markdown(report), encoding="utf-8")
+        _info(args, f"Wrote the report to {out}")
+    return _finish_run(run, checkpoint)
+
+
 def _cmd_datasets(args: argparse.Namespace) -> int:
     from .datasets import SAMPLE_DATASETS, sample_text, validate_dataset
 
@@ -719,7 +831,7 @@ def _cmd_datasets(args: argparse.Namespace) -> int:
         if args.json:
             print(_json_text(report.model_dump(mode="json")))
         else:
-            _print_report(report)
+            _print_report(args, report)
             print("OK" if report.ok else "INVALID")
         return 0 if report.ok else 1
     if args.datasets_command == "samples":
@@ -1206,6 +1318,8 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_evaluate(args)
         if args.command == "batch":
             return _cmd_batch(args)
+        if args.command == "validate":
+            return _cmd_validate(args)
         if args.command == "datasets":
             return _cmd_datasets(args)
         if args.command == "benchmark":

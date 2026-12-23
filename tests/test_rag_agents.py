@@ -67,6 +67,15 @@ def test_rag_metrics_are_computed_from_the_verdicts():
     assert "REFERENCE" in system and "reference_statements" in system
 
 
+def test_rag_accepts_null_for_optional_parts_without_a_repair_call():
+    provider = FakeProvider(
+        _rag_payload(answer_relevance={"score": 10, "explanation": None}, reference_statements=None)
+    )
+    result = _judge(provider).evaluate_rag("q?", CONTEXTS, "answer")
+    assert result.answer_relevance_explanation == ""
+    assert provider.calls == 1
+
+
 def test_rag_without_reference_has_no_recall_and_no_reference_task():
     provider = FakeProvider(_rag_payload())
     result = _judge(provider).evaluate_rag("q?", CONTEXTS, "answer")

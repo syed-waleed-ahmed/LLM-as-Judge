@@ -1,0 +1,169 @@
+"""The MT-Bench study script: votes become a labelled dataset, verdicts become a public table."""
+
+from __future__ import annotations
+
+import csv
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+from llm_judge.datasets import load_rows
+
+ROOT = Path(__file__).resolve().parent.parent
+_spec = importlib.util.spec_from_file_location("mtbench_study", ROOT / "scripts/mtbench_study.py")
+assert _spec and _spec.loader
+study = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(study)
+
+
+def _vote(winner: str, *, a="llama", b="gpt", question=81, turn=1, answers=None) -> dict:
+    answers = answers or {"llama": "llama says", "gpt": "gpt says"}
+
+    def conversation(model: str) -> list[dict]:
+        return [
+            {"role": "user", "content": f"question {question}"},
+            {"role": "assistant", "content": answers[model]},
+            {"role": "user", "content": "follow-up"},
+        ]
+
+    return {
+        "question_id": question,
+        "model_a": a,
+        "model_b": b,
+        "winner": winner,
+        "turn": turn,
+        "conversation_a": conversation(a),
+        "conversation_b": conversation(b),
+    }
+
+
+def test_votes_are_merged_per_pair_whichever_way_round_they_were_shown():
+    votes = [_vote("model_a"), _vote("model_a", a="gpt", b="llama"), _vote("tie")]
+    (row,) = study.build_rows(votes, seed=0)
+    assert row == {
+        "id": "q81-gpt-llama",
+        "task_description": "question 81",
+        "output_a": "gpt says",
+        "output_b": "llama says",
+        "model_a": "gpt",
+        "model_b": "llama",
+        "human_winner": "B|A|tie",
+    }
+    assert load_rows([row])[1].ok
+
+
+def test_only_first_turns_with_two_real_answers_are_kept():
+    empty = _vote("model_a", question=83, answers={"llama": " ", "gpt": "gpt says"})
+    rows = study.build_rows([_vote("model_a"), _vote("model_a", question=82, turn=2), empty], 0)
+    assert [r["id"] for r in rows] == ["q81-gpt-llama"]
+
+
+def test_a_longer_run_extends_a_shorter_one():
+    votes = [_vote("model_a", question=q) for q in range(81, 101)]
+    ids = [r["id"] for r in study.build_rows(votes, seed=1)]
+    assert ids == [r["id"] for r in study.build_rows(votes[::-1], seed=1)]
+    assert ids != sorted(ids)
+
+
+def _result(row_id: str, votes: str, winner: str, orders=("A", "B")) -> dict:
+    def scores(label: str) -> dict:
+        a, b = {"A": (0.9, 0.2), "B": (0.2, 0.9), "tie": (0.5, 0.5)}[label]
+        return {"overall_winner": label, "overall_score_a": a, "overall_score_b": b}
+
+    entry = {
+        "criterion": "Helpfulness",
+        "output_a_score": 5,
+        "output_b_score": 5,
+        "output_a_explanation": "secret text",
+        "output_b_explanation": "",
+        "winner": winner,
+    }
+    runs = {"original": scores(orders[0]), "swapped": scores(orders[1])}
+    metadata = {"judge": {"provider": "groq", "model": "m"}, "runs": runs}
+    result = {**scores(winner), "criteria": [entry], "metadata": metadata}
+    return {"id": row_id, "ok": True, "human_winner": votes, "result": result}
+
+
+def test_published_verdicts_carry_the_numbers_but_none_of_the_texts(tmp_path):
+    results = tmp_path / "r.jsonl"
+    results.write_text(
+        json.dumps(_result("q81-gpt-llama", "A|tie", "A"))
+        + "\n"
+        + json.dumps({"id": "q82-gpt-llama", "ok": False, "result": None})
+        + "\n",
+        encoding="utf-8",
+    )
+    gpt4 = {"q81-gpt-llama": "B"}
+    out = tmp_path / "v.csv"
+    study.write_verdicts(study.read_results(results), gpt4, out)
+    text = out.read_text(encoding="utf-8")
+    assert "secret" not in text
+    (row,) = csv.DictReader(text.splitlines())
+    assert row["id"] == "q81-gpt-llama"
+    assert (row["judge"], row["original_order"], row["swapped_order"]) == ("A", "A", "B")
+    assert (row["human_votes"], row["gpt4"]) == ("A|tie", "B")
+
+
+def test_published_verdicts_cannot_carry_a_spreadsheet_formula(tmp_path):
+    out = tmp_path / "v.csv"
+    study.write_verdicts([_result("=1+1", "A", "A")], {"=1+1": "A"}, out)
+    (row,) = csv.DictReader(out.read_text(encoding="utf-8").splitlines())
+    assert row["id"] == "'=1+1"
+
+
+def test_results_without_a_judged_row_are_refused(tmp_path):
+    results = tmp_path / "r.jsonl"
+    results.write_text(json.dumps({"id": "q81-gpt-llama", "ok": False}) + "\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="no judged row"):
+        study.read_results(results)
+
+
+def test_gpt4_is_scored_on_exactly_the_rows_the_judge_was():
+    judged = [_result("q81-gpt-llama", "A|A", "B"), _result("q82-gpt-llama", "B", "B")]
+    gpt4 = {"q81-gpt-llama": "A", "q82-gpt-llama": "B", "q99-gpt-llama": "A"}
+    report = study.score_labels(judged, gpt4, "gpt-4")
+    assert (report.items, report.votes, report.agreement.value) == (2, 3, 1.0)
+
+
+def test_gpt4_verdicts_are_oriented_like_the_dataset():
+    pairs = [_vote("model_a"), _vote("tie (inconsistent)", question=82), _vote("model_b", turn=2)]
+    assert study.gpt4_verdicts(pairs) == {"q81-gpt-llama": "B", "q82-gpt-llama": "tie"}
+
+
+def test_a_changed_download_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(study, "_fetch", lambda url: b"something else")
+    with pytest.raises(SystemExit, match="sha256"):
+        study.download(tmp_path)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_published_figures_follow_from_the_published_verdicts():
+    """BENCHMARKS.md must not drift from benchmarks/mtbench/*.csv, or the other way round."""
+    with (ROOT / "benchmarks/mtbench/gpt-oss-120b.csv").open(encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    judged = [
+        _result(
+            row["id"],
+            row["human_votes"],
+            row["judge"],
+            orders=(row["original_order"], row["swapped_order"]),
+        )
+        for row in rows
+    ]
+    judge = study.score_labels(judged, {r["id"]: r["judge"] for r in rows}, "judge")
+    gpt4 = study.score_labels(judged, {r["id"]: r["gpt4"] for r in rows}, "gpt-4")
+    flips = sum(r["original_order"] != r["swapped_order"] for r in rows)
+
+    def cell(estimate) -> str:
+        return f"{estimate.value:.1%} ({estimate.ci_low:.1%} to {estimate.ci_high:.1%})"
+
+    text = (ROOT / "BENCHMARKS.md").read_text(encoding="utf-8")
+    for name, report in (("`openai/gpt-oss-120b`", judge), ("GPT-4, published verdicts", gpt4)):
+        line = f"| {name} | {cell(report.agreement)} | {cell(report.agreement_without_ties)} |"
+        assert line in text, line
+    ceiling = judge.human_ceiling
+    assert f"| Two people | {cell(ceiling.human)} |" in text
+    assert f"{judge.items} pairs, {judge.votes} human votes" in text
+    assert f"changed the verdict on {flips} of {len(rows)} pairs" in text

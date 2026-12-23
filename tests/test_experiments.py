@@ -10,7 +10,7 @@ import pytest
 import llm_judge.config as config_module
 from llm_judge.cli import main
 from llm_judge.config import Settings
-from llm_judge.datasets import DatasetRunner, PairwiseRecord, load_sample
+from llm_judge.datasets import DatasetRunner, PairwiseRecord, PointwiseRecord, load_sample
 from llm_judge.exceptions import ProviderError
 from llm_judge.experiments import (
     ExperimentError,
@@ -24,7 +24,7 @@ from llm_judge.judge import Judge
 from llm_judge.models import Criterion
 from llm_judge.providers import MockProvider
 
-from .conftest import FnProvider, slots
+from .conftest import FnProvider, make_pointwise_payload, single_output, slots
 
 
 def _judge(**overrides) -> Judge:
@@ -178,6 +178,26 @@ def test_detects_an_improvement(store):
     worse = _record(store, _degrade(load_sample("general_qa"), {"qa-1", "qa-3", "qa-5"}))
     better = _record(store, load_sample("general_qa"))
     assert compare_runs(store, worse.id, better.id).verdict == "improvement"
+
+
+def test_criterion_deltas_use_the_same_rows_as_the_headline(store):
+    """A row that failed in one run must not move the other run's criterion mean."""
+    scores = {"easy": 9, "medium": 8, "hard": 2}
+
+    def run(failing: str | None):
+        def fn(messages):
+            text = single_output(messages)
+            if text == failing:
+                raise ProviderError("down", retryable=False)
+            return make_pointwise_payload(("Helpfulness", scores[text]))
+
+        judge = Judge(provider=FnProvider(fn), settings=Settings(_env_file=None))
+        records = [PointwiseRecord(id=k, task_description="t", output=k) for k in scores]
+        return _record(store, records, judge=judge, criteria=["Helpfulness"])
+
+    c = compare_runs(store, run(None).id, run("hard").id)
+    assert (c.matched_rows, c.mean_delta) == (2, 0)
+    assert c.criteria_deltas == {"Helpfulness": 0}
 
 
 def test_identical_runs_show_no_change(store):

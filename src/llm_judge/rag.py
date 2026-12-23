@@ -68,12 +68,22 @@ class _Relevance(BaseModel):
     score: float = Field(allow_inf_nan=False)
     explanation: str = ""
 
+    @field_validator("explanation", mode="before")
+    @classmethod
+    def _none_to_empty(cls, value: object) -> object:
+        return "" if value is None else value
+
 
 class _RawRag(BaseModel):
     claims: list[ClaimVerdict] = Field(default_factory=list)
     contexts: list[ContextVerdict]
     answer_relevance: _Relevance
     reference_statements: list[StatementVerdict] = Field(default_factory=list)
+
+    @field_validator("reference_statements", mode="before")
+    @classmethod
+    def _none_to_empty(cls, value: object) -> object:
+        return [] if value is None else value
 
 
 class RagResult(BaseModel):

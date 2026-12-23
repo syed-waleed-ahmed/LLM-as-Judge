@@ -8,7 +8,7 @@ import random
 from collections.abc import Iterable, Sequence
 from typing import Literal, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..exceptions import ValidationError
 
@@ -21,7 +21,7 @@ REQUIRED_FIELDS: dict[DatasetKind, tuple[str, ...]] = {
     "reference": ("task_description", "output", "reference"),
 }
 OPTIONAL_FIELDS: dict[DatasetKind, tuple[str, ...]] = {
-    "pairwise": ("id", "model_a", "model_b"),
+    "pairwise": ("id", "model_a", "model_b", "human_winner"),
     "pointwise": ("id", "model"),
     "reference": ("id", "model"),
 }
@@ -48,13 +48,42 @@ class _Record(BaseModel):
     task_description: str = Field(..., min_length=1)
 
 
+#: Accepted spellings of a human verdict (case-insensitive), and what they mean.
+HUMAN_LABELS: dict[str, str] = {"a": "A", "b": "B", "tie": "tie", "model_a": "A", "model_b": "B"}
+
+
 class PairwiseRecord(_Record):
-    """Two outputs to compare for one task."""
+    """Two outputs to compare for one task.
+
+    ``human_winner`` optionally holds the human verdict: ``A``, ``B`` or ``tie``,
+    or several people's votes as ``A|A|tie``. The judge never sees it. It is what
+    :func:`llm_judge.human_agreement.measure_human_agreement` scores the judge
+    against.
+    """
 
     output_a: str = Field(..., min_length=1)
     output_b: str = Field(..., min_length=1)
     model_a: str | None = None
     model_b: str | None = None
+    human_winner: str | None = None
+
+    @field_validator("human_winner")
+    @classmethod
+    def _known_labels(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        votes = [HUMAN_LABELS.get(vote.strip().lower()) for vote in value.split("|")]
+        if None in votes:
+            raise ValueError(
+                f"unreadable human label '{value[:40]}'; use A, B or tie, "
+                "and separate several votes with '|'"
+            )
+        return "|".join(vote for vote in votes if vote)
+
+    @property
+    def human_votes(self) -> tuple[str, ...]:
+        """Each human vote (``A``, ``B`` or ``tie``); empty without a label."""
+        return tuple(self.human_winner.split("|")) if self.human_winner else ()
 
 
 class PointwiseRecord(_Record):
@@ -135,16 +164,23 @@ def canonical_columns(columns: Iterable[object]) -> dict[str, str]:
 
 
 def record_fingerprint(record: Record) -> str:
-    """Stable content hash of a record (its id excluded), for duplicates and resume."""
-    payload = json.dumps(record.model_dump(exclude={"id"}), sort_keys=True, ensure_ascii=False)
+    """Stable hash of what the judge is given, for duplicates and resume.
+
+    The id is excluded, and so is the human label: the judge never sees it, so
+    correcting a label doesn't invalidate the verdicts already paid for.
+    """
+    content = record.model_dump(exclude={"id", "human_winner"})
+    payload = json.dumps(content, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
 def dataset_fingerprint(records: Sequence[Record]) -> str:
-    """Version identifier of a dataset: changes when any id, row or row order changes."""
+    """Version identifier of a dataset: changes when any id, row, label or row order changes."""
     digest = hashlib.sha256()
     for record in records:
-        digest.update(f"{record.id}:{record_fingerprint(record)}\n".encode())
+        label = record.human_winner if isinstance(record, PairwiseRecord) else None
+        suffix = f":{label}" if label else ""
+        digest.update(f"{record.id}:{record_fingerprint(record)}{suffix}\n".encode())
     return digest.hexdigest()[:16]
 
 

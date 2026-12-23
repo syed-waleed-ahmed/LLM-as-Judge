@@ -155,6 +155,8 @@ class BatchResponse(BaseModel):
     kind: DatasetKind
     summary: DatasetSummary
     rows: list[RowResult]
+    #: Why the batch stopped before the last row (a spent call budget or provider quota).
+    stop_reason: str | None = None
 
 
 JobStatus = Literal["queued", "running", "completed", "failed", "cancelled"]

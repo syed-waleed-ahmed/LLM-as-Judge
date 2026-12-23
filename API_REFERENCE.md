@@ -58,6 +58,7 @@ instructions.
 |---|---|
 | `llm_judge.datasets` | `load_dataset`, `load_rows` (in-memory rows only, for untrusted input), `validate_dataset`, `DatasetRunner`, `write_outcomes`, `summarize`, `load_sample`, `sample_records`, `split_records` |
 | `llm_judge.experiments` | `ExperimentStore(location)` (a SQLite path, `:memory:` or a `postgresql://` URL; `.backend`, and `.location` with the password redacted), `record_dataset_run`, `compare_runs`, `run_report`, `confidence_interval` |
+| `llm_judge.human_agreement` | `measure_human_agreement(outcomes)`, `human_agreement_markdown`, `human_agreement_rows`, `HumanAgreementReport` |
 | `llm_judge.reliability` | `measure_consistency`, `judge_agreement`, `cohen_kappa`, `spearman` |
 | `llm_judge.providers` | `GroqProvider`, `OllamaProvider`, `OpenAICompatibleProvider`, `MockProvider`, `QuotaProvider`, `CallBudget`, `build_provider`, `register_provider`, `provider_names` |
 | `llm_judge.agents` | `AgentTrace`, `AgentStep`, `ToolSpec`, `check_trace`, `render_trace` |
@@ -85,7 +86,8 @@ Global options: `--provider {groq,ollama,openai_compatible,mock}` and
 | `llm-judge rag` | RAG evaluation (`--question`, `--context` repeated or `--contexts-file`, `--answer`, `--reference`) |
 | `llm-judge agent` | Agent evaluation from `--trace-file` |
 | `llm-judge consistency` | Repeated-judgment consistency (`--samples`, `--temperature`) |
-| `llm-judge batch` | Dataset evaluation with checkpoints (`--resume`, `--sample`, `--limit`, `--skip-invalid`, `--experiment`) |
+| `llm-judge batch` | Dataset evaluation with checkpoints (`--resume`, `--max-calls`, `--sample`, `--limit`, `--skip-invalid`, `--experiment`) |
+| `llm-judge validate` | Measure the judge against the `human_winner` labels of a pairwise dataset (`--report` for Markdown, `--single-order`, and the `batch` options) |
 | `llm-judge benchmark` | Run a bundled sample or a dataset file and print per-model statistics |
 | `llm-judge datasets` | `validate`, `samples`, `export` |
 | `llm-judge experiments` | `list`, `runs`, `show`, `compare` (`--fail-on-regression`), `agreement`, `report` (Markdown, optional `--baseline`), `export`, `delete` |
@@ -100,7 +102,7 @@ Exit codes:
 - `0`: success.
 - `1`: some rows failed, a health check failed, or `compare --fail-on-regression` found a regression.
 - `2`: configuration or validation error.
-- `130`: the run was interrupted (resume it with `--resume`).
+- `130`: the run was interrupted, or a call budget or provider quota ran out (resume it with `--resume`).
 
 ## REST API (`/api/v1`)
 
@@ -140,6 +142,10 @@ Errors use one envelope:
 | GET | `/api/v1/runs/{run_id}/report` | Markdown report (`?baseline=` adds a comparison) |
 | GET | `/api/v1/runs/{run_id}/rows` | Paginated run rows |
 | GET | `/api/v1/statistics` | Store-wide counts |
+
+When a call budget or the provider's daily quota runs out, a batch returns the
+rows it finished and a `stop_reason`. A job ends as `failed` with that reason in
+`error`, and its finished rows stay available.
 
 The pairwise, pointwise, reference, rank, batch, job and benchmark-job bodies
 accept an optional `instructions` string: guidance for the judge, as described

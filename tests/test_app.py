@@ -129,6 +129,25 @@ def test_datasets_page_runs_a_sample(app):
     assert any(m.label == "Rows evaluated" for m in app.metric)
 
 
+@pytest.mark.skipif(
+    not hasattr(AppTest, "file_uploader"), reason="this Streamlit can't simulate uploads"
+)
+@pytest.mark.parametrize("labelled", [True, False])
+def test_a_labelled_upload_is_scored_against_the_human_votes(app, labelled):
+    header, row = "task_description,output_a,output_b", "Explain DNS,DNS maps names to IPs.,No."
+    if labelled:
+        header, row = f"{header},human_winner", f"{row},A|A|tie"
+    _open(app, "datasets")
+    app.radio(key="ds:source").set_value("Upload a file").run()
+    upload = ("labelled.csv", f"{header}\n{row}\n".encode(), "text/csv")
+    app.file_uploader(key="ds:upload").set_value(upload).run()
+    app.button(key="ds:run").click().run()
+    assert not app.exception
+    shown = any("Agreement with human labels" in m.value for m in app.markdown)
+    assert shown is labelled
+    assert any("not an LLM" in c.value and "numbers" in c.value for c in app.caption) is labelled
+
+
 def test_demo_mode_is_labelled(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("JUDGE_PROVIDER", "mock")

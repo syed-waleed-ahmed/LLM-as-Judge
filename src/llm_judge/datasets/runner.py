@@ -14,6 +14,9 @@ Guarantees:
   silently mixed.
 * **Failure isolation.** A failing row is recorded with its error; it never
   aborts the run.
+* **Spent quotas stop the run.** When a call budget or the provider's daily quota
+  is used up, the run stops with a ``stop_reason``. Refused rows are left for
+  resume instead of being recorded as failures.
 """
 
 from __future__ import annotations
@@ -238,7 +241,8 @@ class DatasetRunner:
         }
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
 
-    def _evaluate(self, record: Record, kind: DatasetKind) -> RowOutcome:
+    def _evaluate(self, record: Record, kind: DatasetKind) -> RowOutcome | None:
+        """Judge one record, or return None when a spent quota refused it."""
         criteria = self._resolved
         guidance: dict[str, Any] = {"instructions": self.instructions} if self.instructions else {}
         try:
@@ -275,7 +279,7 @@ class DatasetRunner:
             # A spent budget will fail every remaining row too: stop instead.
             self._stop_reason = str(exc)
             self.stop_event.set()
-            return RowOutcome(record.id, kind, ok=False, record=record, error=str(exc))
+            return None
         except Exception as exc:  # isolate per-row failures so one bad row never aborts the run
             logger.error("Failed to evaluate record %s: %s", record.id, exc)
             return RowOutcome(record.id, kind, ok=False, record=record, error=str(exc))
@@ -365,14 +369,16 @@ class DatasetRunner:
         writer = _CheckpointWriter(self.checkpoint, config) if self.checkpoint else None
         window = self.max_workers * 2
         queue = iter(pending)
-        inflight: dict[Future[RowOutcome], Record] = {}
+        inflight: dict[Future[RowOutcome | None], Record] = {}
         interrupted = False
         pool = ThreadPoolExecutor(max_workers=self.max_workers, thread_name_prefix="llm-judge-ds")
 
-        def collect(done: set[Future[RowOutcome]]) -> None:
+        def collect(done: set[Future[RowOutcome | None]]) -> None:
             for future in done:
                 inflight.pop(future)
                 outcome = future.result()
+                if outcome is None:
+                    continue
                 outcomes[outcome.id] = outcome
                 if writer:
                     writer.write(outcome)
@@ -432,6 +438,8 @@ def flat_row(outcome: RowOutcome) -> dict[str, object]:
         for score in result.criteria if result else []:
             row[f"{score.criterion} (A)"] = score.output_a_score
             row[f"{score.criterion} (B)"] = score.output_b_score
+        if record.human_winner:
+            row["human_winner"] = record.human_winner
         return row
 
     assert isinstance(record, PointwiseRecord)

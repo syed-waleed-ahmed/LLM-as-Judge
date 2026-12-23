@@ -16,7 +16,7 @@ flowchart TB
     subgraph Application
         DS[datasets<br/>readers · validation · runner]
         EXP[experiments<br/>SQLite or Postgres store · comparison · reports]
-        REL[reliability<br/>consistency · agreement]
+        REL[reliability · human_agreement<br/>consistency · agreement · validation]
         JOBS[api.jobs<br/>bounded job queue]
     end
     subgraph Core["Evaluation core"]
@@ -57,7 +57,7 @@ flowchart TB
 | Layer | Modules | Responsibility |
 |---|---|---|
 | Interfaces | `cli.py`, `api/`, `app.py` + `dashboard/` | Parse input, call the core, present results. No evaluation logic. |
-| Application | `datasets/`, `experiments/`, `reliability.py`, `api/jobs.py` | Datasets at scale, persistence, statistics, background work |
+| Application | `datasets/`, `experiments/`, `reliability.py`, `human_agreement.py`, `api/jobs.py` | Datasets at scale, persistence, statistics, background work |
 | Core | `judge.py`, `pointwise.py`, `ranking.py`, `rag.py`, `agents.py` | Evaluation modes |
 | Core helpers | `prompts.py`, `parsing.py`, `scoring.py`, `diagnostics.py`, `metrics.py`, `models.py`, `csv_safety.py` | Prompting, validation, arithmetic, warnings, schemas |
 | Providers | `providers/` | LLM backends behind one protocol; quotas |
@@ -126,7 +126,10 @@ and returns typed records plus a report with a content fingerprint.
 outcome to a JSONL checkpoint so that interrupted runs resume safely.
 `experiments.record_dataset_run` persists the outcomes with reproducibility
 metadata, and `compare_runs` pairs rows by id to detect regressions with
-confidence intervals.
+confidence intervals. `human_agreement.measure_human_agreement` scores the
+outcomes of a labelled pairwise run against its human votes. Labels are left
+out of the row fingerprint, because the judge never sees them, so relabelling
+a dataset keeps its checkpoint valid.
 
 Async callers use `Judge.aevaluate` and its siblings, which run the same
 synchronous engine in worker threads (`asyncio.to_thread`). An opt-in

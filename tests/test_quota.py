@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from llm_judge.config import Settings
+from llm_judge.exceptions import ProviderError
 from llm_judge.judge import Judge
 from llm_judge.providers import CallBudget, MockProvider, QuotaExceededError, QuotaProvider
 
@@ -41,3 +42,27 @@ def test_retries_and_bias_runs_are_charged():
         "t", "a detailed answer", "short", "Helpfulness"
     )
     assert budget.used == 2
+
+
+@pytest.mark.parametrize(
+    ("error", "used"),
+    [
+        # Refused with "try again in 5s": it never ran, and Groq doesn't count it either.
+        (ProviderError("429", retryable=True, retry_after=5.0), 0),
+        # A timeout or a server error may have been processed, so it stays charged.
+        (ProviderError("timed out", retryable=True), 1),
+        (ProviderError("bad request", retryable=False), 1),
+    ],
+)
+def test_only_a_rate_limited_request_is_given_back(error, used):
+    class Failing:
+        model = "m"
+
+        def complete_json(self, messages):
+            raise error
+
+    session, daily = CallBudget(5), CallBudget(5)
+    provider = QuotaProvider(Failing(), [session, daily])
+    with pytest.raises(ProviderError):
+        provider.complete_json([{"role": "user", "content": "x"}])
+    assert (session.used, daily.used) == (used, used)

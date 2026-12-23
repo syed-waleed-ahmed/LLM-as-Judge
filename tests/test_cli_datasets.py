@@ -161,3 +161,59 @@ def test_benchmark_a_sample_and_a_file(tmp_path, capsys):
     data = _export(tmp_path, "instruction_following")
     assert main(["benchmark", str(data), "--sample", "3", "--seed", "7"]) == 0
     assert "pointwise run: 3/3 succeeded" in capsys.readouterr().out
+
+
+def _pairs(tmp_path, *outputs_a: str):
+    path = tmp_path / "pairs.jsonl"
+    rows = [
+        {"id": str(i), "task_description": "t", "output_a": a, "output_b": "b", "human_winner": "A"}
+        for i, a in enumerate(outputs_a)
+    ]
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("command", ["batch", "validate"])
+def test_json_output_stays_valid_when_rows_are_skipped(command, tmp_path, capsys):
+    data = _pairs(tmp_path, "a", "")
+    argv = [command, "--input", str(data), "--output", str(tmp_path / "o.csv")]
+    assert main([*argv, "--skip-invalid", "--json"]) == 0
+    captured = capsys.readouterr()
+    json.loads(captured.out)
+    assert "missing required field(s): output_a" in captured.err
+
+
+@pytest.mark.parametrize("command", ["batch", "validate"])
+def test_a_spent_call_budget_is_named_when_a_run_stops(command, tmp_path, capsys, monkeypatch):
+    import llm_judge.providers.mock_provider as mock_module
+    from llm_judge.providers.quota import QuotaExceededError
+
+    def spent(self, messages):
+        raise QuotaExceededError("The daily budget of 5 calls is used up.")
+
+    monkeypatch.setattr(mock_module.MockProvider, "complete_json", spent)
+    data = _pairs(tmp_path, "a")
+    argv = [command, "--input", str(data), "--output", str(tmp_path / "o.csv")]
+    assert main(argv) == 130
+    err = capsys.readouterr().err
+    assert "The daily budget of 5 calls is used up." in err
+    assert "--resume" in err
+
+
+@pytest.mark.parametrize("command,calls", [("batch", 2), ("validate", 4)])
+def test_max_calls_stops_a_run_that_resume_then_finishes(command, calls, tmp_path, capsys):
+    data, out = _pairs(tmp_path, "a", "aa", "aaa"), tmp_path / "o.jsonl"
+    argv = [command, "--input", str(data), "--output", str(out), "--max-calls", str(calls)]
+    assert main(argv) == 130  # validate spends two calls per pair
+    captured = capsys.readouterr()
+    assert f"--max-calls budget of {calls}" in captured.err
+    assert "2 ok, 0 failed" in captured.out or "Wrote 2 verdict(s)" in captured.out
+    assert main([*argv, "--resume"]) == 0
+    assert len(out.read_text("utf-8").splitlines()) == 3
+
+
+def test_max_calls_must_be_positive(tmp_path, capsys):
+    argv = ["batch", "--input", "x.csv", "--output", "y.csv", "--max-calls", "0"]
+    with pytest.raises(SystemExit):
+        main(argv)
+    assert "at least 1" in capsys.readouterr().err

@@ -14,6 +14,7 @@ from dashboard.common import (
     criteria_picker,
     current_judge,
     experiment_store,
+    render_human_agreement,
     render_summary,
     row_limit,
     run_safely,
@@ -30,12 +31,15 @@ from llm_judge.datasets import (
 )
 from llm_judge.exceptions import LLMJudgeError
 from llm_judge.experiments import record_dataset_run
+from llm_judge.human_agreement import measure_human_agreement
 
 settings = app_settings()
 st.title("Datasets")
 st.caption(
     "CSV, JSON, JSONL or YAML. The kind is inferred from the columns: output_a/output_b "
-    "(pairwise), output (pointwise), or output + reference (reference)."
+    "(pairwise), output (pointwise), or output + reference (reference). Pairwise rows with a "
+    "human_winner column (A, B, tie, or votes such as A|A|tie) also show how well the judge "
+    "agrees with people."
 )
 
 source = st.radio("Source", ["Bundled sample", "Upload a file"], horizontal=True, key="ds:source")
@@ -116,6 +120,10 @@ if records:
             show_stop_reason(run.stop_reason)
             summary = summarize(run)
             render_summary(summary, key="ds")
+            if any(o.ok and getattr(o.record, "human_winner", None) for o in run.outcomes):
+                render_human_agreement(
+                    measure_human_agreement(run.outcomes, tie_margin=judge.settings.tie_margin)
+                )
             scores = [
                 (o.result.overall_score if hasattr(o.result, "overall_score") else None)
                 for o in run.outcomes

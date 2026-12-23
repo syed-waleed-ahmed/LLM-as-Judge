@@ -567,6 +567,7 @@ def create_app(
             kind=report.kind,
             summary=summarize(report),
             rows=[_row_result(o) for o in report.outcomes],
+            stop_reason=report.stop_reason,
         )
 
     # -- jobs ----------------------------------------------------------------------------

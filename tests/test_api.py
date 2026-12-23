@@ -21,7 +21,7 @@ from llm_judge.datasets import PairwiseRecord, RunReport
 from llm_judge.exceptions import ProviderError
 from llm_judge.experiments import ExperimentStore
 from llm_judge.judge import Judge
-from llm_judge.providers import MockProvider
+from llm_judge.providers import CallBudget, MockProvider, QuotaProvider
 
 from .conftest import FakeProvider, FnProvider
 
@@ -385,6 +385,31 @@ def test_cancelling_a_running_job():
     release.set()
     job = _wait_for_job(client, job_id)
     assert job["status"] == "cancelled" and job["done"] < 20
+
+
+def _judge_with_calls(limit: int) -> Judge:
+    provider = QuotaProvider(MockProvider(), [CallBudget(limit, name="daily budget")])
+    return Judge(provider=provider, settings=_settings())
+
+
+def test_a_job_stopped_by_a_spent_quota_says_why_and_keeps_its_rows():
+    client = _client(judge=_judge_with_calls(1), batch_max_workers=1)
+    job = client.post("/api/v1/jobs", json={"rows": [PAIR, PAIR | {"output_a": "x"}]}).json()
+    done = _wait_for_job(client, job["id"])
+    assert done["status"] == "failed"  # nobody cancelled it
+    assert "daily budget of 1" in done["error"]
+    assert done["summary"]["succeeded"] == 1
+    assert client.get(f"/api/v1/jobs/{job['id']}/rows").json()["total"] == 1
+
+
+def test_a_batch_stopped_by_a_spent_quota_says_why():
+    client = _client(judge=_judge_with_calls(1), batch_max_workers=1)
+    rows = [PAIR, PAIR | {"output_a": "x"}]
+    body = client.post("/api/v1/evaluate/batch", json={"rows": rows}).json()
+    assert len(body["rows"]) == 1 and body["summary"]["interrupted"]
+    assert "daily budget of 1" in body["stop_reason"]
+    unlimited = _client().post("/api/v1/evaluate/batch", json={"rows": rows}).json()
+    assert unlimited["stop_reason"] is None
 
 
 def test_job_manager_queue_failure_and_eviction():

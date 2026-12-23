@@ -1,0 +1,133 @@
+"""CLI: `llm-judge validate` scores the judge against human labels, offline."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+import llm_judge.config as config_module
+import llm_judge.providers.mock_provider as mock_module
+from llm_judge.cli import main
+from llm_judge.config import Settings
+from llm_judge.exceptions import ProviderError
+
+LONG = "A complete answer that covers the question about photosynthesis in plants step by step."
+
+
+@pytest.fixture(autouse=True)
+def mock_settings(monkeypatch):
+    monkeypatch.setattr(
+        config_module, "get_settings", lambda: Settings(_env_file=None, provider="mock")
+    )
+
+
+def _row(i: int, label: str | None = "A") -> dict:
+    row = {
+        "id": f"q{i}",
+        "task_description": f"Explain photosynthesis in plants, part {i}.",
+        "output_a": LONG,
+        "output_b": "No idea.",
+    }
+    return row | ({"human_winner": label} if label else {})
+
+
+def _write(tmp_path, rows: list[dict]):
+    path = tmp_path / "labelled.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    return path
+
+
+def _validate(tmp_path, rows: list[dict], *extra: str) -> int:
+    source, out = _write(tmp_path, rows), tmp_path / "out.jsonl"
+    return main(["validate", "--input", str(source), "--output", str(out), *extra])
+
+
+def test_validate_prints_the_agreement_and_writes_every_verdict(tmp_path, capsys):
+    assert _validate(tmp_path, [_row(i, "A" if i else "B|B") for i in range(4)]) == 0
+    printed = capsys.readouterr().out
+    assert "mock/" in printed
+    assert "not an LLM" in printed
+    assert "Agreement with human votes" in printed
+    assert "60.0%" in printed  # 3 of 5 votes
+    rows = [json.loads(line) for line in (tmp_path / "out.jsonl").read_text("utf-8").splitlines()]
+    assert [r["human_winner"] for r in rows] == ["B|B", "A", "A", "A"]
+    assert not (tmp_path / "out.jsonl.checkpoint.jsonl").exists()
+
+
+def test_validate_judges_both_orders_unless_told_otherwise(tmp_path, capsys):
+    assert _validate(tmp_path, [_row(1)], "--json") == 0
+    both = json.loads(capsys.readouterr().out)
+    assert both["position"]["items"] == 1
+    assert _validate(tmp_path, [_row(1)], "--json", "--single-order") == 0
+    assert json.loads(capsys.readouterr().out)["position"] is None
+
+
+def test_single_order_wins_over_the_environment_setting(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(
+        config_module,
+        "get_settings",
+        lambda: Settings(_env_file=None, provider="mock", mitigate_position_bias=True),
+    )
+    assert _validate(tmp_path, [_row(1)], "--json", "--single-order") == 0
+    assert json.loads(capsys.readouterr().out)["position"] is None
+
+
+def test_unlabelled_rows_are_never_sent_to_the_judge(tmp_path, capsys):
+    rows = [_row(0, None), _row(1), _row(2, None), _row(3)]
+    assert _validate(tmp_path, rows, "--sample", "2") == 0
+    captured = capsys.readouterr()
+    assert "Skipping 2 row(s) without a human label" in captured.out
+    written = (tmp_path / "out.jsonl").read_text("utf-8").splitlines()
+    assert [json.loads(line)["id"] for line in written] == ["q1", "q3"]
+
+
+def test_a_dataset_without_labels_is_refused_before_judging(tmp_path, capsys):
+    assert _validate(tmp_path, [_row(0, None)]) == 2
+    assert "human_winner" in capsys.readouterr().err
+    assert not (tmp_path / "out.jsonl").exists()
+
+
+def test_validate_rejects_a_graded_dataset(tmp_path, capsys):
+    assert _validate(tmp_path, [{"task_description": "t", "output": "o"}]) == 2
+    assert "output_a" in capsys.readouterr().out
+
+
+def test_validate_writes_a_markdown_report(tmp_path, capsys):
+    report = tmp_path / "reports" / "judge.md"
+    assert _validate(tmp_path, [_row(1), _row(2, "tie")], "--report", str(report)) == 0
+    assert report.read_text("utf-8").startswith("# Judge agreement with human labels")
+    assert str(report) in capsys.readouterr().out
+
+
+def test_validate_keeps_the_checkpoint_on_failure_and_resumes(tmp_path, capsys, monkeypatch):
+    original = mock_module.MockProvider.complete_json
+
+    def flaky(self, messages):
+        if "part 2" in messages[1]["content"]:
+            raise ProviderError("temporarily down", retryable=False)
+        return original(self, messages)
+
+    rows = [_row(i) for i in range(4)]
+    with monkeypatch.context() as patch:
+        patch.setattr(mock_module.MockProvider, "complete_json", flaky)
+        assert _validate(tmp_path, rows) == 1
+    captured = capsys.readouterr()
+    assert "1 labelled row(s) failed" in captured.out
+    assert "--resume" in captured.err
+    # A corrected label does not invalidate the verdicts already paid for.
+    rows[1]["human_winner"] = "B"
+    assert _validate(tmp_path, rows, "--resume", "--json") == 0
+    resumed = json.loads(capsys.readouterr().out)
+    assert (resumed["items"], resumed["failed"]) == (4, 0)
+    assert resumed["agreement"]["value"] == 0.75
+
+
+def test_when_every_row_fails_the_reason_is_shown(tmp_path, capsys, monkeypatch):
+    def down(self, messages):
+        raise ProviderError("temporarily down", retryable=False)
+
+    monkeypatch.setattr(mock_module.MockProvider, "complete_json", down)
+    assert _validate(tmp_path, [_row(1)]) == 2
+    assert "temporarily down" in capsys.readouterr().err
+    assert (tmp_path / "out.jsonl.checkpoint.jsonl").exists()

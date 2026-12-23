@@ -6,7 +6,8 @@ closed the remaining gaps that a line-by-line review against the original plan
 found. Versions 2.2.0 to 2.4.0 added a PostgreSQL/Supabase store, live CI
 checks against a real Ollama server, publishing to PyPI, and security
 hardening driven by CodeQL. Version 2.5.0 redesigned the dashboard and the
-documentation site. The [delivery report](docs/design/delivery-report.md)
+documentation site, and 2.6.0 added `llm-judge validate`, which measures the judge
+against human labels. The [delivery report](docs/design/delivery-report.md)
 covers each release up to 2.4.0, and the [changelog](CHANGELOG.md) covers them
 all. The guiding constraints, which still apply to new work:
 

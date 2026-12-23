@@ -927,8 +927,9 @@ benchmark samples.
 - **LLM judges are imperfect.** Position, verbosity and self-preference bias are
   mitigated and flagged, not eliminated. Scores are judgments, not ground truth.
   The bias warnings are heuristics.
-- **Free tiers have limits.** Groq's free plan caps tokens per minute and per day.
-  Batches slow down when they hit the cap (retries follow Groq's own wait hints).
+- **Free tiers have limits.** Groq's free plan caps requests and tokens, per
+  minute and per day. Batches slow down when they hit a per-minute cap (retries
+  follow Groq's own wait hints) and stop when a daily one is used up.
   The public demo caps live calls, and its app sleeps when idle.
 - **The mock judge isn't an LLM.** It's a text heuristic for demos and tests,
   and it ignores judge instructions. Its results are always labelled.
@@ -955,9 +956,10 @@ datasets, experiment tracking, the REST API, the dashboard, RAG and agent
 evaluation, security hardening, and documentation. Versions 2.2.0 to 2.4.0
 added a PostgreSQL/Supabase experiment store, live CI checks against Ollama,
 publishing to PyPI, and security hardening driven by CodeQL. Version 2.5.0
-redesigned the dashboard and the documentation site. Open items are more
-providers and more benchmark samples. See [`ROADMAP.md`](ROADMAP.md) for the
-status of each phase.
+redesigned the dashboard and the documentation site, and 2.6.0 added
+`llm-judge validate`, which measures the judge against human labels. Open items
+are a larger judge validation, more providers and more benchmark samples. See
+[`ROADMAP.md`](ROADMAP.md) for the status of each phase.
 
 ---
 

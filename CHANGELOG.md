@@ -49,6 +49,37 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `batch` now says why a run stopped early when a call budget is spent.
 - RAG replies with `null` for the relevance explanation or the reference statements no
   longer cost a repair request.
+- Provider errors no longer include the account's organization or project id. Groq names it
+  in rate-limit errors, and the public demo showed those to visitors.
+- An empty dataset is reported as having no rows, not as one whose kind can't be inferred.
+
+Dashboard:
+
+- The hosted dashboard could fail with an `ImportError` after a merge that kept the version
+  number: its Datasets page was new, but the process still held the old shared code. The
+  check on page load now compares the source files, not only the version.
+- The Settings page's judge temperature and tie margin had no effect on other pages, because
+  Streamlit drops a page's inputs when another page opens. They now last for the session.
+- A result disappeared as soon as anything else on the page was used, so naming an
+  experiment after a dataset run meant judging every row again. Results now stay until
+  their own inputs change, and **Record this run** records a finished dataset run.
+- Text from the judge is shown as written. It was rendered as Markdown, so a reply could
+  draw headings and icons, or load an image from another site in the visitor's browser.
+- Ranking candidates that share an id silently dropped all but the last one. The page now
+  asks for unique ids. A shared first place names every winner, and the chart lists equal
+  scores in the same order as the table.
+- A custom criterion longer than 120 characters crashed the page, and one that repeated a
+  preset in another case ("helpfulness") failed the evaluation.
+- The Agent page crashed on a trace that isn't UTF-8 and rejected one saved with a byte
+  order mark. Its messages now name the field that is wrong.
+- The Reliability page repeated one failure for every sample, judged empty inputs, and cut
+  long ones without saying so in the public demo.
+- Deleting a demo session's runs left the old counts on the page. The demo also no longer
+  puts a session's rows in a cache that outlives the session.
+- The demo quota and the note that nothing is stored were missing from the sidebar while the
+  Experiments or Analytics page had nothing to show.
+- An upload recorded as an experiment is listed under its file name, not a temporary path.
+- The live judge's badge had 2.8:1 text contrast on the dark theme; it now has over 4.5:1.
 
 ## [2.5.2] - 2026-12-22
 

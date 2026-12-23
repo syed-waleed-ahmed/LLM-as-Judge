@@ -477,3 +477,51 @@ def test_dashboard_reloads_a_package_the_process_holds_from_an_older_version(tmp
     hold("1.0.0", init)
     assert reload_if_stale(tmp_path) is True
     assert not {"llm_judge", "llm_judge.engine", "dashboard.common"} & set(sys.modules)
+
+
+def test_dashboard_reloads_changed_code_that_kept_its_version(tmp_path, monkeypatch):
+    """A merge without a release must reach the running process too.
+
+    The live demo's Datasets page failed with "cannot import name 'render_human_agreement'
+    from 'dashboard.common'": the page was new, and the module in memory was not.
+    """
+    import os
+    import sys
+    from types import ModuleType
+
+    from dashboard.reload import reload_if_stale
+
+    init = tmp_path / "src" / "llm_judge" / "__init__.py"
+    common = tmp_path / "dashboard" / "common.py"
+    for file in (init, common):
+        file.parent.mkdir(parents=True)
+    init.write_text('__version__ = "2.0.0"\n', encoding="utf-8")
+    common.write_text("OLD = 1\n", encoding="utf-8")
+
+    def hold() -> None:
+        for name in [n for n in sys.modules if n.partition(".")[0] in {"llm_judge", "dashboard"}]:
+            monkeypatch.delitem(sys.modules, name)
+        package = ModuleType("llm_judge")
+        package.__file__, package.__version__ = str(init), "2.0.0"  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "llm_judge", package)
+        monkeypatch.setitem(sys.modules, "dashboard.common", ModuleType("dashboard.common"))
+
+    for name in [n for n in sys.modules if n.partition(".")[0] in {"llm_judge", "dashboard"}]:
+        monkeypatch.delitem(sys.modules, name)
+    assert reload_if_stale(tmp_path) is False  # process start: nothing imported yet
+
+    hold()
+    assert reload_if_stale(tmp_path) is False  # unchanged files
+    assert "dashboard.common" in sys.modules
+
+    common.write_text("NEW = 1\n", encoding="utf-8")  # same length, so only the time differs
+    later = common.stat().st_mtime_ns + 1_000_000_000
+    os.utime(common, ns=(later, later))
+    assert reload_if_stale(tmp_path) is True
+    assert not {"llm_judge", "dashboard.common"} & set(sys.modules)
+
+    hold()
+    assert reload_if_stale(tmp_path) is False  # the new code is the current one now
+
+    (common.parent / "extra.py").write_text("", encoding="utf-8")  # an added file counts too
+    assert reload_if_stale(tmp_path) is True

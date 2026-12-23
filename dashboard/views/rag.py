@@ -7,9 +7,13 @@ import streamlit as st
 from dashboard.common import (
     app_settings,
     current_judge,
+    forget_results,
+    plain,
     render_judge_badge,
     render_warnings,
     run_safely,
+    save_result,
+    saved_result,
 )
 from llm_judge.rag import MAX_CONTEXTS
 
@@ -26,6 +30,7 @@ question = st.text_input(
     "Question",
     value="What is the range of the Aurora 3 e-bike, and how long does it take to charge?",
     key="rag:question",
+    max_chars=max_chars,
 )
 st.caption(f"Retrieved contexts, in rank order (up to {MAX_CONTEXTS}).")
 table = st.data_editor(
@@ -54,9 +59,11 @@ reference = st.text_area(
     max_chars=max_chars,
 )
 
+contexts = [str(row.get("passage") or "").strip() for row in table]
+contexts = [c for c in contexts if c]
+inputs = (question, contexts, answer, reference)
 if st.button("Evaluate", type="primary", key="rag:run"):
-    contexts = [str(row.get("passage") or "").strip() for row in table]
-    contexts = [c for c in contexts if c]
+    forget_results("rag")
     if not question.strip() or not answer.strip() or not contexts:
         st.error("Give a question, at least one context and an answer.")
     else:
@@ -66,49 +73,51 @@ if st.button("Evaluate", type="primary", key="rag:run"):
                     question, contexts, answer, reference=reference.strip() or None
                 )
             )
-        if result:
-            render_judge_badge(result.metadata)
+        save_result("rag", inputs, result)
 
-            def pct(value: float | None) -> str:
-                return "n/a" if value is None else f"{value:.0%}"
+if result := saved_result("rag", inputs):
+    render_judge_badge(result.metadata)
 
-            c1, c2, c3, c4 = st.columns(4)
-            c1.metric("Faithfulness", pct(result.faithfulness), help="Claims supported by contexts")
-            c2.metric("Answer relevance", pct(result.answer_relevance))
-            c3.metric(
-                "Context precision",
-                pct(result.context_precision),
-                help="Average precision of relevant contexts in rank order",
-            )
-            c4.metric(
-                "Context recall",
-                pct(result.context_recall),
-                help="Reference statements covered by the contexts (needs a reference)",
-            )
-            render_warnings(result.warnings)
-            st.markdown("#### Claims in the answer")
-            st.dataframe(
-                [
-                    {
-                        "claim": c.claim,
-                        "supported": "yes" if c.supported else "no",
-                        "supporting contexts": ", ".join(map(str, c.context_ids)) or "-",
-                    }
-                    for c in result.claims
-                ],
-                hide_index=True,
-            )
-            st.markdown("#### Retrieved contexts")
-            st.dataframe(
-                [
-                    {
-                        "rank": v.context_id,
-                        "relevant": "yes" if v.relevant else "no",
-                        "reason": v.reason,
-                    }
-                    for v in result.contexts
-                ],
-                hide_index=True,
-            )
-            if result.answer_relevance_explanation:
-                st.caption(f"Answer relevance: {result.answer_relevance_explanation}")
+    def pct(value: float | None) -> str:
+        return "n/a" if value is None else f"{value:.0%}"
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Faithfulness", pct(result.faithfulness), help="Claims supported by contexts")
+    c2.metric("Answer relevance", pct(result.answer_relevance))
+    c3.metric(
+        "Context precision",
+        pct(result.context_precision),
+        help="Average precision of relevant contexts in rank order",
+    )
+    c4.metric(
+        "Context recall",
+        pct(result.context_recall),
+        help="Reference statements covered by the contexts (needs a reference)",
+    )
+    render_warnings(result.warnings)
+    st.markdown("#### Claims in the answer")
+    st.dataframe(
+        [
+            {
+                "claim": c.claim,
+                "supported": "yes" if c.supported else "no",
+                "supporting contexts": ", ".join(map(str, c.context_ids)) or "-",
+            }
+            for c in result.claims
+        ],
+        hide_index=True,
+    )
+    st.markdown("#### Retrieved contexts")
+    st.dataframe(
+        [
+            {
+                "rank": v.context_id,
+                "relevant": "yes" if v.relevant else "no",
+                "reason": v.reason,
+            }
+            for v in result.contexts
+        ],
+        hide_index=True,
+    )
+    if result.answer_relevance_explanation:
+        st.caption(f"Answer relevance: {plain(result.answer_relevance_explanation)}")

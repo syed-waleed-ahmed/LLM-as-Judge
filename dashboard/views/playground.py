@@ -6,13 +6,19 @@ import streamlit as st
 
 from dashboard.common import (
     app_settings,
+    candidates_from_rows,
     criteria_picker,
     current_judge,
+    forget_results,
     instructions_input,
+    plain,
     render_pairwise,
     render_pointwise,
     render_ranking,
     run_safely,
+    save_result,
+    saved_result,
+    session_settings,
 )
 from llm_judge.datasets import load_sample
 from llm_judge.datasets.records import PairwiseRecord, ReferenceRecord
@@ -63,6 +69,7 @@ def _fill_reference() -> None:
         st.session_state["ref:reference"] = record.reference
 
 
+inputs: tuple[object, ...]  # what a tab's saved result was judged from
 pairwise_tab, pointwise_tab, reference_tab, rank_tab = st.tabs(
     ["Compare two outputs", "Grade one output", "Check against a reference", "Rank candidates"]
 )
@@ -80,7 +87,10 @@ with pairwise_tab:
     output_b = right.text_area("Output B", key="pw:b", height=180, max_chars=max_chars)
     criteria = criteria_picker("pw", default=["Helpfulness"])
     guidance = instructions_input("pw")
+    # The verdict depends on the tie margin too, so a new one needs a new judgment.
+    inputs = (task, output_a, output_b, criteria, guidance, session_settings().tie_margin)
     if st.button("Compare", type="primary", key="pw:run"):
+        forget_results("pw")
         if not (task.strip() and output_a.strip() and output_b.strip()):
             st.error("Fill in the task and both outputs.")
         elif not criteria:
@@ -92,15 +102,18 @@ with pairwise_tab:
                         task, output_a, output_b, criteria, instructions=guidance
                     )
                 )
-            if result:
-                render_pairwise(result, criteria, key="pw")
+            save_result("pw", inputs, result)
+    if result := saved_result("pw", inputs):
+        render_pairwise(result, criteria, key="pw")
 
 with pointwise_tab:
     task = st.text_area("Task", key="pt:task", height=100, max_chars=max_chars)
     output = st.text_area("Output", key="pt:output", height=180, max_chars=max_chars)
     criteria = criteria_picker("pt", default=["Helpfulness", "Conciseness"])
     guidance = instructions_input("pt")
+    inputs = (task, output, criteria, guidance)
     if st.button("Grade", type="primary", key="pt:run"):
+        forget_results("pt")
         if not (task.strip() and output.strip()):
             st.error("Fill in the task and the output.")
         elif not criteria:
@@ -112,8 +125,9 @@ with pointwise_tab:
                         task, output, criteria, instructions=guidance
                     )
                 )
-            if graded:
-                render_pointwise(graded, key="pt", criteria=criteria)
+            save_result("pt", inputs, graded)
+    if graded := saved_result("pt", inputs):
+        render_pointwise(graded, key="pt", criteria=criteria)
 
 with reference_tab:
     st.pills(
@@ -130,7 +144,9 @@ with reference_tab:
     )
     criteria = criteria_picker("ref", default=["Correctness", "Completeness"], reference=True)
     guidance = instructions_input("ref")
+    inputs = (task, output, reference, criteria, guidance)
     if st.button("Check", type="primary", key="ref:run"):
+        forget_results("ref")
         if not (task.strip() and output.strip() and reference.strip()):
             st.error("Fill in the task, the output and the reference answer.")
         elif not criteria:
@@ -142,8 +158,9 @@ with reference_tab:
                         task, output, reference, criteria, instructions=guidance
                     )
                 )
-            if graded:
-                render_pointwise(graded, key="ref", criteria=criteria)
+            save_result("ref", inputs, graded)
+    if graded := saved_result("ref", inputs):
+        render_pointwise(graded, key="ref", criteria=criteria)
 
 with rank_tab:
     limit = settings.demo_max_candidates if settings.demo_mode else settings.max_candidates
@@ -177,13 +194,17 @@ with rank_tab:
     )
     criteria = criteria_picker("rk", default=["Creativity", "Brand Tone Adherence"])
     guidance = instructions_input("rk")
+    candidates, repeated = candidates_from_rows(table)
+    inputs = (task, candidates, strategy, criteria, guidance, session_settings().tie_margin)
     if st.button("Rank", type="primary", key="rk:run"):
-        candidates = {
-            str(row.get("id") or i + 1).strip(): str(row.get("output") or "")
-            for i, row in enumerate(table)
-            if str(row.get("output") or "").strip()
-        }
-        if not task.strip() or not 2 <= len(candidates) <= limit:
+        forget_results("rk")
+        if repeated:
+            names = ", ".join(f"'{plain(name)}'" for name in repeated)
+            st.error(
+                f"Give each candidate its own id: {names} is used more than once. A row "
+                "without an id gets its row number."
+            )
+        elif not task.strip() or not 2 <= len(candidates) <= limit:
             st.error(f"Give a task and between 2 and {limit} non-empty candidates.")
         elif not criteria:
             st.error("Choose at least one criterion.")
@@ -198,5 +219,6 @@ with rank_tab:
                         instructions=guidance,
                     )
                 )
-            if ranking:
-                render_ranking(ranking, key="rk")
+            save_result("rk", inputs, ranking)
+    if ranking := saved_result("rk", inputs):
+        render_ranking(ranking, key="rk")

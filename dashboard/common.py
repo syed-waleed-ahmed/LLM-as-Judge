@@ -17,9 +17,9 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, NoReturn, TypeVar
 
 import streamlit as st
 
@@ -37,7 +37,7 @@ from llm_judge import (
 )
 from llm_judge.config import Settings
 from llm_judge.datasets import DatasetSummary
-from llm_judge.exceptions import ConfigurationError, LLMJudgeError
+from llm_judge.exceptions import ConfigurationError, LLMJudgeError, ValidationError
 from llm_judge.experiments import ExperimentStore
 from llm_judge.human_agreement import HumanAgreementReport, human_agreement_rows
 from llm_judge.providers import (
@@ -54,9 +54,14 @@ from . import charts
 
 T = TypeVar("T")
 
+#: Longest name a criterion can have (see ``Criterion.name``).
+MAX_CRITERION_NAME = 120
 MOCK_NOTICE = "Mock judge: a deterministic text heuristic, not an LLM. Use it to explore the UI."
 #: Judging settings a visitor may change for their own session (Settings page).
 SESSION_SETTINGS = ("temperature", "tie_margin")
+#: Marks results saved by this copy of the module. After a reload (dashboard/reload.py) the
+#: old ones are instances of classes that no longer exist, so they aren't shown again.
+_LOADED = object()
 
 
 # --- configuration -------------------------------------------------------------------
@@ -156,6 +161,43 @@ def session_settings() -> Settings:
     return settings.model_copy(update=overrides) if overrides else settings
 
 
+def keep_session_settings() -> None:
+    """Keep the Settings page's choices while other pages are open.
+
+    Streamlit drops a widget's value once its page isn't shown, so without this the choices
+    would be gone by the time a visitor judges anything. Writing a value back keeps it.
+    """
+    for name in SESSION_SETTINGS:
+        key = f"set:{name}"
+        if key in st.session_state:
+            st.session_state[key] = st.session_state[key]
+
+
+def save_result(key: str, inputs: object, result: object) -> None:
+    """Keep a result for this session, with the inputs it was judged from."""
+    st.session_state[f"result:{key}"] = (_LOADED, inputs, result)
+
+
+def saved_result(key: str, inputs: object) -> Any:
+    """The saved result for exactly these inputs, or None.
+
+    Every interaction reruns the page. Without this, naming an experiment or moving a
+    switch would clear a result that took live calls to produce. A result for other inputs
+    stays hidden: a verdict next to text it wasn't given would mislead.
+    """
+    saved = st.session_state.get(f"result:{key}")
+    if saved is None or saved[0] is not _LOADED or saved[1] != inputs:
+        return None
+    return saved[2]
+
+
+def forget_results(key: str = "") -> None:
+    """Drop the saved result for ``key``, or every saved result."""
+    for name in list(st.session_state):
+        if str(name) == f"result:{key}" or (not key and str(name).startswith("result:")):
+            del st.session_state[name]
+
+
 def current_judge(*, mitigate: bool | None = None, temperature: float | None = None) -> Judge:
     """The judge for this session, with demo safeguards applied when enabled."""
     # Per-session choices from the Settings page; an explicit argument still wins.
@@ -213,6 +255,7 @@ def row_limit(default: int = 200) -> int:
 
 
 def render_sidebar() -> None:
+    keep_session_settings()
     settings = app_settings()
     available, detail = live_status(settings)
     with st.sidebar:
@@ -255,11 +298,40 @@ def render_sidebar_status() -> None:
             st.caption("Public demo: inputs are capped and nothing you enter is stored.")
 
 
+def end_page() -> NoReturn:
+    """End a page early. ``st.stop()`` ends app.py too, so the sidebar's status goes first."""
+    render_sidebar_status()
+    st.stop()
+
+
+#: Characters that mean something to Markdown or to Streamlit's additions to it. A colon next
+#: to a word can start or end ":red[...]", ":smile:" or ":material/home:", whose slash needs
+#: escaping too; an ampersand counts only in an entity.
+_MARKDOWN = re.compile(r"[\\`*_\[\]<$~|]|(?<=\w):|:(?=[\w+-])|(?<=:material)/|&(?=#?\w+;)")
+#: Characters that count only at the start of a line: lists, headings, quotes.
+_LINE_MARKER = re.compile(r"^(?:(?P<sign>[-+=>#])|(?P<number>\d+)(?=[.)]))")
+
+
+def plain(text: object) -> str:
+    """Text from a judge, a provider or a visitor, escaped so Markdown shows it as written.
+
+    Judges quote the outputs they grade. Rendered as Markdown, such text could draw a page
+    heading, an icon, or an image that the visitor's browser fetches from another site.
+    """
+    lines = []
+    for line in str(text).splitlines():
+        escaped = _MARKDOWN.sub(r"\\\g<0>", line.strip())
+        lines.append(
+            _LINE_MARKER.sub(lambda m: f"{m[0]}\\" if m["number"] else f"\\{m[0]}", escaped)
+        )
+    return "  \n".join(lines)
+
+
 def show_stop_reason(stop_reason: str | None) -> None:
     """Explain a dataset run that stopped early (e.g. an exhausted demo budget)."""
     if stop_reason:
         st.warning(
-            f"{stop_reason} Pick 'Mock' in the sidebar to keep exploring.",
+            f"{plain(stop_reason)} Pick 'Mock' in the sidebar to keep exploring.",
             icon=":material/hourglass_empty:",
         )
 
@@ -273,8 +345,9 @@ def render_judge_badge(metadata: dict[str, Any]) -> None:
         st.badge("Mock judge (not an LLM)", icon=":material/science:", color="yellow")
         st.caption(MOCK_NOTICE)
     else:
-        # The judge's name is written in the judge's ink, the theme's primary color.
-        st.badge(f"Judged by {provider}/{model}", icon=":material/gavel:", color="primary")
+        # The theme's red is the readable neighbour of the judge's ink: Streamlit's
+        # "primary" badge would put 2.8:1 text on the dark theme (tests/test_theme.py).
+        st.badge(f"Judged by {provider}/{model}", icon=":material/gavel:", color="red")
     if metadata.get("instructions"):
         if provider == "mock":
             st.caption("The mock judge ignores instructions; they apply to live judges only.")
@@ -287,13 +360,13 @@ def run_safely(action: Callable[[], T]) -> T | None:
     try:
         result = action()
     except QuotaExceededError as exc:
-        st.warning(f"{exc} Pick 'Mock' in the sidebar to keep exploring.")
+        st.warning(f"{plain(exc)} Pick 'Mock' in the sidebar to keep exploring.")
         return None
     except ConfigurationError as exc:
-        st.error(f"Configuration problem: {exc}")
+        st.error(f"Configuration problem: {plain(exc)}")
         return None
     except LLMJudgeError as exc:
-        st.error(f"Evaluation failed: {exc}")
+        st.error(f"Evaluation failed: {plain(exc)}")
         return None
     st.session_state.evaluations = int(st.session_state.get("evaluations", 0)) + 1
     return result
@@ -311,15 +384,45 @@ def criteria_picker(
     custom_raw = st.text_input(
         "Custom criteria (comma-separated)", key=f"{key}:custom", placeholder="e.g. Politeness"
     )
-    names = list(dict.fromkeys(chosen + [c.strip() for c in custom_raw.split(",") if c.strip()]))
+    names = chosen + [c.strip() for c in custom_raw.split(",") if c.strip()]
+    bases: dict[str, Criterion] = {}  # by name in any case: "helpfulness" is Helpfulness
+    for name in names:
+        try:
+            base = resolve_criterion(name)
+        except ValidationError:
+            st.error(
+                f"'{plain(name[:40])}...' was left out: a criterion's name can have at most "
+                f"{MAX_CRITERION_NAME} characters. Put longer guidance in the judge instructions."
+            )
+            continue
+        bases.setdefault(base.name.casefold(), base)
     criteria = []
     with st.expander("Weights"):
         st.caption("Relative importance in the overall score.")
-        for name in names:
-            weight = st.slider(name, 0.5, 5.0, 1.0, 0.5, key=f"{key}:w:{name}")
-            base = resolve_criterion(name)
+        for base in bases.values():
+            weight = st.slider(plain(base.name), 0.5, 5.0, 1.0, 0.5, key=f"{key}:w:{base.name}")
             criteria.append(Criterion(**{**base.model_dump(), "weight": weight}))
     return criteria
+
+
+def candidates_from_rows(
+    rows: Sequence[Mapping[str, Any]],
+) -> tuple[dict[str, str], list[str]]:
+    """Candidates by id from an edited table, and the ids that more than one row uses.
+
+    Rows without an output are skipped, and a row without an id gets its row number.
+    """
+    candidates: dict[str, str] = {}
+    repeated: list[str] = []
+    for number, row in enumerate(rows, start=1):
+        output = str(row.get("output") or "")
+        if not output.strip():
+            continue
+        name = str(row.get("id") or "").strip() or str(number)
+        if name in candidates and name not in repeated:
+            repeated.append(name)
+        candidates[name] = output
+    return candidates, repeated
 
 
 def instructions_input(key: str) -> str | None:
@@ -348,7 +451,7 @@ def render_warnings(warnings: Sequence[EvaluationWarning]) -> None:
     """Reliability flags, shown beside the scores (they never change them)."""
     for warning in warnings:
         title = warning.code.replace("_", " ").capitalize()
-        st.warning(f"**{title}.** {warning.message}", icon=":material/flag:")
+        st.warning(f"**{title}.** {plain(warning.message)}", icon=":material/flag:")
 
 
 def _download(label: str, payload: Any, file_name: str, key: str) -> None:
@@ -440,7 +543,7 @@ def render_pairwise(result: JudgeResult, criteria: Sequence[Criterion], key: str
     render_judge_badge(result.metadata)
     render_verdict(result)
     if result.overall_comment:
-        st.write(result.overall_comment)
+        st.markdown(plain(result.overall_comment))
     render_warnings(result.warnings)
 
     st.markdown("#### By criterion")
@@ -461,13 +564,13 @@ def render_pairwise(result: JudgeResult, criteria: Sequence[Criterion], key: str
         config=charts.CHART_CONFIG,
     )
     for score in result.criteria:
-        st.markdown(f"**{score.criterion}** {_WINNER_BADGE[score.winner]}")
+        st.markdown(f"**{plain(score.criterion)}** {_WINNER_BADGE[score.winner]}")
         left, right = st.columns(2)
         for column, side, value, why in (
             (left, "A", score.output_a_score, score.output_a_explanation),
             (right, "B", score.output_b_score, score.output_b_explanation),
         ):
-            column.markdown(f"**{side} scored {value:g}**  \n{why or 'No explanation.'}")
+            column.markdown(f"**{side} scored {value:g}**  \n{plain(why or 'No explanation.')}")
     _download("Download JSON", result.model_dump(mode="json"), "judgment.json", f"{key}:dl")
 
 
@@ -481,21 +584,21 @@ def render_pointwise(result: PointwiseResult, key: str, criteria: Sequence[Crite
     for column, score in zip(columns, result.criteria, strict=True):
         top = tops.get(score.criterion)
         column.metric(
-            score.criterion,
+            plain(score.criterion),
             f"{score.score:g} of {top:g}" if top is not None else f"{score.score:g}",
         )
     if result.feedback:
-        st.info(result.feedback, icon=":material/lightbulb:")
+        st.info(plain(result.feedback), icon=":material/lightbulb:")
     if result.mode == "reference":
         left, right = st.columns(2)
         with left:
             st.markdown("**Missing information**")
             for item in result.missing_information or ["None found."]:
-                st.markdown(f"- {item}")
+                st.markdown(f"- {plain(item)}")
         with right:
             st.markdown("**Unsupported claims (possible hallucinations)**")
             for item in result.unsupported_claims or ["None found."]:
-                st.markdown(f"- {item}")
+                st.markdown(f"- {plain(item)}")
         if result.reference_metrics:
             m = result.reference_metrics
             semantic = (
@@ -511,15 +614,19 @@ def render_pointwise(result: PointwiseResult, key: str, criteria: Sequence[Crite
     st.markdown("#### By criterion")
     for score in result.criteria:
         st.markdown(
-            f"**{score.criterion}, {score.score:g}**  \n{score.explanation or 'No explanation.'}"
+            f"**{plain(score.criterion)}, {score.score:g}**  \n"
+            f"{plain(score.explanation or 'No explanation.')}"
         )
     _download("Download JSON", result.model_dump(mode="json"), "grade.json", f"{key}:dl")
 
 
 def render_ranking(result: RankingResult, key: str) -> None:
     render_judge_badge(result.metadata)
-    winner = result.leaderboard[0].candidate if result.leaderboard else "-"
-    st.subheader(f"Leaderboard: '{winner}' ranks first")
+    first = [f"'{plain(r.candidate)}'" for r in result.leaderboard if r.rank == 1]
+    if len(first) > 1:
+        st.subheader(f"Leaderboard: {', '.join(first[:-1])} and {first[-1]} share first place")
+    else:
+        st.subheader(f"Leaderboard: {''.join(first) or '-'} ranks first")
     measure = "Win rate" if result.strategy == "round_robin" else "Overall score"
     st.plotly_chart(
         charts.ranked_bars(

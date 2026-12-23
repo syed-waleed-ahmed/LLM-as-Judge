@@ -189,7 +189,9 @@ def _validate(
                 row=0,
                 severity="error",
                 message="Can't infer the dataset kind: expected output_a/output_b (pairwise), "
-                "output (pointwise), or output + reference (reference) columns.",
+                "output (pointwise), or output + reference (reference) columns."
+                if columns
+                else "The dataset has no rows.",
             )
         )
         _finish(report, issues, [])

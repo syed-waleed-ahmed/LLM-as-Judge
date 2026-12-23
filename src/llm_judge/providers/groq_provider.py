@@ -10,6 +10,7 @@ from .base import (
     ChatMessage,
     ProviderHealth,
     UsageTracker,
+    hide_account_ids,
     retry_after_seconds,
 )
 
@@ -103,7 +104,9 @@ class GroqProvider:
             listing = self._client.models.list()
             ids = [m.id for m in getattr(listing, "data", [])]
         except Exception as exc:  # any SDK failure means "not healthy"
-            return ProviderHealth(False, self.name, self.model, f"API check failed: {exc}")
+            return ProviderHealth(
+                False, self.name, self.model, f"API check failed: {hide_account_ids(str(exc))}"
+            )
         if ids and self.model not in ids:
             return ProviderHealth(
                 False, self.name, self.model, f"model '{self.model}' is not available on Groq"
@@ -126,9 +129,10 @@ class GroqProvider:
         logger.warning(
             "Groq API error (%s, status=%s, retryable=%s): %s", name, status, retryable, exc
         )
-        if status == 404 and "model" in str(exc).lower():
+        message = hide_account_ids(str(exc))
+        if status == 404 and "model" in message.lower():
             return ProviderError(
-                f"Groq API error: {exc}. The model may have been retired: set GROQ_MODEL to a "
+                f"Groq API error: {message}. The model may have been retired: set GROQ_MODEL to a "
                 "current model (run `llm-judge health`, or see "
                 "https://console.groq.com/docs/models).",
                 retryable=False,
@@ -136,7 +140,7 @@ class GroqProvider:
         response = getattr(exc, "response", None)
         headers = getattr(response, "headers", None)
         return ProviderError(
-            f"Groq API error: {exc}",
+            f"Groq API error: {message}",
             retryable=retryable,
             retry_after=retry_after_seconds(headers, str(exc)) if retryable else None,
         )

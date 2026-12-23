@@ -5,7 +5,7 @@ from __future__ import annotations
 import streamlit as st
 
 from dashboard import charts
-from dashboard.common import app_settings, chart_theme, experiment_store
+from dashboard.common import app_settings, chart_theme, end_page, experiment_store
 from llm_judge.experiments import compare_runs, run_report
 
 settings = app_settings()
@@ -29,7 +29,7 @@ if not runs:
         icon=":material/history:",
     )
     st.page_link("dashboard/views/benchmarks.py", label="Run a benchmark", icon=":material/speed:")
-    st.stop()
+    end_page()
 
 st.dataframe(
     [
@@ -73,17 +73,17 @@ baseline_id = left.selectbox(
     "Baseline", [r.id for r in runs][::-1], format_func=labels.__getitem__, key="ex:base"
 )
 if baseline_id is None:
-    st.stop()
+    end_page()
 baseline_kind = next(r.kind for r in runs if r.id == baseline_id)
 candidates = [r.id for r in runs if r.kind == baseline_kind and r.id != baseline_id]
 if not candidates:
     st.caption(f"Record another {baseline_kind} run to compare against this one.")
-    st.stop()
+    end_page()
 candidate_id = right.selectbox(
     "Candidate", candidates, format_func=labels.__getitem__, key="ex:cand"
 )
 if candidate_id is None:
-    st.stop()
+    end_page()
 min_effect = st.slider(
     "Minimum effect size",
     0.0,

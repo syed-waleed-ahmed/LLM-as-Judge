@@ -12,7 +12,7 @@ from typing import Any
 import streamlit as st
 
 from dashboard import charts
-from dashboard.common import app_settings, chart_theme, experiment_store
+from dashboard.common import app_settings, chart_theme, end_page, experiment_store
 from llm_judge.experiments import RunInfo, StoredRow
 
 settings = app_settings()
@@ -33,7 +33,7 @@ if not runs:
         icon=":material/insights:",
     )
     st.page_link("dashboard/views/benchmarks.py", label="Run a benchmark", icon=":material/speed:")
-    st.stop()
+    end_page()
 
 # --- scope -----------------------------------------------------------------------------
 experiments = sorted({r.experiment for r in runs if r.experiment})
@@ -69,6 +69,8 @@ def _rows(run_id: str, _store_key: int) -> list[StoredRow]:
 
 
 def rows_of(run: RunInfo) -> list[StoredRow]:
+    if settings.demo_mode:  # the cache is shared by all visitors and outlives their sessions
+        return store.get_rows(run.id)
     return _rows(run.id, id(store))
 
 

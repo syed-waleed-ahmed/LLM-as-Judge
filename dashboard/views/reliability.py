@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections import Counter
+
 import streamlit as st
 
 from dashboard import charts
@@ -10,13 +12,18 @@ from dashboard.common import (
     chart_theme,
     current_judge,
     experiment_store,
+    forget_results,
     judge_mode,
+    plain,
     run_safely,
+    save_result,
+    saved_result,
     session_settings,
 )
 from llm_judge.reliability import judge_agreement, measure_consistency
 
 settings = app_settings()
+max_chars = settings.demo_max_input_chars if settings.demo_mode else None
 st.title("Judge reliability")
 st.caption(
     "LLM judges are noisy. Measure it before trusting a result. Intervals come from repeated "
@@ -27,7 +34,10 @@ consistency_tab, agreement_tab = st.tabs(["Repeated-judgment consistency", "Judg
 
 with consistency_tab:
     task = st.text_input(
-        "Task", value="Explain what an API is to a non-technical reader", key="rel:task"
+        "Task",
+        value="Explain what an API is to a non-technical reader",
+        key="rel:task",
+        max_chars=max_chars,
     )
     left, right = st.columns(2)
     output_a = left.text_area(
@@ -35,9 +45,13 @@ with consistency_tab:
         value="An API is like a waiter: it carries your order to the kitchen and brings back "
         "what you asked for.",
         key="rel:a",
+        max_chars=max_chars,
     )
     output_b = right.text_area(
-        "Output B", value="An API is an application programming interface.", key="rel:b"
+        "Output B",
+        value="An API is an application programming interface.",
+        key="rel:b",
+        max_chars=max_chars,
     )
     max_samples = 5 if settings.demo_mode else 10
     samples = st.slider("Samples", 2, max_samples, min(5, max_samples), key="rel:samples")
@@ -52,60 +66,66 @@ with consistency_tab:
     )
     if judge_mode() == "mock":
         st.caption("The mock judge is deterministic, so expect perfect consistency.")
+    tie = session_settings().tie_margin
+    inputs = (task, output_a, output_b, samples, temperature, tie)
     if st.button(f"Judge {samples} times", type="primary", key="rel:run"):
-        with st.spinner("Sampling..."):
-            report = run_safely(
-                lambda: measure_consistency(
-                    current_judge(temperature=temperature),
-                    task,
-                    output_a=output_a,
-                    output_b=output_b,
-                    samples=samples,
-                    max_workers=2,
+        forget_results("rel")
+        if not (task.strip() and output_a.strip() and output_b.strip()):
+            st.error("Fill in the task and both outputs.")
+        else:
+            with st.spinner("Sampling..."):
+                report = run_safely(
+                    lambda: measure_consistency(
+                        current_judge(temperature=temperature),
+                        task,
+                        output_a=output_a,
+                        output_b=output_b,
+                        samples=samples,
+                        max_workers=2,
+                    )
                 )
-            )
-        if report:
-            c1, c2, c3 = st.columns(3)
-            c1.metric(
-                "Agreement with modal verdict",
-                "n/a" if report.agreement_rate is None else f"{report.agreement_rate:.0%}",
-            )
-            c2.metric("Modal verdict", report.modal_winner or "-")
-            c3.metric("Successful samples", f"{report.succeeded}/{report.samples}")
-            if report.mean is not None:
-                tie = session_settings().tie_margin
-                st.plotly_chart(
-                    charts.ruling_line(
-                        report.mean,
-                        band=tie,
-                        extent=1.0,
-                        theme=chart_theme(),
-                        left_label="B preferred",
-                        right_label="A preferred",
-                        band_label=f"Tie within ±{tie:g}",
-                        value_label=f"{report.mean:+.2f}",
-                        interval=(
-                            (report.ci_low, report.ci_high)
-                            if report.ci_low is not None and report.ci_high is not None
-                            else None
-                        ),
+            save_result("rel", inputs, report)
+    if report := saved_result("rel", inputs):
+        c1, c2, c3 = st.columns(3)
+        c1.metric(
+            "Agreement with modal verdict",
+            "n/a" if report.agreement_rate is None else f"{report.agreement_rate:.0%}",
+        )
+        c2.metric("Modal verdict", report.modal_winner or "-")
+        c3.metric("Successful samples", f"{report.succeeded}/{report.samples}")
+        if report.mean is not None:
+            st.plotly_chart(
+                charts.ruling_line(
+                    report.mean,
+                    band=tie,
+                    extent=1.0,
+                    theme=chart_theme(),
+                    left_label="B preferred",
+                    right_label="A preferred",
+                    band_label=f"Tie within ±{tie:g}",
+                    value_label=f"{report.mean:+.2f}",
+                    interval=(
+                        (report.ci_low, report.ci_high)
+                        if report.ci_low is not None and report.ci_high is not None
+                        else None
                     ),
-                    key="rel:ruling",
-                    config=charts.CHART_CONFIG,
-                )
-                st.caption(
-                    f"Score margin (A - B) over the samples: mean {report.mean:+.3f}, sd "
-                    f"{report.std:.3f}, 95% bootstrap CI [{report.ci_low:+.3f}, "
-                    f"{report.ci_high:+.3f}]. The diamond is the mean and the bar the interval."
-                )
-            st.dataframe(
-                [{"verdict": k, "samples": v} for k, v in report.winner_counts.items()],
-                hide_index=True,
+                ),
+                key="rel:ruling",
+                config=charts.CHART_CONFIG,
             )
-            for note in report.notes:
-                st.info(note, icon=":material/info:")
-            for error in report.errors:
-                st.warning(f"Failed sample: {error}")
+            st.caption(
+                f"Score margin (A - B) over the samples: mean {report.mean:+.3f}, sd "
+                f"{report.std:.3f}, 95% bootstrap CI [{report.ci_low:+.3f}, "
+                f"{report.ci_high:+.3f}]. The diamond is the mean and the bar the interval."
+            )
+        st.dataframe(
+            [{"verdict": k, "samples": v} for k, v in report.winner_counts.items()],
+            hide_index=True,
+        )
+        for note in report.notes:
+            st.info(note, icon=":material/info:")
+        for error, count in Counter(report.errors).items():
+            st.warning(f"{count} of {report.samples} samples failed: {plain(error)}")
 
 with agreement_tab:
     st.caption(

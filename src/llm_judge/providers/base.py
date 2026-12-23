@@ -131,7 +131,19 @@ def retry_after_seconds(
     return None
 
 
+_ACCOUNT_ID = re.compile(r"\b(org|proj)[-_](?=[A-Za-z]*\d)[A-Za-z0-9]{8,}\b")
+
+
+def hide_account_ids(text: str) -> str:
+    """Drop organization and project ids, which providers put in rate-limit errors.
+
+    Error messages reach API clients and the visitors of a public demo. The logs keep the
+    provider's full text.
+    """
+    return _ACCOUNT_ID.sub(r"\1_(hidden)", text)
+
+
 def shorten(text: str, limit: int = 300) -> str:
     """Trim provider error bodies before they go into exception messages."""
-    text = " ".join(text.split())
+    text = hide_account_ids(" ".join(text.split()))
     return text if len(text) <= limit else text[: limit - 3] + "..."

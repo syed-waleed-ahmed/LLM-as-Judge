@@ -84,11 +84,32 @@ def test_text_and_controls_are_readable(mode):
     assert contrast("#ffffff", colors["primaryColor"]) >= 4.5
 
 
+HUES = ("blue", "orange", "yellow", "red", "green", "gray")
+
+
 @pytest.mark.parametrize("mode", MODES)
-@pytest.mark.parametrize("hue", ["blue", "orange", "yellow", "red", "green", "gray"])
+@pytest.mark.parametrize("hue", HUES)
 def test_alert_and_badge_text_is_readable(mode, hue):
     colors = THEME[mode]
     assert contrast(colors[f"{hue}TextColor"], colors[f"{hue}BackgroundColor"]) >= 4.5
+
+
+@pytest.mark.parametrize("provider", ["mock", "groq"])
+def test_the_judge_badge_uses_a_checked_color(provider):
+    """Streamlit's own ``primary`` badge has 2.8:1 text on the dark theme."""
+    pytest.importorskip("streamlit")
+    pytest.importorskip("plotly")
+    from streamlit.testing.v1 import AppTest
+
+    def script(provider):
+        from dashboard.common import render_judge_badge
+
+        render_judge_badge({"judge": {"provider": provider, "model": "some-model"}})
+
+    at = AppTest.from_function(script, kwargs={"provider": provider}, default_timeout=60)
+    at.run()
+    assert not at.exception
+    assert at.markdown[0].value.startswith(tuple(f":{hue}-badge[" for hue in HUES))
 
 
 @pytest.mark.parametrize("mode", MODES)

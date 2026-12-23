@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import streamlit as st
 
@@ -14,10 +15,14 @@ from dashboard.common import (
     criteria_picker,
     current_judge,
     experiment_store,
+    forget_results,
+    plain,
     render_human_agreement,
     render_summary,
     row_limit,
     run_safely,
+    save_result,
+    saved_result,
     show_stop_reason,
 )
 from llm_judge.datasets import (
@@ -44,7 +49,7 @@ st.caption(
 
 source = st.radio("Source", ["Bundled sample", "Upload a file"], horizontal=True, key="ds:source")
 records, report = [], None
-upload_id = ""
+upload_id = upload_name = ""
 if source == "Bundled sample":
     name = st.selectbox("Sample", list(SAMPLE_DATASETS), key="ds:sample") or next(
         iter(SAMPLE_DATASETS)
@@ -64,7 +69,7 @@ else:
         "Dataset file", type=["csv", "jsonl", "json", "yaml", "yml"], key="ds:upload"
     )
     if upload is not None:
-        upload_id = upload.file_id
+        upload_id, upload_name = upload.file_id, upload.name
         suffix = Path(upload.name).suffix.lower()
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / f"upload{suffix}"
@@ -72,18 +77,21 @@ else:
             try:
                 records, report = load_dataset(path, settings=settings)
             except LLMJudgeError as exc:  # not an evaluation: don't count it as one
-                st.error(f"Can't read this file: {exc}")
+                st.error(f"Can't read this file: {plain(str(exc).replace(path.name, upload.name))}")
 
 if report is not None:
     with st.expander(
-        f"Validation: {report.valid_rows} of {report.rows} rows valid ({report.kind} dataset)",
+        f"Validation: {report.valid_rows} of {report.rows} rows valid "
+        f"({f'{report.kind} dataset' if report.kind else 'unknown kind'})",
         expanded=not report.ok,
     ):
         if report.fingerprint:
             st.caption(f"Dataset fingerprint (version): `{report.fingerprint}`")
         for issue in report.issues:
             where = f"row {issue.row}" if issue.row else "dataset"
-            (st.error if issue.severity == "error" else st.warning)(f"{where}: {issue.message}")
+            (st.error if issue.severity == "error" else st.warning)(
+                f"{where}: {plain(issue.message)}"
+            )
         st.dataframe(report.preview, hide_index=True)
 
 if records:
@@ -106,9 +114,23 @@ if records:
         picker_key, default=default, reference=report is not None and report.kind != "pairwise"
     )
     record_as = st.text_input("Record as experiment (optional)", key="ds:experiment")
-    if st.button(f"Evaluate {len(records)} row(s)", type="primary", key="ds:run") and (
-        criteria or st.error("Choose at least one criterion.")
-    ):
+    inputs = (picker_key, len(records), criteria)
+
+    def record(saved: dict[str, Any]) -> None:
+        """Record a finished run under the name typed above; nothing is judged again."""
+        saved["experiment"] = str(st.session_state.get("ds:experiment") or "").strip()
+        saved["info"] = record_dataset_run(
+            experiment_store(),
+            saved["run"],
+            saved["judge"],
+            experiment=saved["experiment"],
+            dataset_source=upload_name or (report.source if report else "upload"),
+        )
+
+    clicked = st.button(f"Evaluate {len(records)} row(s)", type="primary", key="ds:run")
+    if clicked:
+        forget_results("ds")
+    if clicked and (criteria or st.error("Choose at least one criterion.")):
         bar = st.progress(0.0, text="Starting...")
         judge = current_judge()
 
@@ -117,48 +139,56 @@ if records:
 
         run = run_safely(lambda: DatasetRunner(judge, criteria, progress=progress).run(records))
         if run:
-            show_stop_reason(run.stop_reason)
-            summary = summarize(run)
-            render_summary(summary, key="ds")
-            if any(o.ok and getattr(o.record, "human_winner", None) for o in run.outcomes):
-                render_human_agreement(
-                    measure_human_agreement(run.outcomes, tie_margin=judge.settings.tie_margin)
-                )
-            scores = [
-                (o.result.overall_score if hasattr(o.result, "overall_score") else None)
-                for o in run.outcomes
-                if o.ok and o.result is not None
-            ]
-            values = [s for s in scores if isinstance(s, float)]
-            if values:
-                st.markdown("#### Score distribution")
-                st.plotly_chart(
-                    charts.score_histogram(
-                        values, theme=chart_theme(), x_title="Overall score (0-1)"
-                    ),
-                    key="ds:hist",
-                    config=charts.CHART_CONFIG,
-                )
-            with tempfile.TemporaryDirectory() as tmp:
-                csv_path = Path(tmp) / "results.csv"
-                jsonl_path = Path(tmp) / "results.jsonl"
-                write_outcomes(run.outcomes, csv_path)
-                write_outcomes(run.outcomes, jsonl_path)
-                csv_text = csv_path.read_text(encoding="utf-8")
-                jsonl_text = jsonl_path.read_text(encoding="utf-8")
-            left, right = st.columns(2)
-            left.download_button(
-                "Download CSV", csv_text, "results.csv", key="ds:csv", on_click="ignore"
-            )
-            right.download_button(
-                "Download JSONL", jsonl_text, "results.jsonl", key="ds:jsonl", on_click="ignore"
-            )
+            result = {"run": run, "judge": judge, "info": None, "experiment": ""}
+            save_result("ds", inputs, result)
             if record_as.strip() and run.succeeded:
-                info = record_dataset_run(
-                    experiment_store(),
-                    run,
-                    judge,
-                    experiment=record_as.strip(),
-                    dataset_source=report.source if report else "upload",
-                )
-                st.success(f"Recorded run `{info.id}` in experiment '{record_as.strip()}'.")
+                record(result)
+
+    if saved := saved_result("ds", inputs):
+        run = saved["run"]
+        show_stop_reason(run.stop_reason)
+        render_summary(summarize(run), key="ds")
+        if any(o.ok and getattr(o.record, "human_winner", None) for o in run.outcomes):
+            render_human_agreement(
+                measure_human_agreement(run.outcomes, tie_margin=saved["judge"].settings.tie_margin)
+            )
+        scores = [
+            (o.result.overall_score if hasattr(o.result, "overall_score") else None)
+            for o in run.outcomes
+            if o.ok and o.result is not None
+        ]
+        values = [s for s in scores if isinstance(s, float)]
+        if values:
+            st.markdown("#### Score distribution")
+            st.plotly_chart(
+                charts.score_histogram(values, theme=chart_theme(), x_title="Overall score (0-1)"),
+                key="ds:hist",
+                config=charts.CHART_CONFIG,
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_path = Path(tmp) / "results.csv"
+            jsonl_path = Path(tmp) / "results.jsonl"
+            write_outcomes(run.outcomes, csv_path)
+            write_outcomes(run.outcomes, jsonl_path)
+            csv_text = csv_path.read_text(encoding="utf-8")
+            jsonl_text = jsonl_path.read_text(encoding="utf-8")
+        left, right = st.columns(2)
+        left.download_button(
+            "Download CSV", csv_text, "results.csv", key="ds:csv", on_click="ignore"
+        )
+        right.download_button(
+            "Download JSONL", jsonl_text, "results.jsonl", key="ds:jsonl", on_click="ignore"
+        )
+        if saved["info"]:
+            st.success(
+                f"Recorded run `{saved['info'].id}` in experiment '{plain(saved['experiment'])}'."
+            )
+        elif run.succeeded:
+            st.button(
+                "Record this run",
+                key="ds:record",
+                on_click=record,
+                args=(saved,),
+                disabled=not record_as.strip(),
+                help="Name the experiment above, then record these results without judging again.",
+            )

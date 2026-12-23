@@ -232,3 +232,376 @@ def test_demo_settings_can_delete_the_session_runs(tmp_path, monkeypatch):
     at.button(key="set:forget").click().run()
     assert at.session_state["demo_store"].count_runs() == 0
     assert any("deleted" in s.value for s in at.success)
+
+
+# --- defects found by driving the dashboard in a browser -------------------------------------
+
+
+def _demo_app(tmp_path, monkeypatch) -> AppTest:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("JUDGE_PROVIDER", "mock")
+    monkeypatch.setenv("JUDGE_DEMO_MODE", "true")
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    assert not at.exception
+    return at
+
+
+def _fill_comparison(at: AppTest) -> None:
+    at.text_area(key="pw:task").set_value("Explain what an API is to a non-technical reader")
+    at.text_area(key="pw:a").set_value("An API is like a waiter: it carries your order.")
+    at.text_area(key="pw:b").set_value("An interface.")
+
+
+uploads = pytest.mark.skipif(
+    not hasattr(AppTest, "file_uploader"), reason="this Streamlit can't simulate uploads"
+)
+
+
+def test_session_settings_still_apply_after_leaving_the_settings_page(app):
+    _open(app, "settings")
+    app.slider(key="set:temperature").set_value(0.7).run()
+    app.slider(key="set:tie_margin").set_value(0.2).run()
+    _open(app, "playground")
+    _fill_comparison(app)
+    app.button(key="pw:run").click().run()
+    assert any("a difference within 0.2 counts as a tie" in c.value for c in app.caption)
+    _open(app, "settings")
+    assert app.slider(key="set:temperature").value == 0.7
+    assert app.slider(key="set:tie_margin").value == 0.2
+
+
+def test_settings_page_opens_with_every_value_the_server_accepts(tmp_path, monkeypatch):
+    monkeypatch.setenv("JUDGE_TEMPERATURE", "1.5")
+    monkeypatch.setenv("JUDGE_TIE_MARGIN", "0.4")
+    at = _demo_app(tmp_path, monkeypatch)
+    _open(at, "settings")
+    assert at.slider(key="set:temperature").value == 1.5
+    assert at.slider(key="set:tie_margin").value == 0.4
+
+
+def test_a_custom_criterion_that_names_a_preset_counts_once(app):
+    _open(app, "playground")
+    _fill_comparison(app)
+    app.text_input(key="pw:custom").set_value("helpfulness, Politeness, POLITENESS").run()
+    weights = [s.label for s in app.slider if (s.key or "").startswith("pw:w:")]
+    assert weights == ["Helpfulness", "Politeness"]
+    app.button(key="pw:run").click().run()
+    assert not app.exception and not app.error
+
+
+def test_an_unusable_custom_criterion_is_explained_and_left_out(app):
+    _open(app, "playground")
+    _fill_comparison(app)
+    app.text_input(key="pw:custom").set_value("long " * 30).run()
+    assert not app.exception
+    assert any("at most 120 characters" in e.value for e in app.error)
+    app.button(key="pw:run").click().run()
+    assert any("preferred overall" in s.value or "tie" in s.value for s in app.subheader)
+
+
+@pytest.mark.parametrize(
+    ("rows", "message"),
+    [
+        (
+            [
+                {"id": "a", "output": "One."},
+                {"id": "a ", "output": "Two."},
+                {"id": "b", "output": "Three."},
+            ],
+            "'a'",
+        ),
+        ([{"id": "2", "output": "One."}, {"id": " ", "output": "Two."}], "'2'"),
+    ],
+)
+def test_ranking_refuses_candidates_that_share_an_id(app, monkeypatch, rows, message):
+    import streamlit as st
+
+    monkeypatch.setattr(st, "data_editor", lambda *args, **kwargs: rows)
+    _open(app, "playground")
+    app.button(key="rk:run").click().run()
+    assert not app.exception
+    assert any("own id" in e.value and message in e.value for e in app.error)
+    assert not any("Leaderboard" in s.value for s in app.subheader)
+
+
+def test_a_shared_first_place_names_every_winner(app, monkeypatch):
+    import streamlit as st
+
+    same = "Your thoughts, encrypted and only ever yours."
+    rows = [{"id": name, "output": same} for name in ("calm", "copy")]
+    monkeypatch.setattr(st, "data_editor", lambda *args, **kwargs: rows)
+    _open(app, "playground")
+    app.button(key="rk:run").click().run()
+    assert any("'calm' and 'copy' share first place" in s.value for s in app.subheader)
+
+
+def test_ranked_bars_keep_the_given_order_for_equal_values():
+    from dashboard import charts
+
+    figure = charts.ranked_bars(
+        ["calm", "busy", "best"], [0.5, 0.5, 0.9], theme=charts.LIGHT, x_title="Win rate"
+    )
+    top_to_bottom = list(figure.data[0].y)[::-1]
+    assert top_to_bottom == ["best", "calm", "busy"]
+
+
+@uploads
+def test_agent_page_explains_an_upload_that_is_not_utf8(app):
+    _open(app, "agents")
+    upload = ("trace.json", '{"task": "café"}'.encode("latin-1"), "application/json")
+    app.file_uploader(key="ag:upload").set_value(upload).run()
+    assert not app.exception
+    assert any("UTF-8" in e.value for e in app.error)
+
+
+@uploads
+def test_agent_page_reads_a_trace_saved_with_a_byte_order_mark(app):
+    _open(app, "agents")
+    trace = '\ufeff{"task": "Say hi", "steps": [], "final_answer": "Hi"}'.encode()
+    app.file_uploader(key="ag:upload").set_value(("t.json", trace, "application/json")).run()
+    app.button(key="ag:run").click().run()
+    assert not app.exception and not app.error
+    assert any(m.label == "Tool calls" for m in app.metric)
+
+
+def test_agent_page_names_the_field_that_is_wrong(app):
+    _open(app, "agents")
+    app.text_area(key="ag:trace:example").set_value('{"task": 1, "steps": []}')
+    app.button(key="ag:run").click().run()
+    assert any("not valid at task:" in e.value for e in app.error)
+    app.text_area(key="ag:trace:example").set_value("{oops")
+    app.button(key="ag:run").click().run()
+    assert any("not valid: Invalid JSON" in e.value and "()" not in e.value for e in app.error)
+
+
+def test_deleting_the_session_runs_updates_the_counts_at_once(tmp_path, monkeypatch):
+    at = _demo_app(tmp_path, monkeypatch)
+    _open(at, "benchmarks")
+    at.button(key="bm:run").click().run()
+    _open(at, "settings")
+    assert any("1 run(s)" in m.value for m in at.markdown)
+    at.button(key="set:forget").click().run()
+    assert any("deleted" in s.value for s in at.success)
+    assert any("0 run(s)" in m.value for m in at.markdown)
+    _open(at, "benchmarks")  # the last result was part of the session too
+    assert not at.metric
+
+
+@pytest.mark.parametrize("page", ["experiments", "analytics"])
+def test_the_demo_notice_stays_on_pages_that_stop_early(tmp_path, monkeypatch, page):
+    at = _demo_app(tmp_path, monkeypatch)
+    _open(at, page)  # nothing recorded yet, so the page ends with st.stop()
+    assert any("nothing you enter is stored" in c.value for c in at.sidebar.caption)
+
+
+def test_reliability_needs_a_task_and_both_outputs(app):
+    _open(app, "reliability")
+    app.text_input(key="rel:task").set_value(" ")
+    app.button(key="rel:run").click().run()
+    assert any("Fill in the task and both outputs" in e.value for e in app.error)
+    assert not app.metric and not app.warning
+
+
+def test_reliability_inputs_are_capped_in_the_demo(tmp_path, monkeypatch):
+    at = _demo_app(tmp_path, monkeypatch)
+    _open(at, "reliability")
+    assert at.text_input(key="rel:task").max_chars == 4000
+    assert at.text_area(key="rel:a").max_chars == at.text_area(key="rel:b").max_chars == 4000
+    _open(at, "rag")
+    assert at.text_input(key="rag:question").max_chars == 4000
+
+
+def test_reliability_reports_a_repeated_failure_once(app, monkeypatch):
+    from llm_judge import reliability
+
+    report = reliability.ConsistencyReport(
+        mode="pairwise",
+        samples=5,
+        succeeded=0,
+        temperature=0.7,
+        metric="m",
+        errors=["No quota"] * 5,
+    )
+    monkeypatch.setattr(reliability, "measure_consistency", lambda *args, **kwargs: report)
+    _open(app, "reliability")
+    app.button(key="rel:run").click().run()
+    assert [w.value for w in app.warning] == ["5 of 5 samples failed: No quota"]
+
+
+def test_benchmarks_page_counts_the_bundled_datasets(app):
+    from llm_judge.datasets import SAMPLE_DATASETS
+
+    _open(app, "benchmarks")
+    assert any(c.value.startswith(f"{len(SAMPLE_DATASETS)} small") for c in app.caption)
+
+
+@uploads
+@pytest.mark.parametrize(
+    ("content", "problem"),
+    [(b"foo,bar\n1,2\n", "Can't infer the dataset kind"), (b"question,output\n", "has no rows")],
+)
+def test_an_upload_without_a_kind_says_so(app, content, problem):
+    _open(app, "datasets")
+    app.radio(key="ds:source").set_value("Upload a file").run()
+    app.file_uploader(key="ds:upload").set_value(("x.csv", content, "text/csv")).run()
+    labels = [e.label for e in app.expander]
+    assert any("unknown kind" in label for label in labels)
+    assert not any("None" in label for label in labels)
+    assert any(problem in e.value for e in app.error)
+
+
+@uploads
+def test_a_recorded_upload_keeps_its_file_name(app, tmp_path):
+    from llm_judge.experiments import ExperimentStore
+
+    _open(app, "datasets")
+    app.radio(key="ds:source").set_value("Upload a file").run()
+    content = b"question,output_a,output_b\nExplain DNS,DNS maps names to IPs.,No.\n"
+    app.file_uploader(key="ds:upload").set_value(("my pairs.csv", content, "text/csv")).run()
+    app.text_input(key="ds:experiment").set_value("named").run()
+    app.button(key="ds:run").click().run()
+    assert any("Recorded run" in s.value for s in app.success)
+    (run,) = ExperimentStore(str(tmp_path / "experiments.db")).list_runs()
+    assert run.dataset_source == "my pairs.csv"
+
+
+# --- results stay on the page ---------------------------------------------------------------
+
+
+def test_a_dataset_result_survives_naming_the_experiment_and_can_then_be_recorded(app, tmp_path):
+    from llm_judge.experiments import ExperimentStore
+
+    _open(app, "datasets")
+    app.button(key="ds:run").click().run()
+    assert app.session_state["evaluations"] == 1
+    app.text_input(key="ds:experiment").set_value("named later").run()
+    assert any(m.label == "Rows evaluated" for m in app.metric)
+    app.button(key="ds:record").click().run()
+    assert not app.exception
+    assert any("Recorded run" in s.value and "named later" in s.value for s in app.success)
+    assert app.session_state["evaluations"] == 1  # recorded without judging again
+    (run,) = ExperimentStore(str(tmp_path / "experiments.db")).list_runs()
+    assert run.experiment == "named later"
+
+
+def test_a_comparison_stays_until_its_inputs_change(app):
+    _open(app, "playground")
+    _fill_comparison(app)
+    app.button(key="pw:run").click().run()
+    verdict = [s.value for s in app.subheader]
+    assert verdict
+    app.sidebar.toggle(key="mitigate_bias").set_value(True).run()
+    assert [s.value for s in app.subheader] == verdict
+    app.text_area(key="pw:b").set_value("Something else entirely.").run()
+    assert not app.subheader  # a verdict about other text would mislead
+
+
+@pytest.mark.parametrize(
+    ("page", "button"),
+    [
+        ("benchmarks", "bm:run"),
+        ("rag", "rag:run"),
+        ("agents", "ag:run"),
+        ("reliability", "rel:run"),
+    ],
+)
+def test_other_results_stay_when_the_sidebar_is_used(app, page, button):
+    _open(app, page)
+    app.button(key=button).click().run()
+    metrics = [(m.label, m.value) for m in app.metric]
+    assert metrics
+    app.sidebar.toggle(key="mitigate_bias").set_value(True).run()
+    assert not app.exception
+    assert [(m.label, m.value) for m in app.metric] == metrics
+
+
+def test_demo_rows_never_enter_the_cache_all_visitors_share(tmp_path, monkeypatch):
+    from llm_judge.experiments import ExperimentStore
+
+    at = _demo_app(tmp_path, monkeypatch)
+    _open(at, "benchmarks")
+    at.button(key="bm:run").click().run()
+    reads: list[str] = []
+    original = ExperimentStore.get_rows
+
+    def get_rows(self, run_id, *args, **kwargs):
+        reads.append(run_id)
+        return original(self, run_id, *args, **kwargs)
+
+    monkeypatch.setattr(ExperimentStore, "get_rows", get_rows)
+    _open(at, "analytics")
+    first = len(reads)
+    assert first
+    at.run()
+    assert len(reads) == 2 * first
+
+
+# --- judge text is shown as text --------------------------------------------------------------
+
+LIVELY = "# Big ![x](https://example.invalid/x.png) :material/home: :red[r] $5 `code`"
+
+
+def test_judge_text_is_never_rendered_as_markdown():
+    def script(text):
+        from dashboard.common import render_pairwise, render_pointwise
+        from llm_judge import JudgeResult, PointwiseResult, resolve_criterion
+
+        warning = {"code": "note", "message": text}
+        render_pairwise(
+            JudgeResult.model_validate(
+                {
+                    "criteria": [
+                        {
+                            "criterion": "Helpfulness",
+                            "output_a_score": 8,
+                            "output_b_score": 2,
+                            "output_a_explanation": text,
+                            "output_b_explanation": text,
+                            "winner": "A",
+                        }
+                    ],
+                    "overall_winner": "A",
+                    "overall_comment": text,
+                    "warnings": [warning],
+                }
+            ),
+            [resolve_criterion("Helpfulness")],
+            key="pw",
+        )
+        render_pointwise(
+            PointwiseResult.model_validate(
+                {
+                    "mode": "reference",
+                    "criteria": [{"criterion": "Correctness", "score": 5, "explanation": text}],
+                    "overall_score": 0.5,
+                    "feedback": text,
+                    "missing_information": [text],
+                    "unsupported_claims": [text],
+                    "warnings": [warning],
+                }
+            ),
+            key="pt",
+        )
+
+    at = AppTest.from_function(script, kwargs={"text": LIVELY}, default_timeout=60)
+    at.run()
+    assert not at.exception
+    shown = [e.value for e in (*at.markdown, *at.info, *at.warning)]
+    carrying = [value for value in shown if "example.invalid" in value]
+    assert len(carrying) == 9  # comment, two explanations, two warnings, feedback, two lists, one
+    for value in carrying:
+        for live in ("![x]", " :material/home:", " :red[r]", "\n# Big", " $5", " `code`"):
+            assert live not in value
+
+
+def test_plain_text_escapes_markdown_but_keeps_ordinary_sentences():
+    from dashboard.common import plain
+
+    sentence = "Clear, correct (mostly) and 3.5x faster; it's well-structured."
+    assert plain(sentence) == sentence
+    assert plain("a_b *c*") == r"a\_b \*c\*"
+    assert plain("- one\n1. two\n    three") == "\\- one  \n1\\. two  \nthree"
+    # Streamlit looks for icons and emoji after Markdown is parsed, so a backslash before the
+    # first colon alone doesn't stop them (checked in a browser).
+    assert plain(":material/home: :smile:") == r"\:material\/home\: \:smile\:"

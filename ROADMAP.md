@@ -41,6 +41,9 @@ tested, waiting for an account-specific step.
 These are open and welcome contributions. Open an issue to discuss an approach
 before starting.
 
+- **A larger judge validation.** The MT-Bench pilot in [BENCHMARKS.md](BENCHMARKS.md)
+  covers 30 of 906 pairs with one judge. The run is resumable, so anyone with a
+  free Groq key or a local model can extend it or add another judge.
 - **More providers.** Further free or local backends, through the provider
   registry or the `llm_judge.providers` entry-point group.
 - **More benchmark samples.** Nine ship today. More small, synthetic, clearly

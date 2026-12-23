@@ -11,9 +11,15 @@ import pytest
 
 import llm_judge.judge as judge_module
 from llm_judge.config import Settings
+from llm_judge.datasets import DatasetRunner, PairwiseRecord
 from llm_judge.exceptions import ProviderError
 from llm_judge.judge import MAX_RETRY_WAIT_SECONDS, Judge
-from llm_judge.providers import FallbackProvider, OllamaProvider, OpenAICompatibleProvider
+from llm_judge.providers import (
+    FallbackProvider,
+    OllamaProvider,
+    OpenAICompatibleProvider,
+    QuotaExceededError,
+)
 from llm_judge.providers.base import retry_after_seconds
 from llm_judge.providers.groq_provider import GroqProvider
 
@@ -90,8 +96,37 @@ def test_the_judge_waits_as_long_as_the_provider_asked(waits):
 
 
 def test_the_wait_is_capped(waits):
-    _judge(_RateLimitedOnce(retry_after=3600)).evaluate("t", "a", "b", "Helpfulness")
+    _judge(_RateLimitedOnce(retry_after=90)).evaluate("t", "a", "b", "Helpfulness")
     assert waits == [MAX_RETRY_WAIT_SECONDS]
+
+
+def test_a_wait_the_retries_cannot_cover_is_reported_as_a_spent_quota(waits):
+    # Groq's daily limit answers "try again in 14m24s"; two capped retries can't outlast it.
+    provider = _RateLimitedOnce(retry_after=864)
+    with pytest.raises(QuotaExceededError, match="14m 24s"):
+        _judge(provider).evaluate("t", "a", "b", "Helpfulness")
+    assert provider.calls == 1
+    assert waits == []
+
+
+def test_a_spent_provider_quota_stops_a_dataset_run_instead_of_failing_every_row(waits):
+    class _Spent(_RateLimitedOnce):
+        def complete_json(self, messages):
+            if self.calls >= 2:
+                self.calls += 1
+                raise ProviderError("429", retryable=True, retry_after=864)
+            self.calls += 1
+            return json.dumps(PAYLOAD)
+
+    provider = _Spent(None)
+    records = [
+        PairwiseRecord(id=str(i), task_description="t", output_a="a", output_b="b")
+        for i in range(20)
+    ]
+    report = DatasetRunner(_judge(provider), max_workers=1).run(records)
+    assert report.interrupted and "14m 24s" in report.stop_reason
+    assert [o.id for o in report.outcomes] == ["0", "1"]  # refused rows are not failures
+    assert provider.calls <= 4
 
 
 def test_without_a_hint_the_judge_backs_off_exponentially(waits):

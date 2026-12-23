@@ -229,8 +229,17 @@ def _validate(
         fields["id"] = record_id
         try:
             record = model.model_validate({k: v for k, v in fields.items() if v is not None})
-        except PydanticValidationError as exc:  # pragma: no cover - guarded by checks above
-            issues.append(RowIssue(row=index + 1, id=record_id, severity="error", message=str(exc)))
+        except PydanticValidationError as exc:
+            issues.extend(
+                RowIssue(
+                    row=index + 1,
+                    id=record_id,
+                    field=".".join(str(part) for part in error["loc"]) or None,
+                    severity="error",
+                    message=error["msg"].removeprefix("Value error, "),
+                )
+                for error in exc.errors()
+            )
             continue
         for name in REQUIRED_FIELDS[resolved_kind]:
             value = fields.get(name) or ""

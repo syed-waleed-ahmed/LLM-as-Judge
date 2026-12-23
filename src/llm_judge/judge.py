@@ -64,6 +64,7 @@ from .prompts import (
 from .providers.base import ChatMessage, LLMProvider
 from .providers.embeddings import EmbeddingProvider, build_embedder
 from .providers.fallback import fallback_warnings, track_fallbacks
+from .providers.quota import QuotaExceededError
 from .scoring import criterion_key, decide_winner, match_criteria, weighted_mean
 
 if TYPE_CHECKING:
@@ -134,6 +135,13 @@ class _Cooldown:
         if remaining > 0:
             logger.info("Waiting %.1fs for the provider's rate limit to reset.", remaining)
             _sleep(remaining)
+
+
+def _duration(seconds: float) -> str:
+    """``864`` as ``14m 24s``."""
+    minutes, rest = divmod(round(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    return " ".join(f"{n}{u}" for n, u in ((hours, "h"), (minutes, "m"), (rest, "s")) if n)
 
 
 def _is_retryable(exc: BaseException) -> bool:
@@ -678,6 +686,14 @@ class Judge:
                 return self.provider.complete_json(messages)
             except ProviderError as exc:
                 if exc.retryable and exc.retry_after:
+                    if exc.retry_after > MAX_RETRY_WAIT_SECONDS * max(1, self.settings.max_retries):
+                        # Longer than every retry together: a spent daily quota, not a
+                        # burst limit. Retrying would only burn time, row after row.
+                        raise QuotaExceededError(
+                            "The provider asked to wait "
+                            f"{_duration(exc.retry_after)} before the next request, so its "
+                            f"quota is probably used up. Try again later. ({exc})"
+                        ) from exc
                     self._cooldown.extend(exc.retry_after)
                 raise
 

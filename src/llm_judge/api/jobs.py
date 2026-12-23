@@ -156,7 +156,12 @@ class JobManager:
             job.report = report
             if record is not None:
                 job.run_id = record(report, job)
-            job.status = "cancelled" if job.stop.is_set() and not report.complete else "completed"
+            if report.stop_reason:  # a spent quota also sets ``stop``; nobody cancelled
+                job.status, job.error = "failed", report.stop_reason
+            elif job.stop.is_set() and not report.complete:
+                job.status = "cancelled"
+            else:
+                job.status = "completed"
         except Exception as exc:  # a job failure must never take down the worker
             logger.exception("Job %s failed", job.id)
             job.status, job.error = "failed", str(exc)

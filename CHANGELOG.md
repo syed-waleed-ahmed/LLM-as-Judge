@@ -6,6 +6,50 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `llm-judge validate` measures the judge against human labels: agreement with every vote,
+  agreement without ties, Cohen's kappa, agreement between people on the same rows,
+  position bias, what judging both orders gains, and length bias. Each number comes with a
+  95% confidence interval that treats the votes on one row as one piece of evidence, and
+  with what to read it against. `--report` writes it as Markdown. The Python entry point is
+  `llm_judge.human_agreement.measure_human_agreement`.
+- Pairwise datasets accept an optional `human_winner` column: `A`, `B` or `tie`, or several
+  votes such as `A|A|tie`. The judge never sees it, and correcting a label keeps a
+  checkpoint valid. Result files carry it, and the dashboard's Datasets page shows the
+  agreement for labelled uploads.
+- `--max-calls N` on `batch` and `validate` stops a run within a free tier's quota and
+  keeps the checkpoint, so `--resume` can continue the next day.
+- `scripts/mtbench_study.py` prepares the public MT-Bench human votes for `validate`.
+  [BENCHMARKS.md](BENCHMARKS.md) has the default judge's results on them.
+- The synchronous batch endpoint returns a `stop_reason` when it stops early.
+
+### Changed
+
+- When a provider asks for a wait that the retries can't cover (Groq answers "try again in
+  14m24s" once the daily quota is spent), the judge raises `QuotaExceededError` at once.
+  Dataset runs stop with that reason and keep their checkpoint. Before, every remaining row
+  waited up to a minute per retry and then failed.
+- Rows refused because a budget or quota ran out are left for `--resume` instead of being
+  reported as failed.
+- A request that a provider refuses with a "try again" hint no longer counts against call
+  budgets, including the public demo's. Groq doesn't count it against the daily quota either.
+- The performance figures in BENCHMARKS.md were measured again on Python 3.12. The old
+  ones came from version 1.8.0 on Python 3.10, which is no longer supported.
+
+### Fixed
+
+- Run comparisons computed the per-criterion changes over different rows than the headline.
+  A hard row that failed in one run raised that run's criterion means, so identical scores
+  could show up as an improvement. Both now use the rows that succeeded in both runs.
+- API jobs that stopped on a spent quota were reported as `cancelled` with no reason. They
+  now end as `failed`, with the reason in `error` and the finished rows still available.
+- `--json` with `--skip-invalid` printed the validation report to stdout before the JSON,
+  which made the output unparseable. The report now goes to stderr.
+- `batch` now says why a run stopped early when a call budget is spent.
+- RAG replies with `null` for the relevance explanation or the reference statements no
+  longer cost a repair request.
+
 ## [2.5.2] - 2026-12-22
 
 ### Changed

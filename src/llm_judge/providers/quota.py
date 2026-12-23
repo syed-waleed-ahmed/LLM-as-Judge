@@ -5,6 +5,9 @@ every ``complete_json`` call (including retries and repair attempts) against
 one or more :class:`CallBudget` objects, for example a per-visitor budget and
 a shared daily budget. When any budget is exhausted the call is refused before
 it reaches the network, with a non-retryable :class:`QuotaExceededError`.
+
+A call the provider itself refused with a "try again in N seconds" hint is given
+back: it never ran, and Groq doesn't count it towards the daily quota either.
 """
 
 from __future__ import annotations
@@ -93,7 +96,13 @@ class QuotaProvider:
                     "Switch to the offline mock judge, or try again later."
                 )
             charged.append(budget)
-        return self.inner.complete_json(messages)
+        try:
+            return self.inner.complete_json(messages)
+        except ProviderError as exc:
+            if exc.retry_after is not None:
+                for budget in charged:
+                    budget.refund()
+            raise
 
     def __getattr__(self, item: str) -> object:
         # Delegate optional extras (health, usage, ...) to the wrapped provider.

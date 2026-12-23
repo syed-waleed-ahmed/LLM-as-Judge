@@ -39,6 +39,7 @@ from llm_judge.config import Settings
 from llm_judge.datasets import DatasetSummary
 from llm_judge.exceptions import ConfigurationError, LLMJudgeError
 from llm_judge.experiments import ExperimentStore
+from llm_judge.human_agreement import HumanAgreementReport, human_agreement_rows
 from llm_judge.providers import (
     CallBudget,
     LLMProvider,
@@ -547,6 +548,18 @@ def render_ranking(result: RankingResult, key: str) -> None:
     )
     render_warnings(result.warnings)
     _download("Download JSON", result.model_dump(mode="json"), "ranking.json", f"{key}:dl")
+
+
+def render_human_agreement(report: HumanAgreementReport) -> None:
+    """How a labelled run compares with its human votes, each number next to its yardstick."""
+    st.markdown("#### Agreement with human labels")
+    headers = ("Measure", "Result", "95% interval", "Read it against")
+    st.dataframe(
+        [dict(zip(headers, row, strict=True)) for row in human_agreement_rows(report)],
+        hide_index=True,
+    )
+    for note in report.notes:
+        st.caption(note)
 
 
 def render_summary(summary: DatasetSummary, key: str) -> None:

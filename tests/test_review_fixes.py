@@ -173,6 +173,8 @@ def test_an_exhausted_budget_stops_the_run_with_a_reason():
     judge = Judge(provider=QuotaProvider(MockProvider(), [budget]), settings=_settings())
     report = DatasetRunner(judge, max_workers=1).run(_pairs(6))
     assert report.interrupted and report.stop_reason and "session budget" in report.stop_reason
+    # The refused rows were never judged, so they are left to resume, not reported as failed.
+    assert (report.succeeded, report.failed) == (2, 0)
     assert report.succeeded == 2 and len(report.outcomes) < 6
 
 

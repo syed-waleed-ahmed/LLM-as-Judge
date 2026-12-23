@@ -59,6 +59,14 @@ MAX_CRITERION_NAME = 120
 MOCK_NOTICE = "Mock judge: a deterministic text heuristic, not an LLM. Use it to explore the UI."
 #: Judging settings a visitor may change for their own session (Settings page).
 SESSION_SETTINGS = ("temperature", "tie_margin")
+#: Where Streamlit writes small text in the primary color.
+_ACCENT_TEXT = (
+    '[data-testid="stTab"][data-selected]',
+    '[data-testid="stTab"][data-hovered]',
+    '[data-testid="stSliderThumbValue"]',
+)
+#: The dark theme's ``linkColor`` in .streamlit/config.toml.
+_DARK_LINK_COLOR = "#E79AA6"
 #: Marks results saved by this copy of the module. After a reload (dashboard/reload.py) the
 #: old ones are instances of classes that no longer exist, so they aren't shown again.
 _LOADED = object()
@@ -173,6 +181,49 @@ def keep_session_settings() -> None:
             st.session_state[key] = st.session_state[key]
 
 
+def kept(key: str, default: Any = None) -> str:
+    """``key`` for an input whose value should survive a visit to another page.
+
+    Streamlit drops a page's inputs before the next page's code runs. ``keep_inputs`` copies
+    them on every run, and this puts them back when the page opens again. The default goes
+    in session state too, because Streamlit warns when a widget has both.
+    """
+    state = st.session_state
+    state.setdefault("kept_inputs", set()).add(key)
+    # A page that has just opened draws its inputs anew, so they need the value even when
+    # session state still has it: a click right after typing can reopen the same page.
+    if key not in state or state.get("page_opened"):
+        value = state.get("kept_values", {}).get(key, state.get(key, default))
+        if value is not None:
+            state[key] = value
+    return key
+
+
+def keep_inputs(page: str) -> None:
+    """Copy the ``kept`` inputs; call this before ``page`` runs.
+
+    It never writes to the inputs themselves: that would be sent to the browser and replace
+    text the visitor is still typing.
+    """
+    state = st.session_state
+    values = state.setdefault("kept_values", {})
+    for key in state.get("kept_inputs", ()):
+        if key in state:
+            values[key] = state[key]
+    state.page_opened = state.get("open_page") != page
+    state.open_page = page
+    if state.page_opened:
+        for name in [str(n) for n in state if str(n).startswith("edited:")]:
+            state[f"rows:{name.removeprefix('edited:')}"] = state[name]
+
+
+def forget_inputs() -> None:
+    """Drop everything the visitor typed on the pages that aren't open."""
+    tables = [n for n in st.session_state if str(n).startswith(("edited:", "rows:"))]
+    for name in ("kept_inputs", "kept_values", *tables):
+        st.session_state.pop(name, None)
+
+
 def save_result(key: str, inputs: object, result: object) -> None:
     """Keep a result for this session, with the inputs it was judged from."""
     st.session_state[f"result:{key}"] = (_LOADED, inputs, result)
@@ -252,6 +303,18 @@ def row_limit(default: int = 200) -> int:
 
 
 # --- layout --------------------------------------------------------------------------
+
+
+def render_readable_accents() -> None:
+    """Lighten the accents that Streamlit writes in the primary color on the dark theme.
+
+    White button labels need a primary color this dark, and as small text on the dark page
+    it's below 4.5:1 (tests/test_theme.py). The link color is its readable neighbour. On the
+    light theme the two are the same color.
+    """
+    if chart_theme() is charts.DARK:
+        selectors = ", ".join(f".stApp {accent}" for accent in _ACCENT_TEXT)
+        st.html(f"<style>{selectors} {{ color: {_DARK_LINK_COLOR}; }}</style>")
 
 
 def render_sidebar() -> None:
@@ -380,9 +443,11 @@ def criteria_picker(
 ) -> list[Criterion]:
     """Preset multiselect + custom criteria + per-criterion weights."""
     presets = list(REFERENCE_CRITERIA_PRESETS if reference else {}) + list(CRITERIA_PRESETS)
-    chosen = st.multiselect("Criteria", presets, default=list(default), key=f"{key}:criteria")
+    chosen = st.multiselect("Criteria", presets, key=kept(f"{key}:criteria", list(default)))
     custom_raw = st.text_input(
-        "Custom criteria (comma-separated)", key=f"{key}:custom", placeholder="e.g. Politeness"
+        "Custom criteria (comma-separated)",
+        key=kept(f"{key}:custom"),
+        placeholder="e.g. Politeness",
     )
     names = chosen + [c.strip() for c in custom_raw.split(",") if c.strip()]
     bases: dict[str, Criterion] = {}  # by name in any case: "helpfulness" is Helpfulness
@@ -400,9 +465,31 @@ def criteria_picker(
     with st.expander("Weights"):
         st.caption("Relative importance in the overall score.")
         for base in bases.values():
-            weight = st.slider(plain(base.name), 0.5, 5.0, 1.0, 0.5, key=f"{key}:w:{base.name}")
+            weight = st.slider(
+                plain(base.name), 0.5, 5.0, step=0.5, key=kept(f"{key}:w:{base.name}", 1.0)
+            )
             criteria.append(Criterion(**{**base.model_dump(), "weight": weight}))
     return criteria
+
+
+def rows_editor(key: str, default: list[dict[str, str]]) -> list[dict[str, Any]]:
+    """An editable table whose rows survive a visit to another page.
+
+    Session state can't hold an editor's own value, so the next visit starts from the edited
+    rows. They stay out of the table until then: new data would reset the open editor.
+    """
+    columns = list(default[0])
+    edited: list[dict[str, Any]] = st.data_editor(
+        st.session_state.setdefault(f"rows:{key}", default),
+        num_rows="dynamic",
+        key=key,
+        width="stretch",
+    )
+    # A table without rows would lose its columns, so an emptied one keeps a blank row.
+    st.session_state[f"edited:{key}"] = [
+        {column: str(row.get(column) or "") for column in columns} for row in edited
+    ] or [dict.fromkeys(columns, "")]
+    return edited
 
 
 def candidates_from_rows(
@@ -432,7 +519,7 @@ def instructions_input(key: str) -> str | None:
     with st.expander("Judge instructions (optional)"):
         text = st.text_area(
             "Guidance for the judge",
-            key=f"{key}:instructions",
+            key=kept(f"{key}:instructions"),
             height=90,
             max_chars=limit,
             placeholder="e.g. Penalise answers that state facts without a source.",

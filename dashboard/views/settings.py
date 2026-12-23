@@ -9,6 +9,7 @@ from dashboard.common import (
     app_settings,
     demo_budgets,
     experiment_store,
+    forget_inputs,
     forget_results,
     judge_mode,
 )
@@ -194,6 +195,7 @@ if settings.demo_mode:
         st.session_state.demo_store = ExperimentStore(":memory:")
         st.session_state.evaluations = 0
         forget_results()
+        forget_inputs()
 
     if st.button(
         "Delete my session's runs",
@@ -201,7 +203,7 @@ if settings.demo_mode:
         icon=":material/delete:",
         on_click=forget_session,
     ):
-        st.success("Your session's runs were deleted.")
+        st.success("Your session's runs and the text you entered were deleted.")
 else:
     st.markdown(
         "Raw task text, outputs and references are stored only as hashes, although judge "

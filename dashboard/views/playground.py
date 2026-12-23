@@ -11,10 +11,12 @@ from dashboard.common import (
     current_judge,
     forget_results,
     instructions_input,
+    kept,
     plain,
     render_pairwise,
     render_pointwise,
     render_ranking,
+    rows_editor,
     run_safely,
     save_result,
     saved_result,
@@ -81,10 +83,10 @@ with pairwise_tab:
         key="pw:example",
         on_change=_fill_pairwise,
     )
-    task = st.text_area("Task", key="pw:task", height=100, max_chars=max_chars)
+    task = st.text_area("Task", key=kept("pw:task"), height=100, max_chars=max_chars)
     left, right = st.columns(2)
-    output_a = left.text_area("Output A", key="pw:a", height=180, max_chars=max_chars)
-    output_b = right.text_area("Output B", key="pw:b", height=180, max_chars=max_chars)
+    output_a = left.text_area("Output A", key=kept("pw:a"), height=180, max_chars=max_chars)
+    output_b = right.text_area("Output B", key=kept("pw:b"), height=180, max_chars=max_chars)
     criteria = criteria_picker("pw", default=["Helpfulness"])
     guidance = instructions_input("pw")
     # The verdict depends on the tie margin too, so a new one needs a new judgment.
@@ -107,8 +109,8 @@ with pairwise_tab:
         render_pairwise(result, criteria, key="pw")
 
 with pointwise_tab:
-    task = st.text_area("Task", key="pt:task", height=100, max_chars=max_chars)
-    output = st.text_area("Output", key="pt:output", height=180, max_chars=max_chars)
+    task = st.text_area("Task", key=kept("pt:task"), height=100, max_chars=max_chars)
+    output = st.text_area("Output", key=kept("pt:output"), height=180, max_chars=max_chars)
     criteria = criteria_picker("pt", default=["Helpfulness", "Conciseness"])
     guidance = instructions_input("pt")
     inputs = (task, output, criteria, guidance)
@@ -136,11 +138,11 @@ with reference_tab:
         key="ref:example",
         on_change=_fill_reference,
     )
-    task = st.text_area("Task", key="ref:task", height=100, max_chars=max_chars)
+    task = st.text_area("Task", key=kept("ref:task"), height=100, max_chars=max_chars)
     left, right = st.columns(2)
-    output = left.text_area("Output", key="ref:output", height=160, max_chars=max_chars)
+    output = left.text_area("Output", key=kept("ref:output"), height=160, max_chars=max_chars)
     reference = right.text_area(
-        "Reference (expected) answer", key="ref:reference", height=160, max_chars=max_chars
+        "Reference (expected) answer", key=kept("ref:reference"), height=160, max_chars=max_chars
     )
     criteria = criteria_picker("ref", default=["Correctness", "Completeness"], reference=True)
     guidance = instructions_input("ref")
@@ -166,27 +168,24 @@ with rank_tab:
     limit = settings.demo_max_candidates if settings.demo_mode else settings.max_candidates
     task = st.text_area(
         "Task",
-        key="rk:task",
+        key=kept("rk:task", "Write a one-line tagline for a privacy-focused note-taking app."),
         height=80,
         max_chars=max_chars,
-        value="Write a one-line tagline for a privacy-focused note-taking app.",
     )
     st.caption(f"Candidates (2 to {limit}). Edit the table or add rows.")
-    table = st.data_editor(
+    table = rows_editor(
+        "rk:table",
         [
             {"id": "calm", "output": "Your thoughts, encrypted and only ever yours."},
             {"id": "generic", "output": "A good app for notes."},
             {"id": "busy", "output": "Notes! Fast! Private! Secure! Sync! Everything!"},
         ],
-        num_rows="dynamic",
-        key="rk:table",
-        width="stretch",
     )
     strategy = st.radio(
         "Strategy",
         ["round_robin", "pointwise"],
         horizontal=True,
-        key="rk:strategy",
+        key=kept("rk:strategy"),
         format_func={
             "round_robin": "Round robin (every pair, most reliable)",
             "pointwise": "Pointwise (one call per candidate)",

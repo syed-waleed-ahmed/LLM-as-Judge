@@ -7,16 +7,33 @@ measure surface overlap, not meaning.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import Counter
 
 from .models import ReferenceMetrics
 
-_TOKEN_RE = re.compile(r"\w+", re.UNICODE)
+_ASCII_TOKEN_RE = re.compile(r"\w+", re.ASCII)
+_VARIATION_SELECTORS = range(0xFE00, 0xFE10)  # they style a symbol, as in most emoji
+
+
+def _in_word(char: str) -> bool:
+    """Letters, digits, and the vowel signs and accents that belong to a letter.
+
+    ``\\w`` leaves out the last kind. In Hindi that makes different words equal.
+    """
+    if char.isalnum() or char == "_":
+        return True
+    return unicodedata.category(char) in ("Mn", "Mc") and ord(char) not in _VARIATION_SELECTORS
 
 
 def tokenize(text: str) -> list[str]:
     """Lower-cased word tokens (punctuation dropped)."""
-    return _TOKEN_RE.findall(text.casefold())
+    if text.isascii():
+        return _ASCII_TOKEN_RE.findall(text.lower())
+    # One form for an accent, however the text stores it ("é" or "e" plus an accent).
+    text = unicodedata.normalize("NFC", text.casefold())
+    words = "".join(char if _in_word(char) else " " for char in text).split()
+    return [word for word in words if any(char.isalnum() or char == "_" for char in word)]
 
 
 def exact_match(prediction: str, reference: str) -> bool:

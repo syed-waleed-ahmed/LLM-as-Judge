@@ -150,7 +150,7 @@ def build_pointwise_user_prompt(
 
 def parse_pointwise_reply(raw: str) -> _RawPointwise:
     """Parse and schema-validate a raw pointwise reply."""
-    data = extract_json_object(raw)
+    data = extract_json_object(raw, expect="criteria")
     try:
         return _RawPointwise.model_validate(data)
     except PydanticValidationError as exc:

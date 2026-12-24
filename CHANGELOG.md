@@ -6,6 +6,29 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Comparing two runs with few rows no longer finds differences that are not there. Between two
+  equal systems, the bootstrap interval reported a regression or an improvement in about 25% of
+  the comparisons with 3 rows and 17% of those with 5. Below 30 pairs the interval now uses
+  Student's t (about 5%), fewer than three pairs give `insufficient_data`, and a warning says
+  when a change was seen but the rows are too few. **A CI gate on a small dataset may therefore
+  pass where it failed before; add rows to detect smaller changes.** `llm-judge consistency`
+  uses the same interval.
+- A draft in a `<think>` block, or before a corrected answer, is no longer scored instead of
+  the final answer.
+- Judging both orders swaps every mention of an output back, not only the first one. "Output B
+  is better than A" became "Output A is better than A".
+- `--resume` reads checkpoints whose explanations contain separators such as U+2028. They were
+  reported as corrupt. Resuming with another `JUDGE_TEMPERATURE` is now refused.
+- With `JUDGE_API_KEYS` set, browser pages from `JUDGE_API_CORS_ORIGINS` can call the API. The
+  browser's preflight request got a 401.
+- `exact_match` and `token_f1` keep the vowel signs of Hindi and similar scripts, so दिन and दान
+  are different words, and treat both ways to store an accent as equal.
+- JSON, JSONL and YAML files saved with a byte order mark are read.
+- Waits such as "try again in 1h12m3.5s" are understood.
+- A ranking candidate called `tie` is refused, because its wins were counted as draws.
+
 ## [2.6.0] - 2026-12-23
 
 ### Added

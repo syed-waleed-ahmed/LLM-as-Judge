@@ -164,20 +164,48 @@ def test_reproducibility_config_has_no_secrets():
 
 def test_detects_a_regression_and_the_rows_responsible(store):
     base = _record(store, load_sample("general_qa"))
-    cand = _record(store, _degrade(load_sample("general_qa"), {"qa-1", "qa-3", "qa-5"}))
+    cand = _record(store, _degrade(load_sample("general_qa"), {"qa-1", "qa-2", "qa-3", "qa-5"}))
     c = compare_runs(store, base.id, cand.id)
     assert c.verdict == "regression"
-    assert c.ci_high < 0 and c.ci_method == "bootstrap"
-    assert {d.row_id for d in c.regressions} == {"qa-1", "qa-3", "qa-5"}
-    assert c.regressed_rows == 3 and c.improved_rows == 0
+    assert c.ci_high < 0 and c.ci_method == "t"
+    assert {d.row_id for d in c.regressions} == {"qa-1", "qa-2", "qa-3", "qa-5"}
+    assert c.regressed_rows == 4 and c.improved_rows == 0
     assert c.criteria_deltas["Correctness"] < 0
     assert c.warnings == []
 
 
 def test_detects_an_improvement(store):
-    worse = _record(store, _degrade(load_sample("general_qa"), {"qa-1", "qa-3", "qa-5"}))
+    worse = _record(store, _degrade(load_sample("general_qa"), {"qa-1", "qa-2", "qa-3", "qa-5"}))
     better = _record(store, load_sample("general_qa"))
     assert compare_runs(store, worse.id, better.id).verdict == "improvement"
+
+
+def test_a_change_that_few_rows_cannot_prove_is_mentioned(store):
+    """Three of six rows are worse. That may be chance, but the reader should look at them."""
+    base = _record(store, load_sample("general_qa"))
+    cand = _record(store, _degrade(load_sample("general_qa"), {"qa-1", "qa-3", "qa-5"}))
+    c = compare_runs(store, base.id, cand.id)
+    assert c.verdict == "no_significant_change" and c.ci_low < 0 < c.ci_high
+    assert len(c.warnings) == 1 and "-0.315" in c.warnings[0] and "6 rows" in c.warnings[0]
+    assert c.regressed_rows == 3
+
+
+def test_two_rows_are_no_evidence(store):
+    """Both rows drop by the same amount, so the interval has no width at all."""
+    scores = {"good": 9, "bad": 5}
+
+    def run(output):
+        judge = Judge(
+            provider=FnProvider(
+                lambda m: make_pointwise_payload(("Helpfulness", scores[single_output(m)]))
+            ),
+            settings=Settings(_env_file=None),
+        )
+        records = [PointwiseRecord(id=k, task_description="t", output=output) for k in "xy"]
+        return _record(store, records, judge=judge, criteria=["Helpfulness"])
+
+    c = compare_runs(store, run("good").id, run("bad").id)
+    assert c.mean_delta < 0 and c.verdict == "insufficient_data"
 
 
 def test_criterion_deltas_use_the_same_rows_as_the_headline(store):
@@ -247,8 +275,11 @@ def test_pairwise_comparison_uses_the_margin_and_counts_flips(store):
 
 def test_confidence_interval_methods():
     low, high, method = confidence_interval([0.1, 0.2, 0.3, 0.4], seed=1)
+    assert method == "t" and low < 0.25 < high
+    values = [0.1, 0.2, 0.3, 0.4] * 10
+    low, high, method = confidence_interval(values, seed=1)
     assert method == "bootstrap" and 0.1 <= low <= high <= 0.4
-    assert confidence_interval([0.1, 0.2, 0.3, 0.4], seed=1) == (low, high, method)
+    assert confidence_interval(values, seed=1) == (low, high, method)
     values = [((i % 7) - 3) / 10 for i in range(6000)]
     low, high, method = confidence_interval(values)
     assert method == "normal" and low < 0 < high
@@ -282,7 +313,7 @@ def test_cli_records_compares_exports_and_deletes(mock_cli, capsys):
 
     rows = [json.loads(line) for line in data.read_text(encoding="utf-8").splitlines()]
     for row in rows:
-        if row["id"] in ("qa-1", "qa-3", "qa-5"):
+        if row["id"] in ("qa-1", "qa-2", "qa-3", "qa-5"):
             row["output"] = "I am not sure."
     v2 = mock_cli / "qa_v2.jsonl"
     v2.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")

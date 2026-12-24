@@ -68,6 +68,8 @@ def normalise_candidates(candidates: Mapping[str, str] | Sequence[str]) -> dict[
             raise ValidationError("Candidate ids must be non-empty.")
         if len(items) != len(candidates):
             raise ValidationError("Candidate ids must be unique after trimming whitespace.")
+        if "tie" in items:
+            raise ValidationError("A candidate can't be called 'tie': results use it for a draw.")
         return items
     if isinstance(candidates, str):
         raise ValidationError("Pass candidates as a list of texts or a {id: text} mapping.")

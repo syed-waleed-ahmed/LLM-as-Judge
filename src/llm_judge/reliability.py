@@ -4,7 +4,7 @@ LLM judges are noisy and biased, so measure them before trusting them:
 
 * :func:`measure_consistency` judges the same input ``samples`` times and
   reports how often the verdict agrees with the most common one, the spread
-  of the scores, and a bootstrap 95% confidence interval for the mean score
+  of the scores, and a 95% confidence interval for the mean score
   (or, pairwise, for the mean margin of A over B). At temperature 0 the spread
   only reflects provider nondeterminism. Sample at a higher temperature
   (``JUDGE_TEMPERATURE``) to probe the judge's sensitivity.
@@ -163,7 +163,9 @@ def measure_consistency(
     low, high, _method = confidence_interval(values, seed=seed)
     report.mean = round(fmean(values), 4)
     report.std = round(pstdev(values), 4)
-    report.ci_low, report.ci_high = round(low, 4), round(high, 4)
+    # Few samples give a wide interval; a mean outside the scale is impossible all the same.
+    lowest, highest = (-1.0 if pairwise else 0.0), 1.0
+    report.ci_low, report.ci_high = round(max(low, lowest), 4), round(min(high, highest), 4)
     return report
 
 

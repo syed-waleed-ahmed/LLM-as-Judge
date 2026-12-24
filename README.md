@@ -542,7 +542,7 @@ comparison with GPT-4 and the limits.
 
 - `measure_consistency(judge, task, output_a=..., output_b=...)` judges the
   same input repeatedly. It reports agreement with the modal verdict, the
-  spread, and a bootstrap 95% CI. At temperature 0 this only shows provider
+  spread, and a 95% CI. At temperature 0 this only shows provider
   nondeterminism, so raise `JUDGE_TEMPERATURE` to probe sensitivity. CLI:
   `llm-judge consistency ... --samples 5 --temperature 0.7`.
 - `judge_agreement(store, run_a, run_b)` compares two recorded runs over the
@@ -658,16 +658,19 @@ llm-judge experiments report <v2-run-id> --baseline <v1-run-id> --output report.
 ```
 
 ```text
-  mean: 0.574 -> 0.259 (change -0.315, 95% CI [-0.556, -0.093], bootstrap)
+  mean: 0.574 -> 0.204 (change -0.370, 95% CI [-0.698, -0.043], t)
   verdict: REGRESSION
-  rows regressed: 3; rows improved: 0
+  rows regressed: 4; rows improved: 0
     worse  qa-1: 0.667 -> 0.000
 ```
 
 Rows are paired by id. The comparison reports the mean paired difference
-with a seeded bootstrap 95% confidence interval (a normal approximation above
-5,000 pairs), and gives a verdict of regression, improvement, no significant
-change or insufficient data. It also lists the rows that moved most.
+with a 95% confidence interval: Student's t below 30 pairs, a seeded bootstrap
+up to 5,000, a normal approximation above. It gives a verdict of regression,
+improvement, no significant change or insufficient data (fewer than three
+pairs), and lists the rows that moved most. With few rows, only a change in
+most of them counts as significant; a warning says when a smaller change was
+seen but can't be told from chance.
 `--fail-on-regression` makes it usable as a CI gate. The runs are flagged as
 not directly comparable when they used a different judge, prompt version,
 criteria or bias setting.

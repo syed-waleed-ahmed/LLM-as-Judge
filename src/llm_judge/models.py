@@ -23,33 +23,77 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 #: Version of the JSON result schema produced by this library.
 RESULT_SCHEMA_VERSION = "1.3"
 
-# "Output A" / "Response B" / "Candidates A and B" style references. The prefix is
-# case-insensitive but letters must be uppercase, so ordinary prose such as
-# "a response a reader expects" is never rewritten. A second letter joined by
-# and/or/vs/&/comma is swapped too ("Output A and B" -> "Output B and A").
-_LABEL_RE = re.compile(
-    r"\b((?i:outputs?|responses?|candidates?))(\s+)([AB])\b"
-    r"(?:(\s*(?:,|&|/|(?i:and|or|vs\.?|versus))\s*)([AB])\b)?"
+# A single capital letter. Lowercase ones are never touched, so ordinary prose such as
+# "a response a reader expects" stays as it is, and neither are "A+", "B-grade" or "U.S.A.".
+_LETTER_RE = re.compile(r"(?:(?<![\w.+#/-])|(?<=/))[AB](?![\w+#-]|\.\w)")
+_NAMED_RE = re.compile(r"\b(?:outputs?|responses?|candidates?)\s+$", re.IGNORECASE)
+# "Output A and B", "A vs. B", "A, B": the second letter means what the first one means.
+_JOINED_RE = re.compile(r"\s*(,|&|/|\b(?:and|or|nor|vs\.?|versus)\b)\s*", re.IGNORECASE)
+_SENTENCE_START_RE = re.compile(r"(?:^|[.!?:;\n•(\"“‘'])[\s*_-]*$")
+_CLAUSE_START_RE = re.compile(r"[,—–]\s*$")
+_WORD_BEFORE_RE = re.compile(r"([^\W\d_]+)\s+$")
+# Words that make sense before a letter only when it names an output. "vitamin" (B) and
+# "plan" (A) are not among them.
+_BEFORE_LABEL = frozenset(
+    "about against although and as because beats between both but by choose chose either exceeds "
+    "favor favors favour favours for from given gives if in into like makes matches more neither "
+    "of on or outperforms over prefer preferred prefers puts ranks rates scores since so than that "
+    "though to unlike versus vs when where whereas while with".split()
+)
+# At the start of a sentence "A" may be the article, so a verb or the end has to follow.
+_AFTER_LABEL_RE = re.compile(
+    r"['’]s\b|[,:]|[.!]?\s*$|\s+(?:is|was|has|does|had|did|and|or|vs|also|alone|only|can|could|"
+    r"may|might|must|should|will|would|gave|won|lost)\b"
+    r"|\s+(?!(?:series|lens|news|means)\b)[a-z]+(?<![sui])s\b"
 )
 _SWAP = {"A": "B", "B": "A"}
 
 
-def _swap_match(m: re.Match[str]) -> str:
-    text = m.group(1) + m.group(2) + _SWAP[m.group(3)]
-    if m.group(5):
-        text += m.group(4) + _SWAP[m.group(5)]
-    return text
+def _stands_alone_for_output(text: str, start: int, end: int) -> bool:
+    """Whether a letter without "Output" before it still names one."""
+    before = text[max(0, start - 60) : start]
+    if _SENTENCE_START_RE.search(before):
+        return bool(_AFTER_LABEL_RE.match(text, end))
+    word = _WORD_BEFORE_RE.search(before)
+    if word:
+        return word.group(1).lower() in _BEFORE_LABEL
+    return bool(_CLAUSE_START_RE.search(before))
 
 
 def swap_labels(text: str) -> str:
-    """Exchange "Output A" and "Output B" references in free text.
+    """Exchange the references to outputs A and B in free text.
 
     Used when a judgment produced with the outputs in swapped positions is
     mapped back to the canonical orientation: the judge's prose refers to the
     labels it saw, so those references must be swapped along with the scores.
-    Applying the function twice returns the original text.
+    Later mentions often leave out the word ("Output B is better than A"), so a
+    letter on its own counts where it can only mean an output.
+
+    No rule here depends on which of the two letters it looks at. That is why
+    applying the function twice returns the original text.
     """
-    return _LABEL_RE.sub(_swap_match, text)
+    labels: list[int] = []
+    any_named = False
+    last_end, last_is_label = 0, False
+    for letter in _LETTER_RE.finditer(text):
+        start, end = letter.span()
+        joined = _JOINED_RE.fullmatch(text, last_end, start) if last_end else None
+        if _NAMED_RE.search(text, max(0, start - 60), start):
+            is_label = any_named = True
+        elif joined:
+            own_clause = joined.group(1) == "," and _AFTER_LABEL_RE.match(text, end)
+            is_label = last_is_label or bool(own_clause)
+        else:
+            is_label = _stands_alone_for_output(text, start, end)
+        if is_label:
+            labels.append(start)
+        last_end, last_is_label = end, is_label
+    if not any_named and len({text[position] for position in labels}) < 2:
+        return text  # a single letter without "Output" may be anything
+    chars = list(text)
+    for position in labels:
+        chars[position] = _SWAP[chars[position]]
+    return "".join(chars)
 
 
 def _coerce_winner(value: object) -> object:

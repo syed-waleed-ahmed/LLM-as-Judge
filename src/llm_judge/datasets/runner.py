@@ -162,7 +162,9 @@ class _CheckpointWriter:
 def read_checkpoint(path: Path, kind: DatasetKind) -> dict[str, _Checkpointed]:
     """Load a checkpoint. Later lines for the same id win (retries append)."""
     entries: dict[str, _Checkpointed] = {}
-    lines = path.read_text(encoding="utf-8").splitlines()
+    # Not splitlines(): it also breaks at separators such as U+2028, which a judge's
+    # explanation may contain and JSON does not escape.
+    lines = path.read_text(encoding="utf-8").rstrip("\n").split("\n")
     for number, line in enumerate(lines, start=1):
         if not line.strip():
             continue
@@ -230,7 +232,7 @@ class DatasetRunner:
         from ..prompts import PROMPT_VERSION
 
         settings = self.judge.settings
-        payload = {
+        payload: dict[str, Any] = {
             "provider": provider_name(self.judge.provider),
             "model": self.judge.provider.model,
             "criteria": [c.model_dump() for c in criteria],
@@ -239,6 +241,9 @@ class DatasetRunner:
             "prompt_version": PROMPT_VERSION,
             "instructions": self.instructions,
         }
+        if settings.temperature:
+            # Left out at the default of 0, so that existing checkpoints stay valid.
+            payload["temperature"] = settings.temperature
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
 
     def _evaluate(self, record: Record, kind: DatasetKind) -> RowOutcome | None:
@@ -314,7 +319,8 @@ class DatasetRunner:
             if any(e.config not in (None, config) for e in previous.values()):
                 raise DatasetError(
                     f"Checkpoint {self.checkpoint} was written with a different judge "
-                    "configuration (provider, model, criteria or bias settings). Resume with "
+                    "configuration (provider, model, criteria, temperature or bias settings). "
+                    "Resume with "
                     "the original settings, or delete the checkpoint to start over."
                 )
 

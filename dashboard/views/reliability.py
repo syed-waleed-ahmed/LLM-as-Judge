@@ -115,7 +115,7 @@ with consistency_tab:
             )
             st.caption(
                 f"Score margin (A - B) over the samples: mean {report.mean:+.3f}, sd "
-                f"{report.std:.3f}, 95% bootstrap CI [{report.ci_low:+.3f}, "
+                f"{report.std:.3f}, 95% CI [{report.ci_low:+.3f}, "
                 f"{report.ci_high:+.3f}]. The diamond is the mean and the bar the interval."
             )
         st.dataframe(

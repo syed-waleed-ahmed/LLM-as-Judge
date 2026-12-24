@@ -93,7 +93,8 @@ class UsageTracker:
 
 
 _TRY_AGAIN = re.compile(
-    r"try again in\s+(?:(?P<min>\d+(?:\.\d+)?)m(?!s))?(?:(?P<num>\d+(?:\.\d+)?)(?P<unit>ms|s))?",
+    r"try again in\s+(?:(?P<hour>\d+(?:\.\d+)?)h)?(?:(?P<min>\d+(?:\.\d+)?)m(?!s))?"
+    r"(?:(?P<num>\d+(?:\.\d+)?)(?P<unit>ms|s))?",
     re.IGNORECASE,
 )
 
@@ -104,7 +105,7 @@ def retry_after_seconds(
     """The wait a rate-limited provider asked for, in seconds, if it said.
 
     Reads a ``Retry-After`` header (seconds or an HTTP date), then falls back to
-    the "Please try again in 6.48s" / "1m2.5s" / "500ms" wording that Groq and
+    the "Please try again in 6.48s" / "1h2m2.5s" / "500ms" wording that Groq and
     OpenAI-style APIs put in error messages.
     """
     if headers:
@@ -122,8 +123,8 @@ def retry_after_seconds(
                         when = when.replace(tzinfo=UTC)
                     return max(0.0, (when - datetime.now(UTC)).total_seconds())
     match = _TRY_AGAIN.search(message or "")
-    if match and (match.group("min") or match.group("num")):
-        seconds = float(match.group("min") or 0) * 60
+    if match and (match.group("hour") or match.group("min") or match.group("num")):
+        seconds = float(match.group("hour") or 0) * 3600 + float(match.group("min") or 0) * 60
         if match.group("num"):
             number = float(match.group("num"))
             seconds += number / 1000 if match.group("unit").lower() == "ms" else number

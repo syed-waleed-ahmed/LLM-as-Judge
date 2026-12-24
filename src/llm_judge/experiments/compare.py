@@ -7,15 +7,18 @@ Rows are paired by id. The per-row metric is:
   how strongly output A was preferred.
 
 The headline is the mean paired difference (candidate minus baseline) with a
-95% confidence interval: a percentile bootstrap (2,000 resamples, seeded and
-therefore reproducible) for up to 5,000 pairs, or a normal approximation for
-more. Assumptions: rows are independent, and the two runs judged the same
-tasks the same way. Comparability warnings flag violations of the second
-assumption (a different judge, prompt version or criteria).
+95% confidence interval: Student's t for fewer than 30 pairs, a percentile
+bootstrap (2,000 resamples, seeded and therefore reproducible) for up to 5,000
+pairs, or a normal approximation for more. With few rows a bootstrap interval is
+too narrow: between two equal systems it reports a difference in about 25% of
+the comparisons with 3 rows and 17% of those with 5. Assumptions: rows are
+independent, and the two runs judged the same tasks the same way. Comparability
+warnings flag violations of the second assumption (a different judge, prompt
+version or criteria).
 
 Verdict: ``regression`` / ``improvement`` when the whole interval is below /
 above zero *and* the mean change is at least ``min_effect``; otherwise
-``no_significant_change``. Fewer than two matched rows gives
+``no_significant_change``. Fewer than three matched rows gives
 ``insufficient_data``. These are judge-scored differences, so an LLM judge's
 own noise and biases are part of what is measured.
 """
@@ -24,7 +27,7 @@ from __future__ import annotations
 
 import math
 import random
-from statistics import fmean, stdev
+from statistics import NormalDist, fmean, stdev
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -33,9 +36,11 @@ from .store import ExperimentError, ExperimentStore, RunInfo, StoredRow
 
 Verdict = Literal["regression", "improvement", "no_significant_change", "insufficient_data"]
 
+_T_MAX_PAIRS = 29
 _BOOTSTRAP_RESAMPLES = 2000
 _BOOTSTRAP_MAX_PAIRS = 5000
 _TOP_ROWS = 20
+_MIN_PAIRS = 3  # two rows that move by the same amount would leave an interval of no width
 
 
 class RowDelta(BaseModel):
@@ -61,7 +66,7 @@ class RunComparison(BaseModel):
     mean_delta: float | None = None
     ci_low: float | None = None
     ci_high: float | None = None
-    ci_method: Literal["bootstrap", "normal", "none"] = "none"
+    ci_method: Literal["t", "bootstrap", "normal", "none"] = "none"
     confidence: float = 0.95
     min_effect: float
     verdict: Verdict
@@ -86,11 +91,32 @@ def _metric(row: StoredRow, kind: str) -> float | None:
     return row.overall_score
 
 
+# Two-sided 95% points of Student's t for 1 to 9 degrees of freedom.
+_T_975 = (12.7062, 4.3027, 3.1824, 2.7764, 2.5706, 2.4469, 2.3646, 2.3060, 2.2622)
+
+
+def _t_975(freedom: int) -> float:
+    """The 97.5% quantile of Student's t (the table, then the Cornish-Fisher expansion)."""
+    if freedom <= len(_T_975):
+        return _T_975[freedom - 1]
+    z = NormalDist().inv_cdf(0.975)
+    return (
+        z
+        + (z**3 + z) / (4 * freedom)
+        + (5 * z**5 + 16 * z**3 + 3 * z) / (96 * freedom**2)
+        + (3 * z**7 + 19 * z**5 + 17 * z**3 - 15 * z) / (384 * freedom**3)
+    )
+
+
 def confidence_interval(
     deltas: list[float], *, seed: int = 0
-) -> tuple[float, float, Literal["bootstrap", "normal"]]:
-    """95% CI for the mean of paired differences (see the module docstring)."""
+) -> tuple[float, float, Literal["t", "bootstrap", "normal"]]:
+    """95% CI for the mean of at least two values (see the module docstring)."""
     n = len(deltas)
+    if n <= _T_MAX_PAIRS:
+        mean = fmean(deltas)
+        half = _t_975(n - 1) * stdev(deltas) / math.sqrt(n)
+        return mean - half, mean + half, "t"
     if n <= _BOOTSTRAP_MAX_PAIRS:
         rng = random.Random(seed)
         means = sorted(fmean(rng.choices(deltas, k=n)) for _ in range(_BOOTSTRAP_RESAMPLES))
@@ -260,12 +286,19 @@ def compare_runs(
         round(high, 4),
         method,
     )
-    if high < 0 and abs(mean) >= min_effect:
+    if len(deltas) < _MIN_PAIRS:
+        comparison.verdict = "insufficient_data"
+    elif high < 0 and abs(mean) >= min_effect:
         comparison.verdict = "regression"
     elif low > 0 and abs(mean) >= min_effect:
         comparison.verdict = "improvement"
     else:
         comparison.verdict = "no_significant_change"
+        if method == "t" and abs(mean) >= min_effect:
+            comparison.warnings.append(
+                f"The mean changed by {mean:+.3f}, but {len(deltas)} rows are too few to tell "
+                "that from chance. Look at the rows that moved most, or compare more rows."
+            )
 
     ordered = sorted(deltas, key=lambda d: d.delta)
     comparison.regressions = [d for d in ordered if d.delta <= -row_threshold][:_TOP_ROWS]

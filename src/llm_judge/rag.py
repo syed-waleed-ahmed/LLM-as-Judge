@@ -179,7 +179,7 @@ def build_rag_user_prompt(
 def parse_rag_reply(raw: str, n_contexts: int) -> _RawRag:
     """Parse and validate a RAG judge reply; every context must be labelled exactly once."""
     try:
-        parsed = _RawRag.model_validate(extract_json_object(raw))
+        parsed = _RawRag.model_validate(extract_json_object(raw, expect="contexts"))
     except PydanticValidationError as exc:
         raise ResponseParsingError(
             f"Judge response did not match the expected schema: {exc}", raw_response=raw

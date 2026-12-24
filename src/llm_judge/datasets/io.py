@@ -82,7 +82,7 @@ def _rows(path: Path, suffix: str) -> Iterator[dict[str, Any]]:
                     raise DatasetError(f"{path.name} line {reader.line_num}: too many values.")
                 yield dict(row)
     elif suffix in (".jsonl", ".ndjson"):
-        with path.open("r", encoding="utf-8") as fh:
+        with path.open("r", encoding="utf-8-sig") as fh:
             for line_no, line in enumerate(fh, start=1):
                 if not line.strip():
                     continue
@@ -114,7 +114,7 @@ def _no_alias_loader(yaml: Any) -> Any:
 
 def _document_rows(path: Path, suffix: str) -> Iterator[dict[str, Any]]:
     """Rows from a whole-document format (JSON or YAML): a list, or {"records": [...]}."""
-    text = path.read_text(encoding="utf-8")
+    text = path.read_text(encoding="utf-8-sig")
     if suffix == ".json":
         try:
             data = json.loads(text)

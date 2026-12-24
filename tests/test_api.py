@@ -294,6 +294,26 @@ def test_cors_is_opt_in():
     assert allowed.headers["access-control-allow-origin"] == "https://x.example"
 
 
+def test_a_browser_page_can_use_an_api_that_requires_keys():
+    """The browser asks for permission without the key, so that question must not get a 401."""
+    client = _client(api_cors_origins="https://x.example", api_keys="secret-key-1")
+    origin = {"Origin": "https://x.example"}
+    asked = client.options(
+        "/api/v1/evaluate/pairwise",
+        headers={
+            **origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "x-api-key,content-type",
+        },
+    )
+    assert asked.status_code == 200
+    assert asked.headers["access-control-allow-origin"] == "https://x.example"
+    # A refusal has to be readable for the page as well, or it only sees a network error.
+    refused = client.post("/api/v1/evaluate/pairwise", json=PAIR, headers=origin)
+    assert refused.status_code == 401
+    assert refused.headers["access-control-allow-origin"] == "https://x.example"
+
+
 # --- batch, datasets, jobs ---------------------------------------------------------------------
 
 

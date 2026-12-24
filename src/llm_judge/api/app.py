@@ -289,11 +289,6 @@ def create_app(
     # Middleware: later additions wrap earlier ones, so the request-context middleware
     # (added last) runs first and its request id is available to the size limiter.
     app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.api_max_body_bytes)
-    origins = [o.strip() for o in settings.api_cors_origins.split(",") if o.strip()]
-    if origins:
-        app.add_middleware(
-            CORSMiddleware, allow_origins=origins, allow_methods=["*"], allow_headers=["*"]
-        )
 
     def guard(request: Request) -> JSONResponse | None:
         """Authentication and rate limiting for /api/v1, applied before body parsing.
@@ -346,6 +341,14 @@ def create_app(
             )
         )
         return response
+
+    # Added last, so it wraps everything above: a browser asks for permission without the API
+    # key, and it can read a 401 or 429 only when that response allows its origin too.
+    origins = [o.strip() for o in settings.api_cors_origins.split(",") if o.strip()]
+    if origins:
+        app.add_middleware(
+            CORSMiddleware, allow_origins=origins, allow_methods=["*"], allow_headers=["*"]
+        )
 
     # -- error handlers ----------------------------------------------------------------
 

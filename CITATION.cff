@@ -11,8 +11,8 @@ abstract: >-
 authors:
   - given-names: Syed Waleed
     family-names: Ahmed
-version: 2.6.0
-date-released: "2026-12-23"
+version: 2.6.1
+date-released: "2026-12-24"
 license: MIT
 repository-code: "https://github.com/syed-waleed-ahmed/LLM-as-Judge"
 url: "https://syed-waleed-ahmed.github.io/LLM-as-Judge/"

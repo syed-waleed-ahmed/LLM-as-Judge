@@ -7,16 +7,11 @@ import json
 import streamlit as st
 from pydantic import ValidationError as PydanticValidationError
 
-from dashboard.common import (
-    current_judge,
-    forget_results,
-    kept,
-    plain,
-    render_pointwise,
-    run_safely,
-    save_result,
-    saved_result,
-)
+from dashboard.inputs import kept
+from dashboard.render import render_pointwise
+from dashboard.results import forget_results, run_safely, save_result, saved_result
+from dashboard.session import current_judge
+from dashboard.text import plain
 from llm_judge.agents import AgentTrace
 
 EXAMPLE = {

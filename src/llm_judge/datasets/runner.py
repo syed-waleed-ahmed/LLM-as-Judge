@@ -21,7 +21,6 @@ Guarantees:
 
 from __future__ import annotations
 
-import csv
 import hashlib
 import json
 import logging
@@ -34,8 +33,10 @@ from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
 
 from ..criteria import DEFAULT_REFERENCE_CRITERIA
-from ..csv_safety import safe_rows
+from ..csv_safety import write_csv
 from ..models import Criterion, JudgeResult, PointwiseResult
+from ..prompts import PROMPT_VERSION
+from ..providers.base import judge_identity
 from ..providers.quota import QuotaExceededError
 from .io import DatasetError
 from .records import (
@@ -108,7 +109,9 @@ class RunReport:
 
 
 @dataclass
-class _Checkpointed:
+class CheckpointEntry:
+    """The stored outcome of one row."""
+
     fingerprint: str
     ok: bool
     result: dict[str, Any] | None
@@ -159,9 +162,9 @@ class _CheckpointWriter:
         self._fh.close()
 
 
-def read_checkpoint(path: Path, kind: DatasetKind) -> dict[str, _Checkpointed]:
+def read_checkpoint(path: Path, kind: DatasetKind) -> dict[str, CheckpointEntry]:
     """Load a checkpoint. Later lines for the same id win (retries append)."""
-    entries: dict[str, _Checkpointed] = {}
+    entries: dict[str, CheckpointEntry] = {}
     # Not splitlines(): it also breaks at separators such as U+2028, which a judge's
     # explanation may contain and JSON does not escape.
     lines = path.read_text(encoding="utf-8").rstrip("\n").split("\n")
@@ -179,7 +182,7 @@ def read_checkpoint(path: Path, kind: DatasetKind) -> dict[str, _Checkpointed]:
             raise DatasetError(
                 f"Checkpoint {path} is for a {data.get('kind')} dataset, not {kind}."
             )
-        entries[str(data["id"])] = _Checkpointed(
+        entries[str(data["id"])] = CheckpointEntry(
             fingerprint=data["fingerprint"],
             ok=bool(data["ok"]),
             result=data.get("result"),
@@ -207,8 +210,7 @@ class DatasetRunner:
     ) -> None:
         self.judge = judge
         self.criteria = list(criteria) if criteria else None
-        # Only touch the judge's newer API when guidance is given, so judge-like
-        # objects written against earlier versions keep working.
+        # Judge-like objects without validate_instructions work as long as none are given.
         self.instructions = (
             judge.validate_instructions(instructions, []) if instructions is not None else None
         )
@@ -228,13 +230,9 @@ class DatasetRunner:
 
     def _config_key(self, criteria: list[Criterion]) -> str:
         """Fingerprint of everything that changes how rows are judged."""
-        from ..judge import provider_name
-        from ..prompts import PROMPT_VERSION
-
         settings = self.judge.settings
         payload: dict[str, Any] = {
-            "provider": provider_name(self.judge.provider),
-            "model": self.judge.provider.model,
+            **judge_identity(self.judge.provider),
             "criteria": [c.model_dump() for c in criteria],
             "mitigate_position_bias": settings.mitigate_position_bias,
             "tie_margin": settings.tie_margin,
@@ -290,14 +288,49 @@ class DatasetRunner:
             return RowOutcome(record.id, kind, ok=False, record=record, error=str(exc))
         return RowOutcome(record.id, kind, ok=True, record=record, result=result)
 
-    def _restore(self, record: Record, kind: DatasetKind, entry: _Checkpointed) -> RowOutcome:
-        result: EvaluationResult | None = None
-        if entry.result is not None:
-            model = JudgeResult if kind == "pairwise" else PointwiseResult
-            result = model.model_validate(entry.result)
-        return RowOutcome(
-            record.id, kind, entry.ok, record, result=result, error=entry.error, resumed=True
-        )
+    def _read_own_checkpoint(self, kind: DatasetKind, config: str) -> dict[str, CheckpointEntry]:
+        """The rows of an earlier run, after checking that this run may continue it."""
+        if not self.checkpoint or not self.checkpoint.exists():
+            return {}
+        if not self.resume:
+            raise DatasetError(
+                f"Checkpoint {self.checkpoint} already exists. Resume it (--resume) "
+                "or delete it to start over."
+            )
+        entries = read_checkpoint(self.checkpoint, kind)
+        if any(e.config not in (None, config) for e in entries.values()):
+            raise DatasetError(
+                f"Checkpoint {self.checkpoint} was written with a different judge "
+                "configuration (provider, model, criteria, temperature or bias settings). "
+                "Resume with the original settings, or delete the checkpoint to start over."
+            )
+        return entries
+
+    def _restore_outcomes(
+        self, records: Sequence[Record], kind: DatasetKind, config: str
+    ) -> dict[str, RowOutcome]:
+        """The checkpointed outcomes that don't have to be evaluated again."""
+        entries = self._read_own_checkpoint(kind, config)
+        outcomes: dict[str, RowOutcome] = {}
+        for record in records:
+            entry = entries.get(record.id)
+            if entry is None:
+                continue
+            if entry.fingerprint != record_fingerprint(record):
+                raise DatasetError(
+                    f"Record '{record.id}' changed since it was checkpointed. Delete the "
+                    "checkpoint to re-run the new dataset version."
+                )
+            if not entry.ok and self.retry_failed:
+                continue
+            result: EvaluationResult | None = None
+            if entry.result is not None:
+                model = JudgeResult if kind == "pairwise" else PointwiseResult
+                result = model.model_validate(entry.result)
+            outcomes[record.id] = RowOutcome(
+                record.id, kind, entry.ok, record, result=result, error=entry.error, resumed=True
+            )
+        return outcomes
 
     def run(self, records: Sequence[Record]) -> RunReport:
         """Evaluate ``records`` and return outcomes in input order."""
@@ -308,38 +341,8 @@ class DatasetRunner:
 
         self._resolved = self.judge.resolve_criteria(self._criteria_for(kind))
         config = self._config_key(self._resolved)
-        previous: dict[str, _Checkpointed] = {}
-        if self.checkpoint and self.checkpoint.exists():
-            if not self.resume:
-                raise DatasetError(
-                    f"Checkpoint {self.checkpoint} already exists. Resume it (--resume) "
-                    "or delete it to start over."
-                )
-            previous = read_checkpoint(self.checkpoint, kind)
-            if any(e.config not in (None, config) for e in previous.values()):
-                raise DatasetError(
-                    f"Checkpoint {self.checkpoint} was written with a different judge "
-                    "configuration (provider, model, criteria, temperature or bias settings). "
-                    "Resume with "
-                    "the original settings, or delete the checkpoint to start over."
-                )
-
-        outcomes: dict[str, RowOutcome] = {}
-        pending: list[Record] = []
-        for record in records:
-            entry = previous.get(record.id)
-            if entry is None:
-                pending.append(record)
-                continue
-            if entry.fingerprint != record_fingerprint(record):
-                raise DatasetError(
-                    f"Record '{record.id}' changed since it was checkpointed. Delete the "
-                    "checkpoint to re-run the new dataset version."
-                )
-            if entry.ok or not self.retry_failed:
-                outcomes[record.id] = self._restore(record, kind, entry)
-            else:
-                pending.append(record)
+        outcomes = self._restore_outcomes(records, kind, config)
+        pending = [r for r in records if r.id not in outcomes]
 
         started = time.perf_counter()
         total = len(records)
@@ -418,63 +421,56 @@ class DatasetRunner:
 # --- result files -------------------------------------------------------------------------
 
 
-def _join(items: Sequence[str]) -> str:
-    return " | ".join(items)
-
-
 def flat_row(outcome: RowOutcome) -> dict[str, object]:
-    """One CSV-friendly row per outcome. Pairwise columns match the v1 batch output."""
-    row: dict[str, object] = {"id": outcome.id}
-    record = outcome.record
-    if isinstance(record, PairwiseRecord):
-        result = outcome.result if isinstance(outcome.result, JudgeResult) else None
-        row.update(
-            {
-                "model_a": record.model_a or "",
-                "model_b": record.model_b or "",
-                "ok": outcome.ok,
-                "overall_winner": result.overall_winner.value if result else "",
-                "overall_comment": result.overall_comment if result else "",
-                "overall_score_a": "" if not result else result.overall_score_a,
-                "overall_score_b": "" if not result else result.overall_score_b,
-                "warnings": ";".join(w.code for w in result.warnings) if result else "",
-                "error": outcome.error or "",
-            }
-        )
-        for score in result.criteria if result else []:
-            row[f"{score.criterion} (A)"] = score.output_a_score
-            row[f"{score.criterion} (B)"] = score.output_b_score
-        if record.human_winner:
-            row["human_winner"] = record.human_winner
-        return row
+    """One CSV-friendly row per outcome. Pairwise columns match :mod:`llm_judge.batch`."""
+    if isinstance(outcome.record, PairwiseRecord):
+        return _flat_pairwise_row(outcome, outcome.record)
+    return _flat_graded_row(outcome, outcome.record)
 
-    assert isinstance(record, PointwiseRecord)
-    graded = outcome.result if isinstance(outcome.result, PointwiseResult) else None
-    row.update(
-        {
-            "model": record.model or "",
-            "ok": outcome.ok,
-            "overall_score": "" if not graded else graded.overall_score,
-            "feedback": graded.feedback if graded else "",
-            "warnings": ";".join(w.code for w in graded.warnings) if graded else "",
-            "error": outcome.error or "",
-        }
-    )
-    for item in graded.criteria if graded else []:
-        row[item.criterion] = item.score
+
+def _flat_pairwise_row(outcome: RowOutcome, record: PairwiseRecord) -> dict[str, object]:
+    result = outcome.result if isinstance(outcome.result, JudgeResult) else None
+    row: dict[str, object] = {
+        "id": outcome.id,
+        "model_a": record.model_a or "",
+        "model_b": record.model_b or "",
+        "ok": outcome.ok,
+        "overall_winner": result.overall_winner.value if result else "",
+        "overall_comment": result.overall_comment if result else "",
+        "overall_score_a": result.overall_score_a if result else "",
+        "overall_score_b": result.overall_score_b if result else "",
+        "warnings": ";".join(w.code for w in result.warnings) if result else "",
+        "error": outcome.error or "",
+    }
+    for score in result.criteria if result else []:
+        row[f"{score.criterion} (A)"] = score.output_a_score
+        row[f"{score.criterion} (B)"] = score.output_b_score
+    if record.human_winner:
+        row["human_winner"] = record.human_winner
+    return row
+
+
+def _flat_graded_row(outcome: RowOutcome, record: PointwiseRecord) -> dict[str, object]:
+    result = outcome.result if isinstance(outcome.result, PointwiseResult) else None
+    row: dict[str, object] = {
+        "id": outcome.id,
+        "model": record.model or "",
+        "ok": outcome.ok,
+        "overall_score": result.overall_score if result else "",
+        "feedback": result.feedback if result else "",
+        "warnings": ";".join(w.code for w in result.warnings) if result else "",
+        "error": outcome.error or "",
+    }
+    for score in result.criteria if result else []:
+        row[score.criterion] = score.score
     if isinstance(record, ReferenceRecord):
-        metrics = graded.reference_metrics if graded else None
-        row.update(
-            {
-                "token_f1": "" if metrics is None else metrics.token_f1,
-                "semantic_similarity": ""
-                if metrics is None or metrics.semantic_similarity is None
-                else metrics.semantic_similarity,
-                "exact_match": "" if metrics is None else metrics.exact_match,
-                "missing_information": _join(graded.missing_information) if graded else "",
-                "unsupported_claims": _join(graded.unsupported_claims) if graded else "",
-            }
-        )
+        metrics = result.reference_metrics if result else None
+        similarity = metrics.semantic_similarity if metrics else None
+        row["token_f1"] = metrics.token_f1 if metrics else ""
+        row["semantic_similarity"] = "" if similarity is None else similarity
+        row["exact_match"] = metrics.exact_match if metrics else ""
+        row["missing_information"] = " | ".join(result.missing_information) if result else ""
+        row["unsupported_claims"] = " | ".join(result.unsupported_claims) if result else ""
     return row
 
 
@@ -491,14 +487,7 @@ def write_outcomes(outcomes: Sequence[RowOutcome], path: str | Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     suffix = path.suffix.lower()
     if suffix == ".csv":
-        rows = [flat_row(o) for o in outcomes]
-        fieldnames: list[str] = []
-        for row in rows:
-            fieldnames.extend(k for k in row if k not in fieldnames)
-        with path.open("w", encoding="utf-8", newline="") as fh:
-            writer = csv.DictWriter(fh, fieldnames=fieldnames)
-            writer.writeheader()
-            writer.writerows(safe_rows(rows))
+        write_csv(path, [flat_row(o) for o in outcomes])
     elif suffix in (".jsonl", ".ndjson"):
         with path.open("w", encoding="utf-8") as fh:
             for outcome in outcomes:

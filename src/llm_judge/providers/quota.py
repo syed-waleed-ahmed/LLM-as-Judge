@@ -17,7 +17,7 @@ import time
 from collections.abc import Callable, Sequence
 
 from ..exceptions import ProviderError
-from .base import ChatMessage, LLMProvider
+from .base import ChatMessage, LLMProvider, provider_name
 
 
 class QuotaExceededError(ProviderError):
@@ -83,7 +83,7 @@ class QuotaProvider:
         self.inner = inner
         self.budgets = list(budgets)
         self.model = inner.model
-        self.name = getattr(inner, "name", type(inner).__name__)
+        self.name = provider_name(inner)
 
     def complete_json(self, messages: list[ChatMessage]) -> str:
         charged: list[CallBudget] = []

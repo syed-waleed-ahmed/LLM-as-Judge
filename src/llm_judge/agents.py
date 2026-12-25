@@ -18,6 +18,7 @@ The two are reported side by side rather than blended into one opaque number.
 from __future__ import annotations
 
 import json
+from collections import Counter
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -31,15 +32,21 @@ if TYPE_CHECKING:
 DEFAULT_AGENT_CRITERIA = ("Task Completion", "Tool Selection", "Step Efficiency")
 _MAX_STEPS = 200
 _MAX_STEP_CHARS = 2_000
+# Room for the note that replaces the steps left out of a long trace.
+_OMISSION_NOTE_CHARS = 120
 
 
 class ToolSpec(BaseModel):
+    """A tool that was available to the agent."""
+
     name: str = Field(..., min_length=1)
     description: str = ""
     required_args: list[str] = Field(default_factory=list)
 
 
 class AgentStep(BaseModel):
+    """One step of an agent run: a thought, a tool call, its result or a message."""
+
     type: Literal["thought", "tool_call", "tool_result", "message"]
     content: str = ""
     tool: str | None = None
@@ -48,6 +55,8 @@ class AgentStep(BaseModel):
 
 
 class AgentTrace(BaseModel):
+    """An agent run to evaluate, independent of the agent framework."""
+
     task: str = Field(..., min_length=1)
     steps: list[AgentStep] = Field(default_factory=list, max_length=_MAX_STEPS)
     final_answer: str = ""
@@ -58,6 +67,8 @@ class AgentTrace(BaseModel):
 
 
 class TraceCheck(BaseModel):
+    """A problem the deterministic checks found, with the step it occurred in."""
+
     code: str
     severity: Literal["error", "warning"]
     message: str
@@ -65,6 +76,8 @@ class TraceCheck(BaseModel):
 
 
 class AgentMetrics(BaseModel):
+    """Counts taken from the trace alone, without a judge."""
+
     steps: int
     tool_calls: int
     invalid_tool_calls: int
@@ -75,6 +88,8 @@ class AgentMetrics(BaseModel):
 
 
 class AgentResult(BaseModel):
+    """The deterministic findings and the judged grade of one agent run."""
+
     schema_version: str = RESULT_SCHEMA_VERSION
     metrics: AgentMetrics
     checks: list[TraceCheck]
@@ -83,54 +98,49 @@ class AgentResult(BaseModel):
     overall_score: float | None
 
 
-def check_trace(trace: AgentTrace) -> tuple[AgentMetrics, list[TraceCheck]]:
-    """Run the deterministic trajectory checks."""
+def _invalid_call(step: AgentStep, index: int, tools: dict[str, ToolSpec]) -> TraceCheck | None:
+    """What is wrong with a tool call, judged by the tools the agent had."""
+    if not step.tool:
+        return TraceCheck(
+            code="malformed_tool_call",
+            severity="error",
+            step=index,
+            message="Tool call without a tool name.",
+        )
+    if not tools:
+        return None
+    if step.tool not in tools:
+        return TraceCheck(
+            code="unknown_tool",
+            severity="error",
+            step=index,
+            message=f"Called '{step.tool}', which is not an available tool.",
+        )
+    missing = [a for a in tools[step.tool].required_args if a not in step.arguments]
+    if missing:
+        return TraceCheck(
+            code="missing_arguments",
+            severity="error",
+            step=index,
+            message=f"'{step.tool}' is missing required argument(s) {missing}.",
+        )
+    return None
+
+
+def _check_steps(trace: AgentTrace) -> list[TraceCheck]:
+    """Invalid and repeated tool calls and failed results, in the order of the steps."""
     checks: list[TraceCheck] = []
     tools = {t.name: t for t in trace.tools}
     seen_calls: set[str] = set()
-    used: set[str] = set()
-    calls = invalid = failed = repeated = 0
-
     for index, step in enumerate(trace.steps, start=1):
         if step.type == "tool_call":
-            calls += 1
+            invalid = _invalid_call(step, index, tools)
+            if invalid:
+                checks.append(invalid)
             if not step.tool:
-                invalid += 1
-                checks.append(
-                    TraceCheck(
-                        code="malformed_tool_call",
-                        severity="error",
-                        step=index,
-                        message="Tool call without a tool name.",
-                    )
-                )
                 continue
-            used.add(step.tool)
-            if tools and step.tool not in tools:
-                invalid += 1
-                checks.append(
-                    TraceCheck(
-                        code="unknown_tool",
-                        severity="error",
-                        step=index,
-                        message=f"Called '{step.tool}', which is not an available tool.",
-                    )
-                )
-            elif step.tool in tools:
-                missing = [a for a in tools[step.tool].required_args if a not in step.arguments]
-                if missing:
-                    invalid += 1
-                    checks.append(
-                        TraceCheck(
-                            code="missing_arguments",
-                            severity="error",
-                            step=index,
-                            message=f"'{step.tool}' is missing required argument(s) {missing}.",
-                        )
-                    )
             signature = json.dumps([step.tool, step.arguments], sort_keys=True, default=str)
             if signature in seen_calls:
-                repeated += 1
                 checks.append(
                     TraceCheck(
                         code="repeated_call",
@@ -141,39 +151,44 @@ def check_trace(trace: AgentTrace) -> tuple[AgentMetrics, list[TraceCheck]]:
                 )
             seen_calls.add(signature)
         elif step.type == "tool_result" and step.error:
-            failed += 1
+            source = f"Tool {step.tool}" if step.tool else "Tool"
             checks.append(
                 TraceCheck(
                     code="tool_error",
                     severity="warning",
                     step=index,
-                    message=f"Tool {step.tool or ''} returned an error.".replace("  ", " "),
+                    message=f"{source} returned an error.",
                 )
             )
+    return checks
 
-    within_budget = None
-    if trace.max_steps is not None:
-        within_budget = len(trace.steps) <= trace.max_steps
-        if not within_budget:
-            checks.append(
-                TraceCheck(
-                    code="over_step_budget",
-                    severity="warning",
-                    message=f"{len(trace.steps)} steps exceed the budget of {trace.max_steps}.",
-                )
+
+def check_trace(trace: AgentTrace) -> tuple[AgentMetrics, list[TraceCheck]]:
+    """Run the deterministic trajectory checks."""
+    checks = _check_steps(trace)
+    found = Counter(check.code for check in checks)
+
+    within_budget = None if trace.max_steps is None else len(trace.steps) <= trace.max_steps
+    if within_budget is False:
+        checks.append(
+            TraceCheck(
+                code="over_step_budget",
+                severity="warning",
+                message=f"{len(trace.steps)} steps exceed the budget of {trace.max_steps}.",
             )
-    recall = None
-    if trace.expected_tools:
-        expected = set(trace.expected_tools)
-        recall = len(expected & used) / len(expected)
-        for name in sorted(expected - used):
-            checks.append(
-                TraceCheck(
-                    code="expected_tool_unused",
-                    severity="warning",
-                    message=f"Expected tool '{name}' was never called.",
-                )
-            )
+        )
+
+    calls = [step for step in trace.steps if step.type == "tool_call"]
+    expected = set(trace.expected_tools)
+    unused = expected - {call.tool for call in calls}
+    checks.extend(
+        TraceCheck(
+            code="expected_tool_unused",
+            severity="warning",
+            message=f"Expected tool '{name}' was never called.",
+        )
+        for name in sorted(unused)
+    )
     if not trace.final_answer.strip():
         checks.append(
             TraceCheck(
@@ -182,13 +197,16 @@ def check_trace(trace: AgentTrace) -> tuple[AgentMetrics, list[TraceCheck]]:
                 message="The agent produced no final answer.",
             )
         )
+
     metrics = AgentMetrics(
         steps=len(trace.steps),
-        tool_calls=calls,
-        invalid_tool_calls=invalid,
-        failed_tool_calls=failed,
-        repeated_calls=repeated,
-        expected_tool_recall=None if recall is None else round(recall, 4),
+        tool_calls=len(calls),
+        invalid_tool_calls=found["malformed_tool_call"]
+        + found["unknown_tool"]
+        + found["missing_arguments"],
+        failed_tool_calls=found["tool_error"],
+        repeated_calls=found["repeated_call"],
+        expected_tool_recall=(round(1 - len(unused) / len(expected), 4) if expected else None),
         within_step_budget=within_budget,
     )
     return metrics, checks
@@ -206,11 +224,17 @@ def render_trace(trace: AgentTrace, max_chars: int | None = None) -> str:
     text fits. The tools and the final answer are always kept, so the judge
     never grades a trajectory whose outcome was cut off.
     """
+    return _render_trace(trace, max_chars)[0]
+
+
+def _render_trace(trace: AgentTrace, max_chars: int | None) -> tuple[str, int]:
+    """The rendered trace, and how many later steps were left out of it."""
     head, steps, tail = _trace_sections(trace)
     if max_chars is None:
-        return "\n".join([*head, *steps, *tail])
-    budget = max_chars - len("\n".join([*head, *tail])) - 120
+        return "\n".join([*head, *steps, *tail]), 0
+    budget = max_chars - len("\n".join([*head, *tail])) - _OMISSION_NOTE_CHARS
     kept: list[str] = []
+    omitted = 0
     used = 0
     for line in steps:
         if used + len(line) + 1 > budget:
@@ -219,34 +243,32 @@ def render_trace(trace: AgentTrace, max_chars: int | None = None) -> str:
             break
         kept.append(line)
         used += len(line) + 1
-    return "\n".join([*head, *kept, *tail])
+    return "\n".join([*head, *kept, *tail]), omitted
 
 
 def _trace_sections(trace: AgentTrace) -> tuple[list[str], list[str], list[str]]:
-    lines: list[str] = []
+    """The lines of the rendered trace: before the steps, the steps, and after them."""
+    head: list[str] = []
     if trace.tools:
-        lines.append("Available tools:")
+        head.append("Available tools:")
         for tool in trace.tools:
-            req = f" (required: {', '.join(tool.required_args)})" if tool.required_args else ""
-            lines.append(f"- {tool.name}: {tool.description}{req}")
-        lines.append("")
-    lines.append("Trajectory:")
-    head = lines
-    steps: list[str] = []
-    lines = steps
-    if not trace.steps:
-        lines.append("(no steps)")
-    for i, step in enumerate(trace.steps, start=1):
-        if step.type == "tool_call":
-            args = json.dumps(step.arguments, ensure_ascii=False, default=str)
-            lines.append(f"[{i}] tool_call {step.tool or '?'} {_clip(args)}")
-        elif step.type == "tool_result":
-            status = " (error)" if step.error else ""
-            lines.append(f"[{i}] tool_result{status} {step.tool or ''}: {_clip(step.content)}")
-        else:
-            lines.append(f"[{i}] {step.type}: {_clip(step.content)}")
+            required = f" (required: {', '.join(tool.required_args)})" if tool.required_args else ""
+            head.append(f"- {tool.name}: {tool.description}{required}")
+        head.append("")
+    head.append("Trajectory:")
+    steps = [_step_line(i, step) for i, step in enumerate(trace.steps, start=1)]
     tail = ["", f"Final answer: {trace.final_answer.strip() or '(none)'}"]
-    return head, steps, tail
+    return head, steps or ["(no steps)"], tail
+
+
+def _step_line(index: int, step: AgentStep) -> str:
+    if step.type == "tool_call":
+        arguments = json.dumps(step.arguments, ensure_ascii=False, default=str)
+        return f"[{index}] tool_call {step.tool or '?'} {_clip(arguments)}"
+    if step.type == "tool_result":
+        status = " (error)" if step.error else ""
+        return f"[{index}] tool_result{status} {step.tool or ''}: {_clip(step.content)}"
+    return f"[{index}] {step.type}: {_clip(step.content)}"
 
 
 def run_agent_evaluation(
@@ -263,8 +285,8 @@ def run_agent_evaluation(
     task = f"An AI agent was given this task:\n{trace.task}"
     if trace.max_steps:
         task += f"\n(Step budget: {trace.max_steps}.)"
-    rendered = render_trace(trace, max_chars=judge.settings.max_input_chars)
-    if "later step(s) omitted" in rendered:
+    rendered, omitted_steps = _render_trace(trace, judge.settings.max_input_chars)
+    if omitted_steps:
         checks.append(
             TraceCheck(
                 code="trace_truncated",

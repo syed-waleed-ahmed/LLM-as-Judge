@@ -1,4 +1,4 @@
-"""REST API (Phase 6): endpoints, security, error envelope, jobs and the serve command."""
+"""REST API: endpoints, security, error envelope, jobs and the serve command."""
 
 from __future__ import annotations
 
@@ -13,9 +13,13 @@ with warnings.catch_warnings():
     warnings.simplefilter("ignore")
     from fastapi.testclient import TestClient
 
+import uvicorn
+
+import llm_judge.config as config_module
 from llm_judge.api import create_app
 from llm_judge.api.jobs import IdempotencyConflictError, JobManager, QueueFullError
 from llm_judge.api.security import RateLimiter, request_id_from
+from llm_judge.cli import main
 from llm_judge.config import Settings
 from llm_judge.datasets import PairwiseRecord, RunReport
 from llm_judge.exceptions import ProviderError
@@ -23,7 +27,7 @@ from llm_judge.experiments import ExperimentStore
 from llm_judge.judge import Judge
 from llm_judge.providers import CallBudget, MockProvider, QuotaProvider
 
-from .conftest import FakeProvider, FnProvider
+from .conftest import AGENT_TRACE, RAG_ANSWER, RAG_CONTEXTS, FakeProvider, FnProvider
 
 PAIR = {
     "task_description": "Explain what an API is",
@@ -211,6 +215,30 @@ def test_unconfigured_provider_is_503():
     assert response.json()["error"]["code"] == "provider_not_configured"
 
 
+def test_api_rag_agent_and_consistency(client):
+    rag = client.post(
+        "/api/v1/evaluate/rag",
+        json={"question": "Range of the Aurora 3?", "contexts": RAG_CONTEXTS, "answer": RAG_ANSWER},
+    )
+    assert rag.status_code == 200 and rag.json()["faithfulness"] == 0.5
+
+    agent = client.post("/api/v1/evaluate/agent", json={"trace": AGENT_TRACE})
+    assert agent.status_code == 200 and agent.json()["checks"] == []
+
+    consistency = client.post(
+        "/api/v1/analysis/consistency",
+        json={"task_description": "t", "output": "an answer", "samples": 3},
+    )
+    assert consistency.json()["succeeded"] == 3
+    too_many = client.post(
+        "/api/v1/analysis/consistency",
+        json={"task_description": "t", "output": "o", "samples": 11},
+    )
+    assert too_many.status_code == 422
+    neither = client.post("/api/v1/analysis/consistency", json={"task_description": "t"})
+    assert neither.json()["error"]["code"] == "invalid_input"
+
+
 # --- security ------------------------------------------------------------------------------------
 
 
@@ -312,6 +340,38 @@ def test_a_browser_page_can_use_an_api_that_requires_keys():
     refused = client.post("/api/v1/evaluate/pairwise", json=PAIR, headers=origin)
     assert refused.status_code == 401
     assert refused.headers["access-control-allow-origin"] == "https://x.example"
+
+
+def test_random_api_keys_cannot_bypass_the_rate_limit():
+    client = _client(api_rate_limit_per_minute=2)
+    codes = [
+        client.get("/api/v1/criteria", headers={"X-API-Key": f"random-{i}"}).status_code
+        for i in range(4)
+    ]
+    assert codes == [200, 200, 429, 429]
+
+
+def test_failed_authentication_is_rate_limited_and_precedes_body_parsing():
+    client = _client(api_keys="secret", api_rate_limit_per_minute=3)
+    bad = client.post(
+        "/api/v1/evaluate/pairwise",
+        content=b"{not json",
+        headers={"Content-Type": "application/json"},
+    )
+    assert bad.status_code == 401  # not a 422 about the body
+    codes = [
+        client.get("/api/v1/criteria", headers={"X-API-Key": "guess"}).status_code for _ in range(3)
+    ]
+    assert codes[-1] == 429
+
+
+def test_api_rejects_overlong_criteria_and_literal_wildcards():
+    client = _client(api_rate_limit_per_minute=0)
+    body = {"task_description": "t", "output_a": "a", "output_b": "b", "criteria": ["x" * 200]}
+    response = client.post("/api/v1/evaluate/pairwise", json=body)
+    assert response.status_code == 422 and response.json()["error"]["code"] == "invalid_request"
+    assert client.get("/api/v1/runs/%25").status_code == 404
+    assert client.get("/api/v1/runs/____").status_code == 404
 
 
 # --- batch, datasets, jobs ---------------------------------------------------------------------
@@ -515,15 +575,19 @@ def test_experiment_endpoints():
     assert client.get(f"/api/v1/runs/{ids[0]}").status_code == 404
 
 
+def test_api_judge_agreement(client):
+    ids = []
+    for _ in range(2):
+        job = client.post("/api/v1/benchmarks/safety/jobs", json={"experiment": "a"}).json()
+        ids.append(_wait_for_job(client, job["id"])["run_id"])
+    agreement = client.get("/api/v1/runs/agreement", params={"run_a": ids[0], "run_b": ids[1]})
+    assert agreement.status_code == 200 and agreement.json()["cohen_kappa"] == 1.0
+
+
 # --- serve command -----------------------------------------------------------------------------
 
 
 def test_serve_command(monkeypatch, capsys):
-    import uvicorn
-
-    import llm_judge.config as config_module
-    from llm_judge.cli import main
-
     calls = {}
     monkeypatch.setattr(uvicorn, "run", lambda app, **kw: calls.update(kw, app=app))
     monkeypatch.setattr(config_module, "get_settings", lambda: _settings())

@@ -16,12 +16,43 @@ from __future__ import annotations
 
 import re
 from enum import Enum
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 #: Version of the JSON result schema produced by this library.
 RESULT_SCHEMA_VERSION = "1.3"
+
+# Bounds on judge-supplied lists, so a runaway reply can't bloat a result.
+_MAX_LIST_ITEMS = 25
+_MAX_ITEM_CHARS = 500
+
+
+def _none_to_empty(value: object) -> object:
+    return "" if value is None else value
+
+
+def _clean_items(value: object) -> object:
+    """Drop blank and non-text items and cap the rest; ``null`` means no items."""
+    if value is None:
+        return []
+    if isinstance(value, list):
+        items = [v.strip() for v in value if isinstance(v, str) and v.strip()]
+        return [v[:_MAX_ITEM_CHARS] for v in items[:_MAX_LIST_ITEMS]]
+    return value
+
+
+#: Free text from the judge, which may send ``null`` when it has nothing to say.
+JudgeText = Annotated[str, BeforeValidator(_none_to_empty)]
+#: A list of short statements from the judge.
+JudgeTextList = Annotated[list[str], BeforeValidator(_clean_items)]
 
 # A single capital letter. Lowercase ones are never touched, so ordinary prose such as
 # "a response a reader expects" stays as it is, and neither are "A+", "B-grade" or "U.S.A.".
@@ -170,14 +201,9 @@ class CriterionScore(BaseModel):
     criterion: str
     output_a_score: float = Field(allow_inf_nan=False)
     output_b_score: float = Field(allow_inf_nan=False)
-    output_a_explanation: str = ""
-    output_b_explanation: str = ""
+    output_a_explanation: JudgeText = ""
+    output_b_explanation: JudgeText = ""
     winner: Winner
-
-    @field_validator("output_a_explanation", "output_b_explanation", mode="before")
-    @classmethod
-    def _none_to_empty(cls, value: object) -> object:
-        return "" if value is None else value
 
     @field_validator("winner", mode="before")
     @classmethod
@@ -230,16 +256,11 @@ class JudgeResult(BaseModel):
     schema_version: str = RESULT_SCHEMA_VERSION
     criteria: list[CriterionScore] = Field(..., min_length=1)
     overall_winner: Winner
-    overall_comment: str = ""
+    overall_comment: JudgeText = ""
     overall_score_a: float | None = Field(default=None, ge=0, le=1)
     overall_score_b: float | None = Field(default=None, ge=0, le=1)
     warnings: list[EvaluationWarning] = Field(default_factory=list)
     metadata: dict[str, object] = Field(default_factory=dict)
-
-    @field_validator("overall_comment", mode="before")
-    @classmethod
-    def _none_to_empty(cls, value: object) -> object:
-        return "" if value is None else value
 
     @field_validator("overall_winner", mode="before")
     @classmethod
@@ -272,31 +293,13 @@ class JudgeResult(BaseModel):
 
 # --- pointwise and reference-based grading ----------------------------------------
 
-# Bounds on judge-supplied lists, so a runaway reply can't bloat a result.
-_MAX_LIST_ITEMS = 25
-_MAX_ITEM_CHARS = 500
-
-
-def clean_str_list(value: object) -> object:
-    if value is None:
-        return []
-    if isinstance(value, list):
-        items = [v.strip() for v in value if isinstance(v, str) and v.strip()]
-        return [v[:_MAX_ITEM_CHARS] for v in items[:_MAX_LIST_ITEMS]]
-    return value
-
 
 class PointwiseScore(BaseModel):
     """The judge's score for a single output on one criterion."""
 
     criterion: str
     score: float = Field(allow_inf_nan=False)
-    explanation: str = ""
-
-    @field_validator("explanation", mode="before")
-    @classmethod
-    def _none_to_empty(cls, value: object) -> object:
-        return "" if value is None else value
+    explanation: JudgeText = ""
 
 
 class ReferenceMetrics(BaseModel):
@@ -326,25 +329,15 @@ class PointwiseResult(BaseModel):
     #: Weighted mean of the scale-normalised criterion scores (0-1).
     overall_score: float | None = Field(default=None, ge=0, le=1)
     #: Actionable suggestions for improving the output.
-    feedback: str = ""
+    feedback: JudgeText = ""
     #: Reference mode: key points from the reference that the output omits.
-    missing_information: list[str] = Field(default_factory=list)
+    missing_information: JudgeTextList = Field(default_factory=list)
     #: Reference mode: claims in the output that the reference contradicts or
     #: doesn't support (hallucination indicators).
-    unsupported_claims: list[str] = Field(default_factory=list)
+    unsupported_claims: JudgeTextList = Field(default_factory=list)
     reference_metrics: ReferenceMetrics | None = None
     warnings: list[EvaluationWarning] = Field(default_factory=list)
     metadata: dict[str, object] = Field(default_factory=dict)
-
-    @field_validator("feedback", mode="before")
-    @classmethod
-    def _none_to_empty(cls, value: object) -> object:
-        return "" if value is None else value
-
-    @field_validator("missing_information", "unsupported_claims", mode="before")
-    @classmethod
-    def _clean_lists(cls, value: object) -> object:
-        return clean_str_list(value)
 
 
 # --- multi-candidate ranking ----------------------------------------------------------

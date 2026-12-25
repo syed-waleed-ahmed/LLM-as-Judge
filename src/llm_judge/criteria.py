@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from pydantic import ValidationError as PydanticValidationError
 
 from .exceptions import ValidationError
 from .models import Criterion
+
+#: How callers may name criteria: one or several presets, custom names or criterion objects.
+CriteriaInput = Sequence[Criterion | str] | Criterion | str
 
 # Curated, reusable criteria. Keys are the human-facing names shown in the UI/CLI.
 CRITERIA_PRESETS: dict[str, Criterion] = {

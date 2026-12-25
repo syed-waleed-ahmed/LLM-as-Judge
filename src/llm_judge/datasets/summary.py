@@ -1,9 +1,9 @@
 """Aggregate a dataset run into benchmark-style statistics.
 
 These are plain descriptive statistics (counts, means, win rates) over the
-rows that succeeded. They carry no confidence intervals; repeated-sampling
-intervals are part of the analytics roadmap. Small datasets give noisy
-numbers, so read differences between models with care.
+rows that succeeded. They carry no confidence intervals, and small datasets give
+noisy numbers, so read differences between models with care. To test whether two
+runs really differ, use :func:`llm_judge.experiments.compare_runs`.
 """
 
 from __future__ import annotations

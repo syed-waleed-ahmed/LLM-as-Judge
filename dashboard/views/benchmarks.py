@@ -4,17 +4,15 @@ from __future__ import annotations
 
 import streamlit as st
 
-from dashboard.common import (
-    current_judge,
-    experiment_store,
+from dashboard.render import render_summary
+from dashboard.results import (
     forget_results,
-    render_summary,
-    row_limit,
     run_safely,
     save_result,
     saved_result,
     show_stop_reason,
 )
+from dashboard.session import current_judge, experiment_store, row_limit
 from llm_judge.datasets import SAMPLE_DATASETS, DatasetRunner, load_sample, summarize
 from llm_judge.experiments import record_dataset_run
 

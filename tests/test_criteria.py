@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import pytest
+
 from llm_judge.criteria import CRITERIA_PRESETS, resolve_criterion
+from llm_judge.exceptions import ValidationError
 from llm_judge.models import Criterion
 
 
@@ -25,3 +28,13 @@ def test_all_presets_are_valid_criteria():
     for name, crit in CRITERIA_PRESETS.items():
         assert crit.name == name
         assert crit.scale_max > crit.scale_min
+
+
+def test_presets_match_case_insensitively_and_bad_names_raise_library_errors():
+    assert (
+        resolve_criterion("helpfulness").description == resolve_criterion("Helpfulness").description
+    )
+    assert resolve_criterion("  safety ").name == "Safety"
+    for name in ("", "x" * 121):
+        with pytest.raises(ValidationError, match="Invalid criterion"):
+            resolve_criterion(name)

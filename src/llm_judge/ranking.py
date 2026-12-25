@@ -25,11 +25,11 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
+from .criteria import CriteriaInput
 from .exceptions import LLMJudgeError, ValidationError
 from .models import (
     Criterion,
     EvaluationWarning,
-    JudgeResult,
     PairwiseMatch,
     PointwiseResult,
     RankedCandidate,
@@ -37,6 +37,7 @@ from .models import (
     Winner,
 )
 from .prompts import PROMPT_VERSION
+from .providers.base import judge_identity
 
 if TYPE_CHECKING:
     from .judge import Judge
@@ -50,6 +51,8 @@ _RANK_PRECISION = 6
 
 @dataclass
 class _Standing:
+    """A candidate's results over its matches in a round robin."""
+
     wins: int = 0
     losses: int = 0
     ties: int = 0
@@ -58,6 +61,17 @@ class _Standing:
     @property
     def played(self) -> int:
         return self.wins + self.losses + self.ties
+
+    @property
+    def win_rate(self) -> float:
+        """Share of the matches won, a tie counting as half a win."""
+        return (self.wins + 0.5 * self.ties) / self.played
+
+    @property
+    def mean_overall_score(self) -> float | None:
+        if not self.overall_scores:
+            return None
+        return sum(self.overall_scores) / len(self.overall_scores)
 
 
 def normalise_candidates(candidates: Mapping[str, str] | Sequence[str]) -> dict[str, str]:
@@ -96,7 +110,7 @@ def run_ranking(
     judge: Judge,
     task_description: str,
     candidates: Mapping[str, str] | Sequence[str],
-    criteria: Sequence[Criterion | str] | Criterion | str,
+    criteria: CriteriaInput,
     *,
     strategy: Strategy = "round_robin",
     candidate_models: Mapping[str, str | None] | None = None,
@@ -131,10 +145,8 @@ def run_ranking(
     else:
         raise ValidationError(f"Unknown ranking strategy '{strategy}'.")
 
-    from .judge import provider_name
-
     result.metadata = {
-        "judge": {"provider": provider_name(judge.provider), "model": judge.provider.model},
+        "judge": judge_identity(judge.provider),
         "candidates": {cid: {"model": models.get(cid)} for cid in texts},
         "prompt_version": PROMPT_VERSION,
         "position_bias_mitigated": judge.settings.mitigate_position_bias,
@@ -144,6 +156,54 @@ def run_ranking(
         result.metadata["instructions"] = instructions
     result.warnings = guidance_warnings + result.warnings
     return result
+
+
+def _leaderboard(
+    rows: list[tuple[str, float, float | None]],
+    models: dict[str, str | None],
+    standings: Mapping[str, _Standing] | None = None,
+) -> list[RankedCandidate]:
+    """The candidates best first, from (candidate, score, mean overall score) rows."""
+    ranks = _assign_ranks(rows)
+    entries = []
+    for cid, score, mean in rows:
+        standing = standings[cid] if standings else _Standing()
+        entries.append(
+            RankedCandidate(
+                candidate=cid,
+                rank=ranks[cid],
+                score=round(score, 4),
+                mean_overall_score=None if mean is None else round(mean, 4),
+                wins=standing.wins,
+                losses=standing.losses,
+                ties=standing.ties,
+                model=models.get(cid),
+            )
+        )
+    return sorted(entries, key=lambda entry: (entry.rank, entry.candidate))
+
+
+def _standings(ids: Sequence[str], matches: Sequence[PairwiseMatch]) -> dict[str, _Standing]:
+    """Wins, losses, ties and scores of every candidate over the matches that worked."""
+    standings = {cid: _Standing() for cid in ids}
+    for match in matches:
+        if match.error:
+            continue
+        a, b = standings[match.candidate_a], standings[match.candidate_b]
+        if match.winner == "tie":
+            a.ties += 1
+            b.ties += 1
+        elif match.winner == match.candidate_a:
+            a.wins += 1
+            b.losses += 1
+        else:
+            b.wins += 1
+            a.losses += 1
+        if match.overall_score_a is not None:
+            a.overall_scores.append(match.overall_score_a)
+        if match.overall_score_b is not None:
+            b.overall_scores.append(match.overall_score_b)
+    return standings
 
 
 def _round_robin(
@@ -156,7 +216,6 @@ def _round_robin(
     instructions: str | None = None,
 ) -> RankingResult:
     ids = list(texts)
-    pairs = list(itertools.combinations(range(len(ids)), 2))
 
     def play(pair: tuple[int, int]) -> PairwiseMatch:
         i, j = pair
@@ -165,7 +224,7 @@ def _round_robin(
         # favour candidates that appear early in the list.
         first, second = (b, a) if (i + j) % 2 else (a, b)
         try:
-            judged: JudgeResult = judge.evaluate(
+            judged = judge.evaluate(
                 task,
                 texts[first],
                 texts[second],
@@ -180,17 +239,17 @@ def _round_robin(
             )
         if first != a:  # map the judgment back to (a, b) orientation
             judged = judged.swapped()
-        winner = {Winner.A: a, Winner.B: b, Winner.TIE: "tie"}[judged.overall_winner]
         return PairwiseMatch(
             candidate_a=a,
             candidate_b=b,
             presented_first=first,
-            winner=winner,
+            winner={Winner.A: a, Winner.B: b, Winner.TIE: "tie"}[judged.overall_winner],
             overall_score_a=judged.overall_score_a,
             overall_score_b=judged.overall_score_b,
             warnings=sorted({w.code for w in judged.warnings}),
         )
 
+    pairs = itertools.combinations(range(len(ids)), 2)
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="llm-judge-rank") as pool:
         matches = list(pool.map(play, pairs))
 
@@ -199,26 +258,6 @@ def _round_robin(
         raise LLMJudgeError(
             f"All {len(matches)} comparisons failed; first error: {failed[0].error}"
         )
-
-    standings = {cid: _Standing() for cid in ids}
-    for m in matches:
-        if m.error:
-            continue
-        sa, sb = standings[m.candidate_a], standings[m.candidate_b]
-        if m.winner == "tie":
-            sa.ties += 1
-            sb.ties += 1
-        elif m.winner == m.candidate_a:
-            sa.wins += 1
-            sb.losses += 1
-        else:
-            sb.wins += 1
-            sa.losses += 1
-        if m.overall_score_a is not None:
-            sa.overall_scores.append(m.overall_score_a)
-        if m.overall_score_b is not None:
-            sb.overall_scores.append(m.overall_score_b)
-
     warnings = [
         EvaluationWarning(
             code="comparison_failed",
@@ -226,41 +265,25 @@ def _round_robin(
         )
         for m in failed
     ]
-    rows: list[tuple[str, float, float | None]] = []
-    for cid, st in standings.items():
-        if st.played == 0:
-            warnings.append(
-                EvaluationWarning(
-                    code="candidate_unranked",
-                    candidate=cid,
-                    message=f"Candidate '{cid}' has no successful comparisons and is unranked.",
-                )
-            )
-            continue
-        mean = sum(st.overall_scores) / len(st.overall_scores) if st.overall_scores else None
-        rows.append((cid, (st.wins + 0.5 * st.ties) / st.played, mean))
-
-    ranks = _assign_ranks(rows)
-    leaderboard = sorted(
-        (
-            RankedCandidate(
-                candidate=cid,
-                rank=ranks[cid],
-                score=round(score, 4),
-                mean_overall_score=None if mean is None else round(mean, 4),
-                wins=standings[cid].wins,
-                losses=standings[cid].losses,
-                ties=standings[cid].ties,
-                model=models.get(cid),
-            )
-            for cid, score, mean in rows
-        ),
-        key=lambda r: (r.rank, r.candidate),
+    standings = _standings(ids, matches)
+    warnings.extend(
+        EvaluationWarning(
+            code="candidate_unranked",
+            candidate=cid,
+            message=f"Candidate '{cid}' has no successful comparisons and is unranked.",
+        )
+        for cid, standing in standings.items()
+        if not standing.played
     )
+    rows = [
+        (cid, standing.win_rate, standing.mean_overall_score)
+        for cid, standing in standings.items()
+        if standing.played
+    ]
     return RankingResult(
         strategy="round_robin",
         criteria=[c.name for c in criteria],
-        leaderboard=leaderboard,
+        leaderboard=_leaderboard(rows, models, standings),
         matches=matches,
         warnings=warnings,
     )
@@ -275,56 +298,39 @@ def _pointwise(
     workers: int,
     instructions: str | None = None,
 ) -> RankingResult:
-    def grade(cid: str) -> tuple[str, PointwiseResult | None, str | None]:
+    def grade(cid: str) -> PointwiseResult | LLMJudgeError:
         try:
-            return (
-                cid,
-                judge.evaluate_pointwise(
-                    task,
-                    texts[cid],
-                    criteria,
-                    candidate_model=models.get(cid),
-                    instructions=instructions,
-                ),
-                None,
+            return judge.evaluate_pointwise(
+                task,
+                texts[cid],
+                criteria,
+                candidate_model=models.get(cid),
+                instructions=instructions,
             )
         except LLMJudgeError as exc:
-            return cid, None, str(exc)
+            return exc
 
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="llm-judge-rank") as pool:
-        outcomes = list(pool.map(grade, texts))
+        outcomes = dict(zip(texts, pool.map(grade, texts), strict=True))
 
-    grades = {cid: res for cid, res, _ in outcomes if res is not None}
+    grades = {cid: g for cid, g in outcomes.items() if isinstance(g, PointwiseResult)}
+    errors = {cid: e for cid, e in outcomes.items() if isinstance(e, LLMJudgeError)}
     if not grades:
-        raise LLMJudgeError(f"All {len(outcomes)} gradings failed; first error: {outcomes[0][2]}")
-    warnings = [
-        EvaluationWarning(
-            code="candidate_unranked",
-            candidate=cid,
-            message=f"Grading candidate '{cid}' failed and it is unranked: {err}",
-        )
-        for cid, res, err in outcomes
-        if res is None
-    ]
-    rows = [(cid, res.overall_score or 0.0, res.overall_score) for cid, res in grades.items()]
-    ranks = _assign_ranks(rows)
-    leaderboard = sorted(
-        (
-            RankedCandidate(
-                candidate=cid,
-                rank=ranks[cid],
-                score=score,
-                mean_overall_score=mean,
-                model=models.get(cid),
-            )
-            for cid, score, mean in rows
-        ),
-        key=lambda r: (r.rank, r.candidate),
-    )
+        first = next(iter(errors.values()))
+        raise LLMJudgeError(f"All {len(outcomes)} gradings failed; first error: {first}")
     return RankingResult(
         strategy="pointwise",
         criteria=[c.name for c in criteria],
-        leaderboard=leaderboard,
+        leaderboard=_leaderboard(
+            [(cid, g.overall_score or 0.0, g.overall_score) for cid, g in grades.items()], models
+        ),
         grades=grades,
-        warnings=warnings,
+        warnings=[
+            EvaluationWarning(
+                code="candidate_unranked",
+                candidate=cid,
+                message=f"Grading candidate '{cid}' failed and it is unranked: {error}",
+            )
+            for cid, error in errors.items()
+        ],
     )

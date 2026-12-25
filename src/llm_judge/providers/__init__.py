@@ -1,8 +1,8 @@
 """LLM provider implementations.
 
 The judge is written against the :class:`~llm_judge.providers.base.LLMProvider`
-protocol, so adding a new backend (OpenAI, Anthropic, a local model, …) is a
-matter of implementing ``complete_json`` and does not touch the judging logic.
+protocol, so a new backend only has to implement ``complete_json`` and be
+registered with :func:`~llm_judge.providers.registry.register_provider`.
 """
 
 from __future__ import annotations

@@ -1,11 +1,17 @@
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import pytest
 
-from llm_judge.exceptions import ConfigurationError, ProviderError
+from llm_judge.config import Settings
+from llm_judge.exceptions import ConfigurationError, ProviderError, ResponseParsingError
+from llm_judge.judge import Judge
+from llm_judge.providers.base import shorten
 from llm_judge.providers.groq_provider import GroqProvider
+
+from .conftest import make_pointwise_payload
 
 
 def _make_provider() -> GroqProvider:
@@ -92,8 +98,6 @@ def test_retired_model_error_is_actionable():
 
 def test_provider_errors_leave_out_account_ids():
     """Groq and OpenAI name the account in rate-limit errors, which a public demo shows."""
-    from llm_judge.providers.base import shorten
-
     message = (
         "Rate limit reached for model openai/gpt-oss-120b in organization "
         "org_01abcdefgh2345jkmnpq service tier on_demand on tokens per minute (TPM). "
@@ -106,3 +110,38 @@ def test_provider_errors_leave_out_account_ids():
     openai = shorten("Rate limit reached in organization org-AbCdEf0123456789 and proj_A1b2C3d4E5")
     assert "AbCdEf0123456789" not in openai and "A1b2C3d4E5" not in openai
     assert shorten("The org_chart field is missing") == "The org_chart field is missing"
+
+
+def test_groq_sdk_retries_are_disabled():
+    provider = GroqProvider(api_key="k", model="m")
+    assert provider._client.max_retries == 0
+
+
+def test_groq_json_mode_rejections_get_a_repair_retry():
+    provider = GroqProvider(api_key="k", model="m")
+    calls = {"n": 0, "always_fail": False}
+
+    class JSONValidateFailed(Exception):
+        status_code = 400
+        body = {"error": {"code": "json_validate_failed", "failed_generation": "{broken"}}
+
+    def create(**kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1 or calls["always_fail"]:
+            raise JSONValidateFailed("Error code: 400 - json_validate_failed")
+        content = json.dumps(make_pointwise_payload(("Helpfulness", 7)))
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
+
+    provider._client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+    )
+    judge = Judge(provider=provider, settings=Settings(_env_file=None, max_retries=0))
+    result = judge.evaluate_pointwise("t", "o")
+    assert result.criteria[0].score == 7 and calls["n"] == 2
+
+    calls["always_fail"] = True
+    with pytest.raises(ResponseParsingError) as exc:
+        Judge(
+            provider=provider, settings=Settings(_env_file=None, max_parse_retries=0)
+        ).evaluate_pointwise("t", "o")
+    assert exc.value.raw_response == "{broken"

@@ -1,4 +1,4 @@
-"""Phase 9 hardening: hostile inputs, secrets hygiene, and concurrency under load."""
+"""Hostile inputs, secrets hygiene, and concurrency under load."""
 
 from __future__ import annotations
 
@@ -10,11 +10,14 @@ import subprocess
 import sys
 import threading
 import time
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from llm_judge.api import create_app
 from llm_judge.api.security import RateLimiter
 from llm_judge.config import Settings
 from llm_judge.csv_safety import safe_cell, safe_rows
@@ -28,6 +31,7 @@ from llm_judge.datasets import (
     write_outcomes,
 )
 from llm_judge.exceptions import ProviderError, ResponseParsingError
+from llm_judge.experiments import ExperimentStore
 from llm_judge.judge import Judge
 from llm_judge.parsing import parse_judge_result
 from llm_judge.providers import CallBudget, GroqProvider, MockProvider, QuotaProvider
@@ -115,8 +119,6 @@ def test_provider_errors_and_logs_never_contain_the_api_key(caplog):
         error.status_code = 500  # type: ignore[attr-defined]
         raise error
 
-    from types import SimpleNamespace
-
     provider._client = SimpleNamespace(
         chat=SimpleNamespace(completions=SimpleNamespace(create=boom))
     )
@@ -130,14 +132,9 @@ def test_provider_errors_and_logs_never_contain_the_api_key(caplog):
 
 def test_api_responses_never_contain_secrets():
     pytest.importorskip("fastapi")
-    import warnings
-
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         from fastapi.testclient import TestClient
-    from llm_judge.api import create_app
-    from llm_judge.experiments import ExperimentStore
-
     settings = Settings(
         _env_file=None,
         provider="mock",

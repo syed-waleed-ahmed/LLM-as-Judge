@@ -5,7 +5,8 @@ from __future__ import annotations
 import streamlit as st
 
 from dashboard import charts
-from dashboard.common import app_settings, chart_theme, end_page, experiment_store
+from dashboard.layout import chart_theme, end_page
+from dashboard.session import app_settings, experiment_store
 from llm_judge.experiments import compare_runs, run_report
 
 settings = app_settings()

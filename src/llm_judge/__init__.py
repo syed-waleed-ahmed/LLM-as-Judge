@@ -1,4 +1,4 @@
-"""llm_judge — a production-grade LLM-as-Judge evaluation framework.
+"""Evaluate LLM outputs with an LLM judge.
 
 Quick start::
 
@@ -15,6 +15,10 @@ Quick start::
 """
 
 from __future__ import annotations
+
+# Single source of truth for the package version (read by setuptools). It comes before the
+# imports because modules of the package import it.
+__version__ = "2.6.2"
 
 from .agents import AgentResult, AgentStep, AgentTrace, ToolSpec
 from .config import Settings, get_settings
@@ -49,10 +53,6 @@ from .models import (
 from .prompts import PROMPT_VERSION
 from .rag import RagResult
 from .reliability import ConsistencyReport, JudgeAgreement
-
-# Single source of truth for the package version (read by setuptools).
-__version__ = "2.6.2"
-
 
 __all__ = [
     "Judge",

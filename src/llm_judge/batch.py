@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from .csv_safety import safe_rows
+from .csv_safety import write_csv
 from .judge import Judge
 from .models import Criterion
 
@@ -207,16 +207,7 @@ def write_results(results: Iterable[BatchRowResult], path: str | Path) -> None:
     suffix = path.suffix.lower()
 
     if suffix == ".csv":
-        rows = [r.to_flat_dict() for r in results]
-        fieldnames: list[str] = []
-        for row in rows:
-            for key in row:
-                if key not in fieldnames:
-                    fieldnames.append(key)
-        with path.open("w", encoding="utf-8", newline="") as fh:
-            writer = csv.DictWriter(fh, fieldnames=fieldnames)
-            writer.writeheader()
-            writer.writerows(safe_rows(rows))
+        write_csv(path, [r.to_flat_dict() for r in results])
     elif suffix in (".jsonl", ".ndjson"):
         with path.open("w", encoding="utf-8") as fh:
             for r in results:

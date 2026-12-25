@@ -4,24 +4,17 @@ from __future__ import annotations
 
 import streamlit as st
 
-from dashboard.common import (
-    app_settings,
+from dashboard.inputs import (
     candidates_from_rows,
     criteria_picker,
-    current_judge,
-    forget_results,
     instructions_input,
     kept,
-    plain,
-    render_pairwise,
-    render_pointwise,
-    render_ranking,
     rows_editor,
-    run_safely,
-    save_result,
-    saved_result,
-    session_settings,
 )
+from dashboard.render import render_pairwise, render_pointwise, render_ranking
+from dashboard.results import forget_results, run_safely, save_result, saved_result
+from dashboard.session import app_settings, current_judge, session_settings, with_demo_caps
+from dashboard.text import plain
 from llm_judge.datasets import load_sample
 from llm_judge.datasets.records import PairwiseRecord, ReferenceRecord
 
@@ -165,7 +158,7 @@ with reference_tab:
         render_pointwise(graded, key="ref", criteria=criteria)
 
 with rank_tab:
-    limit = settings.demo_max_candidates if settings.demo_mode else settings.max_candidates
+    limit = with_demo_caps(settings).max_candidates
     task = st.text_area(
         "Task",
         key=kept("rk:task", "Write a one-line tagline for a privacy-focused note-taking app."),

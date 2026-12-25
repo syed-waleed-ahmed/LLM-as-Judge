@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from llm_judge.cli import _build_parser
+from llm_judge.cli import build_parser
 from llm_judge.config import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,7 +16,7 @@ REFERENCE = (ROOT / "API_REFERENCE.md").read_text(encoding="utf-8")
 
 
 def _commands() -> list[str]:
-    parser = _build_parser()
+    parser = build_parser()
     action = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
     seen: set[int] = set()
     names = []

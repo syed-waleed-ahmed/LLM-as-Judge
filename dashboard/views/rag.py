@@ -4,19 +4,11 @@ from __future__ import annotations
 
 import streamlit as st
 
-from dashboard.common import (
-    app_settings,
-    current_judge,
-    forget_results,
-    kept,
-    plain,
-    render_judge_badge,
-    render_warnings,
-    rows_editor,
-    run_safely,
-    save_result,
-    saved_result,
-)
+from dashboard.inputs import kept, rows_editor
+from dashboard.render import render_judge_badge, render_warnings
+from dashboard.results import forget_results, run_safely, save_result, saved_result
+from dashboard.session import app_settings, current_judge
+from dashboard.text import plain
 from llm_judge.rag import MAX_CONTEXTS
 
 settings = app_settings()

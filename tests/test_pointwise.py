@@ -1,4 +1,4 @@
-"""Pointwise and reference-based grading (Phase 2)."""
+"""Pointwise and reference-based grading."""
 
 from __future__ import annotations
 

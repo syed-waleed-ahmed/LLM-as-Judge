@@ -21,13 +21,9 @@ from dashboard.reload import reload_if_stale
 ROOT = Path(__file__).resolve().parent
 reload_if_stale(ROOT)  # before anything below imports the package
 
-from dashboard.common import (  # noqa: E402
-    keep_inputs,
-    package_version_mismatch,
-    render_readable_accents,
-    render_sidebar,
-    render_sidebar_status,
-)
+from dashboard.inputs import keep_inputs  # noqa: E402
+from dashboard.layout import render_readable_accents, render_sidebar, render_sidebar_status  # noqa: E402
+from dashboard.session import package_version_mismatch  # noqa: E402
 
 st.set_page_config(page_title="LLM-as-Judge", page_icon=":material/balance:", layout="wide")
 

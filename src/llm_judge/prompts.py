@@ -28,7 +28,7 @@ from .models import Criterion
 #: Bumped whenever prompt wording or structure changes.
 PROMPT_VERSION = "2.1"
 
-# Cap how much of a rejected reply is echoed back during a repair retry.
+# How much of the rejection reason a repair prompt repeats.
 _MAX_REPAIR_ERROR_CHARS = 600
 
 
@@ -40,7 +40,8 @@ def new_boundary(*contents: str) -> str:
             return token
 
 
-def _scale_phrase(c: Criterion) -> str:
+def scale_phrase(c: Criterion) -> str:
+    """How the prompts describe a criterion's scale."""
     return f"integer from {c.scale_min} (worst) to {c.scale_max} (best)"
 
 
@@ -72,13 +73,13 @@ def build_system_prompt(
     """
     boundary = boundary or new_boundary()
     criteria_block = "\n".join(
-        f"- {c.name}: {c.description} Scale: {_scale_phrase(c)}." for c in criteria
+        f"- {c.name}: {c.description} Scale: {scale_phrase(c)}." for c in criteria
     )
     schema_entries = ",\n".join(
         "    {\n"
         f'      "criterion": {json.dumps(c.name)},\n'
-        f'      "output_a_score": <{_scale_phrase(c)}>,\n'
-        f'      "output_b_score": <{_scale_phrase(c)}>,\n'
+        f'      "output_a_score": <{scale_phrase(c)}>,\n'
+        f'      "output_b_score": <{scale_phrase(c)}>,\n'
         '      "output_a_explanation": "<why Output A received its score>",\n'
         '      "output_b_explanation": "<why Output B received its score>",\n'
         '      "winner": "<A | B | tie>"\n'
@@ -148,9 +149,8 @@ def build_user_prompt(
 
 def build_repair_prompt(error: str) -> str:
     """Ask the judge to resend a reply that failed parsing or validation."""
-    detail = error if len(error) <= _MAX_REPAIR_ERROR_CHARS else error[:_MAX_REPAIR_ERROR_CHARS]
     return (
-        f"Your previous reply could not be accepted: {detail}\n\n"
+        f"Your previous reply could not be accepted: {error[:_MAX_REPAIR_ERROR_CHARS]}\n\n"
         "Reply again with ONLY one JSON object that follows the required shape exactly, "
         "with one entry for every listed criterion and no other criteria."
     )

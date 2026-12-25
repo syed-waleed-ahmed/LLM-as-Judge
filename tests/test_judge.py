@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from llm_judge.config import Settings
 from llm_judge.exceptions import ProviderError, ValidationError
 from llm_judge.judge import Judge
 from llm_judge.models import Winner
@@ -133,8 +134,6 @@ def test_empty_input_is_rejected(hermetic_settings, single_criterion_payload):
 
 
 def test_oversized_input_is_truncated(single_criterion_payload):
-    from llm_judge.config import Settings
-
     settings = Settings(_env_file=None, groq_api_key="k", max_input_chars=10)
     judge = _judge(FakeProvider(single_criterion_payload), settings)
     # Should not raise; the judge truncates rather than failing.

@@ -10,7 +10,7 @@ import pytest
 from llm_judge.config import Settings
 from llm_judge.exceptions import ConfigurationError, ProviderError
 from llm_judge.judge import Judge
-from llm_judge.providers import FallbackProvider, ProviderHealth, track_fallbacks
+from llm_judge.providers import FallbackEvent, FallbackProvider, ProviderHealth, track_fallbacks
 from llm_judge.providers.fallback import fallback_warnings
 from llm_judge.providers.quota import QuotaExceededError
 from llm_judge.providers.registry import build_provider, fallback_names
@@ -158,8 +158,6 @@ def test_pointwise_and_rag_record_fallbacks():
 
 
 def test_fallback_warnings_group_by_provider_pair():
-    from llm_judge.providers import FallbackEvent
-
     events = [FallbackEvent("a", "b", "e1"), FallbackEvent("a", "b", "e2")]
     [warning] = fallback_warnings(events)
     assert warning.message.startswith("2 judge call(s)") and "(e1)" in warning.message

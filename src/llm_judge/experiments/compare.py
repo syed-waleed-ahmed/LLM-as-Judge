@@ -44,6 +44,8 @@ _MIN_PAIRS = 3  # two rows that move by the same amount would leave an interval 
 
 
 class RowDelta(BaseModel):
+    """One row's metric in both runs."""
+
     row_id: str
     baseline: float
     candidate: float
@@ -53,6 +55,8 @@ class RowDelta(BaseModel):
 
 
 class RunComparison(BaseModel):
+    """What :func:`compare_runs` found."""
+
     baseline_id: str
     candidate_id: str
     kind: str
@@ -138,37 +142,40 @@ def _criteria_means(rows: list[StoredRow], names: list[str]) -> dict[str, float]
 
 
 def _comparability(baseline: RunInfo, candidate: RunInfo) -> list[str]:
-    warnings = []
-    pairs = (
+    """A warning for every difference in how the two runs were judged."""
+
+    def setting(run: RunInfo, name: str) -> object:
+        return run.config.get("settings", {}).get(name)
+
+    pairs: list[tuple[str, object, object]] = [
         ("judge model", baseline.judge_model, candidate.judge_model),
         ("judge provider", baseline.judge_provider, candidate.judge_provider),
         ("prompt version", baseline.prompt_version, candidate.prompt_version),
         ("criteria", baseline.criteria, candidate.criteria),
-        (
-            "criterion definitions (descriptions, scales or weights)",
-            baseline.config.get("criteria"),
-            candidate.config.get("criteria"),
-        ),
-        (
-            "position-bias mitigation",
-            baseline.config.get("settings", {}).get("mitigate_position_bias"),
-            candidate.config.get("settings", {}).get("mitigate_position_bias"),
-        ),
+    ]
+    if baseline.criteria == candidate.criteria:  # else their definitions differ anyway
+        pairs.append(
+            (
+                "criterion definitions (descriptions, scales or weights)",
+                baseline.config.get("criteria"),
+                candidate.config.get("criteria"),
+            )
+        )
+    mitigation = "mitigate_position_bias"
+    pairs += [
+        ("position-bias mitigation", setting(baseline, mitigation), setting(candidate, mitigation)),
         (
             "judge instructions",
             baseline.config.get("instructions"),
             candidate.config.get("instructions"),
         ),
-    )
-    for label, a, b in pairs:
-        if label.startswith("criterion definitions") and baseline.criteria != candidate.criteria:
-            continue  # already reported as a change of criteria
-        if a != b:
-            warnings.append(
-                f"The runs differ in {label} ({_short(a)} vs {_short(b)}); score differences "
-                "may reflect the judging setup rather than the outputs."
-            )
-    return warnings
+    ]
+    return [
+        f"The runs differ in {label} ({_short(a)} vs {_short(b)}); score differences "
+        "may reflect the judging setup rather than the outputs."
+        for label, a, b in pairs
+        if a != b
+    ]
 
 
 def _short(value: object, limit: int = 60) -> str:
@@ -195,39 +202,12 @@ def compare_runs(
     base_rows = {r.row_id: r for r in store.get_rows(baseline.id)}
     cand_rows = {r.row_id: r for r in store.get_rows(candidate.id)}
     shared = [rid for rid in base_rows if rid in cand_rows]
-    mismatched = {rid for rid in shared if base_rows[rid].task_hash != cand_rows[rid].task_hash}
-
-    warnings = _comparability(baseline, candidate)
-    if mismatched:
-        warnings.append(
-            f"{len(mismatched)} row id(s) refer to different tasks in the two runs and were "
-            "excluded."
-        )
-
-    deltas: list[RowDelta] = []
-    flips = 0
-    failed_base = failed_cand = 0
-    for rid in shared:
-        if rid in mismatched:
-            continue
-        b, c = base_rows[rid], cand_rows[rid]
-        failed_base += not b.ok
-        failed_cand += not c.ok
-        mb, mc = _metric(b, kind), _metric(c, kind)
-        if mb is None or mc is None:
-            continue
-        deltas.append(
-            RowDelta(
-                row_id=rid,
-                baseline=round(mb, 4),
-                candidate=round(mc, 4),
-                delta=round(mc - mb, 4),
-                baseline_winner=b.overall_winner,
-                candidate_winner=c.overall_winner,
-            )
-        )
-        if kind == "pairwise" and b.overall_winner != c.overall_winner:
-            flips += 1
+    pairs = [
+        (base_rows[rid], cand_rows[rid])
+        for rid in shared
+        if base_rows[rid].task_hash == cand_rows[rid].task_hash
+    ]
+    deltas = [d for b, c in pairs if (d := _row_delta(b, c, kind)) is not None]
 
     comparison = RunComparison(
         baseline_id=baseline.id,
@@ -235,34 +215,26 @@ def compare_runs(
         kind=kind,
         metric="overall_score_a - overall_score_b" if kind == "pairwise" else "overall_score",
         matched_rows=len(deltas),
-        baseline_only=len(set(base_rows) - set(cand_rows)),
-        candidate_only=len(set(cand_rows) - set(base_rows)),
-        task_mismatches=len(mismatched),
+        baseline_only=len(base_rows) - len(shared),
+        candidate_only=len(cand_rows) - len(shared),
+        task_mismatches=len(shared) - len(pairs),
         min_effect=min_effect,
         verdict="insufficient_data",
-        winner_flips=flips if kind == "pairwise" else None,
-        baseline_failed_rows=failed_base,
-        candidate_failed_rows=failed_cand,
-        warnings=warnings,
+        winner_flips=sum(d.baseline_winner != d.candidate_winner for d in deltas)
+        if kind == "pairwise"
+        else None,
+        baseline_failed_rows=sum(not b.ok for b, _ in pairs),
+        candidate_failed_rows=sum(not c.ok for _, c in pairs),
+        warnings=_comparability(baseline, candidate),
     )
-    # The model copied ``warnings`` on construction, so append to it directly.
-    comparable = len(shared) - len(mismatched)
-    if comparison.baseline_only:
+    comparison.warnings += _coverage_warnings(comparison)
+    if len(deltas) < 0.5 * len(pairs):
         comparison.warnings.append(
-            f"{comparison.baseline_only} baseline row(s) are missing from the candidate run "
-            "(for example an interrupted or sampled run) and were not compared."
-        )
-    if failed_base or failed_cand:
-        comparison.warnings.append(
-            f"{failed_cand} row(s) failed in the candidate run and {failed_base} in the "
-            "baseline; failed rows were excluded from the comparison."
-        )
-    if comparable and len(deltas) < 0.5 * comparable:
-        comparison.warnings.append(
-            f"Only {len(deltas)} of {comparable} matched rows succeeded in both runs, too few "
+            f"Only {len(deltas)} of {len(pairs)} matched rows succeeded in both runs, too few "
             "for a reliable verdict."
         )
         return comparison
+
     if kind != "pairwise":
         names = [n for n in baseline.criteria if n in candidate.criteria]
         # The headline's rows only: a row that failed in one run would otherwise shift
@@ -272,37 +244,82 @@ def compare_runs(
         comparison.criteria_deltas = {
             n: round(after[n] - before[n], 4) for n in names if n in before and n in after
         }
-    if len(deltas) < 2:
-        return comparison
+    if len(deltas) >= 2:
+        _measure_change(comparison, deltas, seed)
+        _list_moved_rows(comparison, deltas, row_threshold)
+    return comparison
 
+
+def _row_delta(baseline: StoredRow, candidate: StoredRow, kind: str) -> RowDelta | None:
+    """The change of one row, or None when either run has no score for it."""
+    before, after = _metric(baseline, kind), _metric(candidate, kind)
+    if before is None or after is None:
+        return None
+    return RowDelta(
+        row_id=baseline.row_id,
+        baseline=round(before, 4),
+        candidate=round(after, 4),
+        delta=round(after - before, 4),
+        baseline_winner=baseline.overall_winner,
+        candidate_winner=candidate.overall_winner,
+    )
+
+
+def _coverage_warnings(c: RunComparison) -> list[str]:
+    """A warning for every reason why rows were left out of the comparison."""
+    warnings = []
+    if c.task_mismatches:
+        warnings.append(
+            f"{c.task_mismatches} row id(s) refer to different tasks in the two runs and were "
+            "excluded."
+        )
+    if c.baseline_only:
+        warnings.append(
+            f"{c.baseline_only} baseline row(s) are missing from the candidate run "
+            "(for example an interrupted or sampled run) and were not compared."
+        )
+    if c.baseline_failed_rows or c.candidate_failed_rows:
+        warnings.append(
+            f"{c.candidate_failed_rows} row(s) failed in the candidate run and "
+            f"{c.baseline_failed_rows} in the baseline; failed rows were excluded from the "
+            "comparison."
+        )
+    return warnings
+
+
+def _measure_change(comparison: RunComparison, deltas: list[RowDelta], seed: int) -> None:
+    """Fill in the mean change, its confidence interval and the verdict."""
     values = [d.delta for d in deltas]
-    low, high, method = confidence_interval(values, seed=seed)
     mean = fmean(values)
+    low, high, method = confidence_interval(values, seed=seed)
     comparison.baseline_mean = round(fmean(d.baseline for d in deltas), 4)
     comparison.candidate_mean = round(fmean(d.candidate for d in deltas), 4)
     comparison.mean_delta = round(mean, 4)
-    comparison.ci_low, comparison.ci_high, comparison.ci_method = (
-        round(low, 4),
-        round(high, 4),
-        method,
-    )
+    comparison.ci_low, comparison.ci_high = round(low, 4), round(high, 4)
+    comparison.ci_method = method
     if len(deltas) < _MIN_PAIRS:
-        comparison.verdict = "insufficient_data"
-    elif high < 0 and abs(mean) >= min_effect:
+        return  # the verdict stays "insufficient_data"
+
+    large_enough = abs(mean) >= comparison.min_effect
+    if high < 0 and large_enough:
         comparison.verdict = "regression"
-    elif low > 0 and abs(mean) >= min_effect:
+    elif low > 0 and large_enough:
         comparison.verdict = "improvement"
     else:
         comparison.verdict = "no_significant_change"
-        if method == "t" and abs(mean) >= min_effect:
+        if method == "t" and large_enough:
             comparison.warnings.append(
                 f"The mean changed by {mean:+.3f}, but {len(deltas)} rows are too few to tell "
                 "that from chance. Look at the rows that moved most, or compare more rows."
             )
 
+
+def _list_moved_rows(
+    comparison: RunComparison, deltas: list[RowDelta], row_threshold: float
+) -> None:
+    """Fill in the rows that moved by at least ``row_threshold``, the largest change first."""
     ordered = sorted(deltas, key=lambda d: d.delta)
-    comparison.regressions = [d for d in ordered if d.delta <= -row_threshold][:_TOP_ROWS]
-    comparison.improvements = [d for d in reversed(ordered) if d.delta >= row_threshold][:_TOP_ROWS]
-    comparison.regressed_rows = sum(1 for d in deltas if d.delta <= -row_threshold)
-    comparison.improved_rows = sum(1 for d in deltas if d.delta >= row_threshold)
-    return comparison
+    worse = [d for d in ordered if d.delta <= -row_threshold]
+    better = [d for d in reversed(ordered) if d.delta >= row_threshold]
+    comparison.regressed_rows, comparison.improved_rows = len(worse), len(better)
+    comparison.regressions, comparison.improvements = worse[:_TOP_ROWS], better[:_TOP_ROWS]

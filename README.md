@@ -774,10 +774,12 @@ by default and never silent:
   the one that answered, and the error;
 - `metadata.judge` keeps naming the configured judge.
 
-Two things never trigger a fallback: an exhausted demo budget, and a reply
+Two things never trigger a fallback: an exhausted call budget, and a reply
 that fails validation (the repair retry handles that). The mock judge can't be
-a fallback, because its scores aren't LLM judgments. Third-party packages can add providers through the
-`llm_judge.providers` entry-point group (see `llm_judge/providers/registry.py`).
+a fallback, because its scores aren't LLM judgments.
+
+Third-party packages can add providers through the `llm_judge.providers`
+entry-point group (see `llm_judge/providers/registry.py`).
 
 Small local models are weaker judges than large hosted ones. Expect noisier
 scores and more repair retries, and prefer a judge from a different model
@@ -835,7 +837,7 @@ src/llm_judge/           # Installable package (src layout)
 │                        #   bundled synthetic samples
 ├─ experiments/          # Run store (SQLite or PostgreSQL), comparison, reports
 ├─ api/                  # FastAPI app: routes, security, job queue (`[api]` extra)
-├─ cli.py                # `llm-judge` command-line interface
+├─ cli/                  # `llm-judge` command-line interface, one module per command group
 ├─ logging_config.py     # Opt-in logging setup
 ├─ py.typed              # PEP 561 marker: ships type information
 └─ providers/            # Pluggable LLM backends
@@ -957,16 +959,10 @@ benchmark samples.
 
 ## Roadmap
 
-Version 2.0.0 completed the planned phases, and 2.1.0 closed the gaps a
-line-by-line review of the plan found: evaluation modes, providers,
-datasets, experiment tracking, the REST API, the dashboard, RAG and agent
-evaluation, security hardening, and documentation. Versions 2.2.0 to 2.4.0
-added a PostgreSQL/Supabase experiment store, live CI checks against Ollama,
-publishing to PyPI, and security hardening driven by CodeQL. Version 2.5.0
-redesigned the dashboard and the documentation site, and 2.6.0 added
-`llm-judge validate`, which measures the judge against human labels. Open items
-are a larger judge validation, more providers and more benchmark samples. See
-[`ROADMAP.md`](ROADMAP.md) for the status of each phase.
+Open items are a larger validation of the judge against human labels, more
+providers and more benchmark samples. [`ROADMAP.md`](ROADMAP.md) describes them,
+with the constraints that new work has to meet; the
+[changelog](CHANGELOG.md) lists what each release added.
 
 ---
 

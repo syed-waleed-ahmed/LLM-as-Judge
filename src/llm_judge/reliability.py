@@ -27,15 +27,18 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, Field
 
+from .criteria import CriteriaInput
 from .exceptions import LLMJudgeError, ValidationError
-from .models import Criterion, JudgeResult, PointwiseResult
+from .experiments import ExperimentError, ExperimentStore, confidence_interval
+from .models import JudgeResult, PointwiseResult
 
 if TYPE_CHECKING:
-    from .experiments import ExperimentStore
     from .judge import Judge
 
 
 class CriterionSpread(BaseModel):
+    """How one criterion's scores vary across samples, per output when judging pairwise."""
+
     mean_a: float | None = None
     std_a: float | None = None
     mean_b: float | None = None
@@ -45,6 +48,8 @@ class CriterionSpread(BaseModel):
 
 
 class ConsistencyReport(BaseModel):
+    """What :func:`measure_consistency` found."""
+
     mode: Literal["pairwise", "pointwise"]
     samples: int
     succeeded: int
@@ -71,7 +76,7 @@ def measure_consistency(
     output_a: str | None = None,
     output_b: str | None = None,
     output: str | None = None,
-    criteria: Sequence[Criterion | str] | Criterion | str = "Helpfulness",
+    criteria: CriteriaInput = "Helpfulness",
     samples: int = 5,
     max_workers: int | None = None,
     seed: int = 0,
@@ -81,8 +86,6 @@ def measure_consistency(
     Give ``output_a`` and ``output_b`` for a pairwise check, or ``output`` for a
     pointwise one.
     """
-    from .experiments import confidence_interval
-
     pairwise = output_a is not None or output_b is not None
     if pairwise and (output_a is None or output_b is None or output is not None):
         raise ValidationError("Give both output_a and output_b, or a single output.")
@@ -92,8 +95,7 @@ def measure_consistency(
         raise ValidationError("samples must be between 2 and 50.")
 
     # Independent samples are the point here, so never reuse cached results.
-    if hasattr(judge, "without_cache"):
-        judge = judge.without_cache()
+    judge = judge.without_cache()
 
     def once(_: int) -> JudgeResult | PointwiseResult | str:
         try:
@@ -126,40 +128,18 @@ def measure_consistency(
         report.notes.append("Fewer than two successful samples; no statistics computed.")
         return report
 
-    values: list[float] = []
-    per_criterion: dict[str, dict[str, list[float]]] = {}
-    for result in results:
-        if isinstance(result, JudgeResult):
-            values.append((result.overall_score_a or 0.0) - (result.overall_score_b or 0.0))
-            for c in result.criteria:
-                bucket = per_criterion.setdefault(c.criterion, {"a": [], "b": []})
-                bucket["a"].append(c.output_a_score)
-                bucket["b"].append(c.output_b_score)
-        else:
-            values.append(result.overall_score or 0.0)
-            for p in result.criteria:
-                per_criterion.setdefault(p.criterion, {"s": []})["s"].append(p.score)
-
     if pairwise:
-        counts = Counter(r.overall_winner.value for r in results if isinstance(r, JudgeResult))
-        modal, hits = counts.most_common(1)[0]
+        verdicts = [r for r in results if isinstance(r, JudgeResult)]
+        values = [(r.overall_score_a or 0.0) - (r.overall_score_b or 0.0) for r in verdicts]
+        counts = Counter(r.overall_winner.value for r in verdicts)
+        report.modal_winner, hits = counts.most_common(1)[0]
         report.winner_counts = dict(counts)
-        report.modal_winner = modal
-        report.agreement_rate = round(hits / len(results), 4)
-        report.criteria = {
-            name: CriterionSpread(
-                mean_a=round(fmean(v["a"]), 3),
-                std_a=round(pstdev(v["a"]), 3),
-                mean_b=round(fmean(v["b"]), 3),
-                std_b=round(pstdev(v["b"]), 3),
-            )
-            for name, v in per_criterion.items()
-        }
+        report.agreement_rate = round(hits / len(verdicts), 4)
+        report.criteria = _pairwise_spreads(verdicts)
     else:
-        report.criteria = {
-            name: CriterionSpread(mean=round(fmean(v["s"]), 3), std=round(pstdev(v["s"]), 3))
-            for name, v in per_criterion.items()
-        }
+        grades = [r for r in results if isinstance(r, PointwiseResult)]
+        values = [r.overall_score or 0.0 for r in grades]
+        report.criteria = _pointwise_spreads(grades)
     low, high, _method = confidence_interval(values, seed=seed)
     report.mean = round(fmean(values), 4)
     report.std = round(pstdev(values), 4)
@@ -167,6 +147,37 @@ def measure_consistency(
     lowest, highest = (-1.0 if pairwise else 0.0), 1.0
     report.ci_low, report.ci_high = round(max(low, lowest), 4), round(min(high, highest), 4)
     return report
+
+
+def _mean_and_std(values: Sequence[float]) -> tuple[float, float]:
+    return round(fmean(values), 3), round(pstdev(values), 3)
+
+
+def _pairwise_spreads(results: Sequence[JudgeResult]) -> dict[str, CriterionSpread]:
+    scores: dict[str, tuple[list[float], list[float]]] = {}
+    for result in results:
+        for c in result.criteria:
+            scores_a, scores_b = scores.setdefault(c.criterion, ([], []))
+            scores_a.append(c.output_a_score)
+            scores_b.append(c.output_b_score)
+    spreads = {}
+    for name, (scores_a, scores_b) in scores.items():
+        mean_a, std_a = _mean_and_std(scores_a)
+        mean_b, std_b = _mean_and_std(scores_b)
+        spreads[name] = CriterionSpread(mean_a=mean_a, std_a=std_a, mean_b=mean_b, std_b=std_b)
+    return spreads
+
+
+def _pointwise_spreads(results: Sequence[PointwiseResult]) -> dict[str, CriterionSpread]:
+    scores: dict[str, list[float]] = {}
+    for result in results:
+        for c in result.criteria:
+            scores.setdefault(c.criterion, []).append(c.score)
+    spreads = {}
+    for name, values in scores.items():
+        mean, std = _mean_and_std(values)
+        spreads[name] = CriterionSpread(mean=mean, std=std)
+    return spreads
 
 
 # --- agreement statistics -------------------------------------------------------------------
@@ -215,6 +226,8 @@ def spearman(xs: Sequence[float], ys: Sequence[float]) -> float | None:
 
 
 class JudgeAgreement(BaseModel):
+    """What :func:`judge_agreement` found: the pairwise or the graded figures are filled in."""
+
     run_a: str
     run_b: str
     kind: str
@@ -232,8 +245,6 @@ class JudgeAgreement(BaseModel):
 
 def judge_agreement(store: ExperimentStore, run_a: str, run_b: str) -> JudgeAgreement:
     """How closely two runs over the same rows agree (e.g. two different judges)."""
-    from .experiments import ExperimentError
-
     a, b = store.require_run(run_a), store.require_run(run_b)
     if a.kind != b.kind:
         raise ExperimentError(f"Can't compare a {a.kind} run with a {b.kind} run.")

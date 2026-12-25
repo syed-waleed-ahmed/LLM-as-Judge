@@ -6,16 +6,13 @@ import json
 
 import pytest
 
-import llm_judge.config as config_module
+import llm_judge.providers.mock_provider as mock_module
 from llm_judge.cli import main
-from llm_judge.config import Settings
+from llm_judge.datasets import DatasetRunner
+from llm_judge.exceptions import ProviderError
+from llm_judge.providers.quota import QuotaExceededError
 
-
-@pytest.fixture(autouse=True)
-def mock_settings(monkeypatch):
-    monkeypatch.setattr(
-        config_module, "get_settings", lambda: Settings(_env_file=None, provider="mock")
-    )
+pytestmark = pytest.mark.usefixtures("mock_settings")
 
 
 def _export(tmp_path, name: str):
@@ -36,9 +33,6 @@ def test_batch_runs_a_reference_dataset_and_cleans_up_its_checkpoint(tmp_path, c
 
 
 def test_batch_keeps_the_checkpoint_on_failure_and_resumes(tmp_path, capsys, monkeypatch):
-    import llm_judge.providers.mock_provider as mock_module
-    from llm_judge.exceptions import ProviderError
-
     data = _export(tmp_path, "summarization")
     out = tmp_path / "out.jsonl"
     original = mock_module.MockProvider.complete_json
@@ -185,9 +179,6 @@ def test_json_output_stays_valid_when_rows_are_skipped(command, tmp_path, capsys
 
 @pytest.mark.parametrize("command", ["batch", "validate"])
 def test_a_spent_call_budget_is_named_when_a_run_stops(command, tmp_path, capsys, monkeypatch):
-    import llm_judge.providers.mock_provider as mock_module
-    from llm_judge.providers.quota import QuotaExceededError
-
     def spent(self, messages):
         raise QuotaExceededError("The daily budget of 5 calls is used up.")
 
@@ -203,9 +194,6 @@ def test_a_spent_call_budget_is_named_when_a_run_stops(command, tmp_path, capsys
 @pytest.fixture
 def two_calls_left(monkeypatch):
     """The provider answers two calls. Then its daily quota is used up."""
-    import llm_judge.providers.mock_provider as mock_module
-    from llm_judge.providers.quota import QuotaExceededError
-
     original, calls = mock_module.MockProvider.complete_json, iter(range(2))
 
     def limited(self, messages):
@@ -242,8 +230,6 @@ def test_a_stopped_batch_without_a_checkpoint_does_not_offer_to_resume(
 
 
 def test_an_interrupted_benchmark_says_what_its_numbers_cover(capsys, monkeypatch):
-    from llm_judge.datasets import DatasetRunner
-
     original = DatasetRunner.run
 
     def interrupted(self, records):  # as after Ctrl+C: there is no reason to name
@@ -259,9 +245,6 @@ def test_an_interrupted_benchmark_says_what_its_numbers_cover(capsys, monkeypatc
 
 
 def test_benchmark_exits_1_when_rows_failed(capsys, monkeypatch):
-    import llm_judge.providers.mock_provider as mock_module
-    from llm_judge.exceptions import ProviderError
-
     def down(self, messages):
         raise ProviderError("down", retryable=False)
 
@@ -289,3 +272,29 @@ def test_max_calls_must_be_positive(tmp_path, capsys):
     with pytest.raises(SystemExit):
         main(argv)
     assert "at least 1" in capsys.readouterr().err
+
+
+def test_unsupported_output_is_rejected_before_any_evaluation(tmp_path, capsys, monkeypatch):
+    def never(*args, **kwargs):
+        raise AssertionError("no evaluation should run")
+
+    monkeypatch.setattr(mock_module.MockProvider, "complete_json", never)
+    data = tmp_path / "qa.jsonl"
+    main(["datasets", "export", "general_qa", "--output", str(data)])
+    assert main(["batch", "--input", str(data), "--output", str(tmp_path / "r.txt")]) == 2
+    assert "unsupported output format" in capsys.readouterr().err
+    assert main(["benchmark", "safety", "--output", str(tmp_path / "r.txt")]) == 2
+
+
+def test_batch_json_output_is_pure_json(tmp_path, capsys):
+    data = tmp_path / "qa.jsonl"
+    main(["datasets", "export", "general_qa", "--output", str(data)])
+    capsys.readouterr()
+    out = tmp_path / "r.csv"
+    assert (
+        main(["batch", "--input", str(data), "--output", str(out), "--json", "--experiment", "x"])
+        == 0
+    )
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["total"] == 6  # the whole of stdout parses
+    assert "Recorded run" in captured.err and "Evaluating" in captured.err

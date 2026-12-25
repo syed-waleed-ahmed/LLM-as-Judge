@@ -25,6 +25,7 @@ from llm_judge.config import Settings
 from llm_judge.judge import Judge
 from llm_judge.providers import OllamaProvider, OpenAICompatibleProvider
 from llm_judge.providers.embeddings import (
+    EmbeddingProvider,
     OllamaEmbeddings,
     OpenAICompatibleEmbeddings,
     cosine_similarity,
@@ -93,8 +94,8 @@ def pointwise() -> str:
     return f"overall {graded.overall_score:.2f}"
 
 
-def embeddings() -> str:
-    close, related, unrelated = embedder.embed(
+def _paraphrase_scores_higher(backend: EmbeddingProvider) -> str:
+    close, related, unrelated = backend.embed(
         [
             "The cat sat on the mat.",
             "A cat was sitting on the rug.",
@@ -105,6 +106,10 @@ def embeddings() -> str:
     far = cosine_similarity(close, unrelated)
     assert near > far, f"paraphrase {near:.3f} should beat unrelated {far:.3f}"
     return f"paraphrase {near:.3f} > unrelated {far:.3f} ({len(close)} dims)"
+
+
+def embeddings() -> str:
+    return _paraphrase_scores_higher(embedder)
 
 
 def reference_with_semantic_similarity() -> str:
@@ -132,18 +137,9 @@ def openai_compatible_judgment() -> str:
 
 
 def openai_compatible_embeddings() -> str:
-    compatible = OpenAICompatibleEmbeddings(f"{BASE}/v1", EMBED_MODEL, timeout=300)
-    close, related, unrelated = compatible.embed(
-        [
-            "The cat sat on the mat.",
-            "A cat was sitting on the rug.",
-            "Quarterly revenue grew by twelve percent.",
-        ]
+    return _paraphrase_scores_higher(
+        OpenAICompatibleEmbeddings(f"{BASE}/v1", EMBED_MODEL, timeout=300)
     )
-    near = cosine_similarity(close, related)
-    far = cosine_similarity(close, unrelated)
-    assert near > far, f"paraphrase {near:.3f} should beat unrelated {far:.3f}"
-    return f"paraphrase {near:.3f} > unrelated {far:.3f}"
 
 
 print(f"Ollama at {BASE}: judge {JUDGE_MODEL}, embeddings {EMBED_MODEL}", flush=True)

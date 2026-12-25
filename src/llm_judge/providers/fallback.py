@@ -14,7 +14,7 @@ Fallback events are collected per evaluation through a context variable, so
 concurrent evaluations (batch rows, ranking matches) each see only their own.
 The judge's own worker threads copy the context explicitly.
 
-Two kinds of failure never trigger a fallback: an exhausted demo budget
+Two kinds of failure never trigger a fallback: a used-up call budget
 (:class:`~llm_judge.providers.quota.QuotaExceededError`), which is a policy
 limit rather than an outage, and replies that fail parsing, which the judge's
 repair retry handles. The mock judge can't be a fallback, because its scores
@@ -31,7 +31,7 @@ from dataclasses import asdict, dataclass
 
 from ..exceptions import ConfigurationError, ProviderError
 from ..models import EvaluationWarning
-from .base import ChatMessage, LLMProvider, ProviderHealth
+from .base import ChatMessage, LLMProvider, ProviderHealth, provider_name
 from .quota import QuotaExceededError
 
 logger = logging.getLogger(__name__)
@@ -55,8 +55,7 @@ class FallbackEvent:
 
 def label(provider: LLMProvider) -> str:
     """``"name · model"`` for messages and metadata."""
-    name = getattr(provider, "name", None) or type(provider).__name__
-    return f"{name} · {provider.model}"
+    return f"{provider_name(provider)} · {provider.model}"
 
 
 @contextmanager
@@ -100,7 +99,7 @@ class FallbackProvider:
         self.primary = primary
         self.fallbacks = list(fallbacks)
         # Metadata always names the configured judge; fallbacks are reported separately.
-        self.name = getattr(primary, "name", None) or type(primary).__name__
+        self.name = provider_name(primary)
         self.model = primary.model
         self.usage = getattr(primary, "usage", None)
 

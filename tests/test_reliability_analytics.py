@@ -1,4 +1,4 @@
-"""Judge consistency and inter-judge agreement (Phase 8)."""
+"""Judge consistency and inter-judge agreement."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from llm_judge.judge import Judge
 from llm_judge.providers import MockProvider
 from llm_judge.reliability import cohen_kappa, judge_agreement, measure_consistency, spearman
 
-from .conftest import FnProvider, make_entry, make_payload
+from .conftest import FnProvider, make_entry, make_payload, make_pointwise_payload
 
 
 def _settings(**overrides) -> Settings:
@@ -139,3 +139,15 @@ def test_judge_agreement_between_stored_runs():
 
     with pytest.raises(ExperimentError, match="Can't compare"):
         judge_agreement(store, a, g1)
+
+
+def test_the_interval_of_a_score_stays_on_the_scale():
+    """Three samples say little, but a mean score above 1 or below 0 is impossible."""
+    scores = iter([10, 10, 2])
+    judge = Judge(
+        provider=FnProvider(lambda _m: make_pointwise_payload(("Helpfulness", next(scores)))),
+        settings=Settings(_env_file=None, max_retries=0),
+    )
+    report = measure_consistency(judge, "t", output="o", samples=3, max_workers=1)
+    assert report.succeeded == 3
+    assert (report.ci_low, report.ci_high) == (0, 1)

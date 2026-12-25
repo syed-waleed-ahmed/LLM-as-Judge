@@ -10,18 +10,12 @@ from __future__ import annotations
 
 import logging
 import sys
-from typing import TYPE_CHECKING, TextIO
+from typing import TextIO
 
 _CONFIGURED = False
 
 
-if TYPE_CHECKING:
-    _Handler = logging.StreamHandler[TextIO]
-else:  # StreamHandler isn't subscriptable at runtime before Python 3.11
-    _Handler = logging.StreamHandler
-
-
-class _StderrHandler(_Handler):
+class _StderrHandler(logging.StreamHandler[TextIO]):
     """Writes to whatever ``sys.stderr`` is at the time of each record.
 
     A plain ``StreamHandler`` keeps the stream it was created with. If that

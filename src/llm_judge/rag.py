@@ -29,10 +29,10 @@ from pydantic import ValidationError as PydanticValidationError
 
 from .diagnostics import injection_warnings
 from .exceptions import ResponseParsingError, ValidationError
-from .models import RESULT_SCHEMA_VERSION, EvaluationWarning
+from .models import RESULT_SCHEMA_VERSION, EvaluationWarning, JudgeText
 from .parsing import extract_json_object
 from .prompts import PROMPT_VERSION, new_boundary
-from .providers.base import ChatMessage
+from .providers.base import ChatMessage, judge_identity
 from .providers.fallback import fallback_warnings, track_fallbacks
 
 if TYPE_CHECKING:
@@ -43,38 +43,36 @@ _MAX_CLAIMS = 30
 
 
 class ClaimVerdict(BaseModel):
+    """An atomic claim of the answer and the contexts that support it."""
+
     claim: str
     supported: bool
     context_ids: list[int] = Field(default_factory=list)
 
 
 class ContextVerdict(BaseModel):
+    """Whether one retrieved context helps to answer the question."""
+
     context_id: int
     relevant: bool
-    reason: str = ""
-
-    @field_validator("reason", mode="before")
-    @classmethod
-    def _none_to_empty(cls, value: object) -> object:
-        return "" if value is None else value
+    reason: JudgeText = ""
 
 
 class StatementVerdict(BaseModel):
+    """A statement of the reference answer and whether the contexts contain it."""
+
     statement: str
     supported_by_context: bool
 
 
 class _Relevance(BaseModel):
     score: float = Field(allow_inf_nan=False)
-    explanation: str = ""
-
-    @field_validator("explanation", mode="before")
-    @classmethod
-    def _none_to_empty(cls, value: object) -> object:
-        return "" if value is None else value
+    explanation: JudgeText = ""
 
 
 class _RawRag(BaseModel):
+    """The JSON contract the RAG judge must satisfy."""
+
     claims: list[ClaimVerdict] = Field(default_factory=list)
     contexts: list[ContextVerdict]
     answer_relevance: _Relevance
@@ -114,6 +112,7 @@ def average_precision(relevance: Sequence[bool]) -> float:
 
 
 def build_rag_system_prompt(n_contexts: int, *, boundary: str, with_reference: bool) -> str:
+    """System prompt for one RAG evaluation (optionally with a reference answer)."""
     reference_task = (
         "4. Break the REFERENCE answer into its atomic statements. For each, decide whether "
         "the CONTEXTS contain that information.\n"
@@ -162,6 +161,7 @@ def build_rag_system_prompt(n_contexts: int, *, boundary: str, with_reference: b
 def build_rag_user_prompt(
     question: str, contexts: Sequence[str], answer: str, reference: str | None, *, boundary: str
 ) -> str:
+    """User message with the question, the numbered contexts, the answer and the reference."""
     parts = [f"<<<QUESTION {boundary}>>>\n{question.strip()}\n<<<END QUESTION {boundary}>>>"]
     for i, context in enumerate(contexts, start=1):
         parts.append(
@@ -208,8 +208,6 @@ def run_rag(
     reference: str | None = None,
 ) -> RagResult:
     """Evaluate a RAG answer; see :meth:`Judge.evaluate_rag`."""
-    from .judge import provider_name
-
     if isinstance(contexts, str) or not contexts:
         raise ValidationError("Provide at least one retrieved context (a list of strings).")
     if len(contexts) > MAX_CONTEXTS:
@@ -242,6 +240,25 @@ def run_rag(
     latency = round(time.perf_counter() - started, 3)
     warnings.extend(fallback_warnings(fallbacks))
 
+    metadata: dict[str, object] = {
+        "judge": judge_identity(judge.provider),
+        "prompt_version": PROMPT_VERSION,
+        "contexts": len(ctx),
+        "latency_seconds": latency,
+    }
+    if fallbacks:
+        metadata["fallback"] = [event.as_dict() for event in fallbacks]
+    return _result(raw, warnings, metadata, with_reference=reference is not None)
+
+
+def _result(
+    raw: _RawRag,
+    warnings: list[EvaluationWarning],
+    metadata: dict[str, object],
+    *,
+    with_reference: bool,
+) -> RagResult:
+    """Compute the metrics from the judge's verdicts."""
     relevance = raw.answer_relevance.score
     if not 1 <= relevance <= 10:
         warnings.append(
@@ -252,50 +269,45 @@ def run_rag(
         )
         relevance = max(1.0, min(10.0, relevance))
 
-    supported = [c for c in raw.claims if c.supported]
-    faithfulness = len(supported) / len(raw.claims) if raw.claims else None
-    if faithfulness is None:
+    unsupported = [c.claim for c in raw.claims if not c.supported]
+    if not raw.claims:
         warnings.append(
             EvaluationWarning(
                 code="no_claims",
                 message="The judge found no factual claims in the answer to check.",
             )
         )
-    elif faithfulness < 1:
+    elif unsupported:
         warnings.append(
             EvaluationWarning(
                 code="ungrounded_claims",
                 candidate="answer",
                 message=(
-                    f"{len(raw.claims) - len(supported)} of {len(raw.claims)} claim(s) are not "
+                    f"{len(unsupported)} of {len(raw.claims)} claim(s) are not "
                     "supported by the retrieved contexts (possible hallucination)."
                 ),
             )
         )
-    recall = None
-    if reference is not None and raw.reference_statements:
-        covered = sum(1 for s in raw.reference_statements if s.supported_by_context)
-        recall = covered / len(raw.reference_statements)
-
+    # Without a reference this list has no meaning; never surface stray values.
+    statements = raw.reference_statements if with_reference else []
     return RagResult(
-        faithfulness=None if faithfulness is None else round(faithfulness, 4),
+        faithfulness=_share([c.supported for c in raw.claims]),
         answer_relevance=round((relevance - 1) / 9, 4),
         answer_relevance_explanation=raw.answer_relevance.explanation,
         context_precision=round(average_precision([c.relevant for c in raw.contexts]), 4),
-        context_recall=None if recall is None else round(recall, 4),
+        context_recall=_share([s.supported_by_context for s in statements]),
         claims=raw.claims,
         contexts=raw.contexts,
-        reference_statements=raw.reference_statements if reference is not None else [],
-        unsupported_claims=[c.claim for c in raw.claims if not c.supported],
+        reference_statements=statements,
+        unsupported_claims=unsupported,
         warnings=warnings,
-        metadata={
-            "judge": {"provider": provider_name(judge.provider), "model": judge.provider.model},
-            "prompt_version": PROMPT_VERSION,
-            "contexts": len(ctx),
-            "latency_seconds": latency,
-            **({"fallback": [e.as_dict() for e in fallbacks]} if fallbacks else {}),
-        },
+        metadata=metadata,
     )
+
+
+def _share(verdicts: Sequence[bool]) -> float | None:
+    """The share of true verdicts, or None when there is nothing to count."""
+    return round(sum(verdicts) / len(verdicts), 4) if verdicts else None
 
 
 __all__ = [

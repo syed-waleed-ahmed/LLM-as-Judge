@@ -163,3 +163,13 @@ def test_tokens_of_other_scripts_are_the_same_as_before(text):
 def test_the_length_of_other_text_is_still_counted_in_words(short, ratio):
     warning = verbosity_warning("one-word " * 10, short, Winner.A, ratio_threshold=2.0)
     assert warning is not None and f"is {ratio} longer" in warning.message
+
+
+def test_different_hindi_words_are_different():
+    assert not exact_match("दिन", "दान")
+    assert tokenize("यह दिन है") == ["यह", "दिन", "है"]
+
+
+def test_an_accent_counts_the_same_however_it_is_stored():
+    assert exact_match("caf\u00e9", "cafe\u0301")
+    assert tokenize("Cafe\u0301 ❤️ ok") == ["caf\u00e9", "ok"]

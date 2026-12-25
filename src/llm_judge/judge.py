@@ -35,13 +35,15 @@ import threading
 import time
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from typing import TYPE_CHECKING, Any, Concatenate, Literal, ParamSpec, TypeVar
+from typing import Any, Concatenate, ParamSpec, TypeVar
 
 from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
+from . import __version__
+from .agents import AgentResult, AgentTrace, run_agent_evaluation
 from .cache import ResultCache, cache_key, shared_cache
 from .config import Settings, get_settings
-from .criteria import DEFAULT_REFERENCE_CRITERIA, resolve_criterion
+from .criteria import DEFAULT_REFERENCE_CRITERIA, CriteriaInput, resolve_criterion
 from .diagnostics import injection_warnings, self_preference_warnings, verbosity_warning
 from .exceptions import ProviderError, ResponseParsingError, ValidationError
 from .models import (
@@ -54,6 +56,7 @@ from .models import (
     Winner,
 )
 from .parsing import parse_judge_result
+from .pointwise import run_pointwise
 from .prompts import (
     PROMPT_VERSION,
     build_repair_prompt,
@@ -61,23 +64,20 @@ from .prompts import (
     build_user_prompt,
     new_boundary,
 )
-from .providers.base import ChatMessage, LLMProvider
+from .providers import registry
+from .providers.base import ChatMessage, LLMProvider, judge_identity, provider_name
 from .providers.embeddings import EmbeddingProvider, build_embedder
 from .providers.fallback import fallback_warnings, track_fallbacks
 from .providers.quota import QuotaExceededError
+from .rag import RagResult, run_rag
+from .ranking import Strategy, run_ranking
 from .scoring import criterion_key, decide_winner, match_criteria, weighted_mean
-
-if TYPE_CHECKING:
-    from .agents import AgentResult, AgentTrace
-    from .rag import RagResult
 
 logger = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
 _P = ParamSpec("_P")
 _R = TypeVar("_R")
-
-CriteriaInput = Sequence[Criterion | str] | Criterion | str
 
 # How much of a rejected reply is echoed back to the judge in a repair retry.
 _MAX_ECHO_CHARS = 4_000
@@ -148,12 +148,6 @@ def _is_retryable(exc: BaseException) -> bool:
     return isinstance(exc, ProviderError) and exc.retryable
 
 
-def provider_name(provider: LLMProvider) -> str:
-    """Return a provider's short name (its ``name`` attribute, else its class name)."""
-    name = getattr(provider, "name", None)
-    return name if isinstance(name, str) and name else type(provider).__name__
-
-
 def _async_method(
     method: Callable[Concatenate[Judge, _P], _R],
 ) -> Callable[Concatenate[Judge, _P], Coroutine[Any, Any, _R]]:
@@ -204,9 +198,7 @@ class Judge:
 
     @staticmethod
     def _build_default_provider(settings: Settings) -> LLMProvider:
-        from .providers.registry import build_provider
-
-        return build_provider(settings)
+        return registry.build_provider(settings)
 
     # -- public API ---------------------------------------------------------
 
@@ -298,15 +290,16 @@ class Judge:
         )
         if verbosity:
             warnings.append(verbosity)
-        judge_model = self.provider.model
         warnings.extend(
-            self_preference_warnings(judge_model, {"A": candidate_a_model, "B": candidate_b_model})
+            self_preference_warnings(
+                self.provider.model, {"A": candidate_a_model, "B": candidate_b_model}
+            )
         )
 
         metadata: dict[str, object] = {
-            # "model" is kept for backwards compatibility with v1.0 consumers.
-            "model": judge_model,
-            "judge": {"provider": provider_name(self.provider), "model": judge_model},
+            # Same value as judge.model, for readers of the 1.0 result schema.
+            "model": self.provider.model,
+            "judge": judge_identity(self.provider),
             "candidates": {"A": {"model": candidate_a_model}, "B": {"model": candidate_b_model}},
             "prompt_version": PROMPT_VERSION,
             "position_bias_mitigated": self.settings.mitigate_position_bias,
@@ -337,8 +330,6 @@ class Judge:
         to reference-oriented criteria. ``instructions`` is optional judge
         guidance, as in :meth:`evaluate`.
         """
-        from .pointwise import run_pointwise
-
         key = self._cache_key(
             "pointwise",
             criteria,
@@ -395,7 +386,7 @@ class Judge:
         candidates: Mapping[str, str] | Sequence[str],
         criteria: CriteriaInput = "Helpfulness",
         *,
-        strategy: Literal["round_robin", "pointwise"] = "round_robin",
+        strategy: Strategy = "round_robin",
         candidate_models: Mapping[str, str | None] | None = None,
         max_workers: int | None = None,
         instructions: str | None = None,
@@ -406,8 +397,6 @@ class Judge:
         "1", "2", ...). ``"round_robin"`` compares every pair head to head.
         ``"pointwise"`` grades each candidate independently, which is cheaper.
         """
-        from .ranking import run_ranking
-
         return run_ranking(
             self,
             task_description,
@@ -432,8 +421,6 @@ class Judge:
         ``contexts`` are the retrieved passages in rank order. With ``reference``,
         context recall is computed too. See :mod:`llm_judge.rag`.
         """
-        from .rag import run_rag
-
         return run_rag(self, question, contexts, answer, reference=reference)
 
     def evaluate_agent(
@@ -447,8 +434,6 @@ class Judge:
 
         See :mod:`llm_judge.agents` for the trace format.
         """
-        from .agents import run_agent_evaluation
-
         items: list[Criterion | str] | None = None
         if criteria is not None:
             items = [criteria] if isinstance(criteria, (str, Criterion)) else list(criteria)
@@ -471,8 +456,6 @@ class Judge:
         """The cache key for an evaluation, or None when caching doesn't apply."""
         if self.cache is None or self.settings.temperature != 0:
             return None
-        from . import __version__  # lazy: the package imports this module first
-
         s = self.settings
         return cache_key(
             kind,
@@ -531,19 +514,9 @@ class Judge:
 
     def validate_text(self, field: str, value: str, warnings: list[EvaluationWarning]) -> str:
         """Reject empty text and truncate oversized text (recording a warning)."""
-        if value is None or not isinstance(value, str) or not value.strip():
+        if not isinstance(value, str) or not value.strip():
             raise ValidationError(f"'{field}' must be a non-empty string.")
-        limit = self.settings.max_input_chars
-        if len(value) > limit:
-            logger.warning("Truncating '%s' from %d to %d chars.", field, len(value), limit)
-            warnings.append(
-                EvaluationWarning(
-                    code="input_truncated",
-                    message=f"'{field}' was truncated from {len(value)} to {limit} characters.",
-                )
-            )
-            return value[:limit]
-        return value
+        return _truncate(field, value, self.settings.max_input_chars, warnings)
 
     def validate_instructions(
         self, instructions: str | None, warnings: list[EvaluationWarning]
@@ -557,18 +530,7 @@ class Judge:
         if not instructions:
             return None
         limit = self.settings.max_instructions_chars
-        if len(instructions) > limit:
-            warnings.append(
-                EvaluationWarning(
-                    code="input_truncated",
-                    message=(
-                        f"'instructions' was truncated from {len(instructions)} to "
-                        f"{limit} characters."
-                    ),
-                )
-            )
-            instructions = instructions[:limit]
-        return instructions
+        return _truncate("instructions", instructions, limit, warnings)
 
     def complete_and_parse(self, messages: list[ChatMessage], parse: Callable[[str], _T]) -> _T:
         """Call the provider and parse the reply, with repair retries.
@@ -613,32 +575,19 @@ class Judge:
         instructions: str | None = None,
     ) -> tuple[JudgeResult, JudgeResult]:
         """Judge (A, B) and (B, A). Returns the raw results of both orderings."""
+        original = functools.partial(
+            self._evaluate_once, task, output_a, output_b, criteria, instructions
+        )
+        swapped = functools.partial(
+            self._evaluate_once, task, output_b, output_a, criteria, instructions
+        )
         if not self.settings.parallel_bias_runs:
-            return (
-                self._evaluate_once(task, output_a, output_b, criteria, instructions),
-                self._evaluate_once(task, output_b, output_a, criteria, instructions),
-            )
+            return original(), swapped()
         # Each worker runs in a copy of this context, so per-evaluation state
         # (such as the fallback log) is shared with the calling thread.
         with ThreadPoolExecutor(max_workers=2, thread_name_prefix="llm-judge-swap") as pool:
-            first = pool.submit(
-                contextvars.copy_context().run,
-                self._evaluate_once,
-                task,
-                output_a,
-                output_b,
-                criteria,
-                instructions,
-            )
-            second = pool.submit(
-                contextvars.copy_context().run,
-                self._evaluate_once,
-                task,
-                output_b,
-                output_a,
-                criteria,
-                instructions,
-            )
+            first = pool.submit(contextvars.copy_context().run, original)
+            second = pool.submit(contextvars.copy_context().run, swapped)
             return first.result(), second.result()
 
     def _evaluate_once(
@@ -666,8 +615,7 @@ class Judge:
 
     def _call_with_retries(self, messages: list[ChatMessage]) -> str:
         """Call the provider, retrying only on retryable :class:`ProviderError`s."""
-
-        @retry(
+        call = retry(
             reraise=True,
             retry=retry_if_exception(_is_retryable),
             stop=stop_after_attempt(self.settings.max_retries + 1),
@@ -679,25 +627,26 @@ class Judge:
                 state.next_action.sleep if state.next_action else 0.0,
                 state.outcome.exception() if state.outcome else "unknown",
             ),
-        )
-        def _do_call() -> str:
-            self._cooldown.wait()
-            try:
-                return self.provider.complete_json(messages)
-            except ProviderError as exc:
-                if exc.retryable and exc.retry_after:
-                    if exc.retry_after > MAX_RETRY_WAIT_SECONDS * max(1, self.settings.max_retries):
-                        # Longer than every retry together: a spent daily quota, not a
-                        # burst limit. Retrying would only burn time, row after row.
-                        raise QuotaExceededError(
-                            "The provider asked to wait "
-                            f"{_duration(exc.retry_after)} before the next request, so its "
-                            f"quota is probably used up. Try again later. ({exc})"
-                        ) from exc
-                    self._cooldown.extend(exc.retry_after)
-                raise
+        )(self._call_provider)
+        return call(messages)
 
-        return _do_call()
+    def _call_provider(self, messages: list[ChatMessage]) -> str:
+        """Call the provider once, honouring and recording its requests to wait."""
+        self._cooldown.wait()
+        try:
+            return self.provider.complete_json(messages)
+        except ProviderError as exc:
+            if exc.retryable and exc.retry_after:
+                if exc.retry_after > MAX_RETRY_WAIT_SECONDS * max(1, self.settings.max_retries):
+                    # Longer than every retry together: a spent daily quota, not a
+                    # burst limit. Retrying would only burn time, row after row.
+                    raise QuotaExceededError(
+                        "The provider asked to wait "
+                        f"{_duration(exc.retry_after)} before the next request, so its "
+                        f"quota is probably used up. Try again later. ({exc})"
+                    ) from exc
+                self._cooldown.extend(exc.retry_after)
+            raise
 
     def _winner(self, norm_a: float, norm_b: float) -> Winner:
         return decide_winner(norm_a, norm_b, self.settings.tie_margin)
@@ -821,6 +770,19 @@ class Judge:
             overall_score_a=round(overall_a, 4),
             overall_score_b=round(overall_b, 4),
         )
+
+
+def _truncate(field: str, value: str, limit: int, warnings: list[EvaluationWarning]) -> str:
+    if len(value) <= limit:
+        return value
+    logger.warning("Truncating '%s' from %d to %d chars.", field, len(value), limit)
+    warnings.append(
+        EvaluationWarning(
+            code="input_truncated",
+            message=f"'{field}' was truncated from {len(value)} to {limit} characters.",
+        )
+    )
+    return value[:limit]
 
 
 def _run_summary(result: JudgeResult) -> dict[str, object]:

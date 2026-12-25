@@ -6,6 +6,21 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- The dashboard's Analytics page draws the criterion means of pairwise runs. Its chart per
+  criterion was empty, because it looked for the scores under the wrong names.
+- Markdown reports name the columns of the per-criterion table "Output A" and "Output B", as in
+  the table above it, instead of "A" and "B".
+- Agent evaluation no longer reports `trace_truncated` for a complete trace whose own text says
+  "later step(s) omitted".
+- A text file that isn't UTF-8 or can't be opened ends the CLI with a short error and exit code 2,
+  not with a traceback.
+- An experiment database that can't be opened, or is another kind of file, raises
+  `ExperimentError` with its location instead of an error from `sqlite3`.
+- When a dataset has both a column and the same name with spaces around it, the padded one is
+  listed as ignored. It was dropped without a word when it came first.
+
 ## [2.6.2] - 2026-12-25
 
 ### Fixed

@@ -1,10 +1,7 @@
-# Normalise line endings: store text as LF in the repo, regardless of OS.
+# Text files have LF in the repository and on every platform.
 * text=auto eol=lf
 
-# Explicitly treat common binary types as binary.
-*.png binary
+# Never converted or shown as text.
 *.jpg binary
-*.jpeg binary
-*.gif binary
-*.ico binary
-*.pdf binary
+*.png binary
+*.woff2 binary

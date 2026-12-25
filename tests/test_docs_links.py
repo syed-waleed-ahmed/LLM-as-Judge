@@ -31,7 +31,7 @@ hook = _load_hook()
         ("DEPLOYMENT.md", SITE + "project/deployment/"),
         ("DEPLOYMENT.md#3-rest-api", SITE + "project/deployment/#3-rest-api"),
         ("../../ROADMAP.md", SITE + "project/roadmap/"),
-        ("docs/design/phase-0-audit.md", SITE + "design/phase-0-audit/"),
+        ("docs/guide/providers.md", SITE + "guide/providers/"),
         ("README.md", SITE),
         ("README.md#installation", f"{GITHUB}/blob/main/README.md#installation"),
         (".env.example", f"{GITHUB}/blob/main/.env.example"),

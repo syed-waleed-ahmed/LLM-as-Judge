@@ -150,7 +150,7 @@ def test_invalid_weights_exit_with_an_error(patched_judge, weights):
 
 
 def test_summary_shows_overall_scores_and_warnings(capsys):
-    from llm_judge.cli import _print_summary
+    from llm_judge.cli.output import print_judgment
     from llm_judge.models import EvaluationWarning
 
     result = JudgeResult(
@@ -160,7 +160,7 @@ def test_summary_shows_overall_scores_and_warnings(capsys):
         overall_score_b=0.22,
         warnings=[EvaluationWarning(code="possible_verbosity_bias", message="long")],
     )
-    _print_summary(result)
+    print_judgment(result)
     out = capsys.readouterr().out
     assert "A=0.780 B=0.220" in out
     assert "possible_verbosity_bias: long" in out
@@ -415,10 +415,10 @@ def _cp1252_stream():
 
 
 def test_console_safe_stream_survives_unencodable_characters():
-    from llm_judge.cli import _make_console_safe
+    from llm_judge.cli.output import make_console_safe
 
     stream = _cp1252_stream()
-    _make_console_safe(stream)
+    make_console_safe(stream)
     print("narrow\u202fno-break space", file=stream)  # would raise UnicodeEncodeError
     stream.flush()
     assert stream.buffer.getvalue().rstrip() == b"narrow?no-break space"
@@ -427,10 +427,10 @@ def test_console_safe_stream_survives_unencodable_characters():
 def test_json_output_is_lossless_on_non_utf8_consoles(monkeypatch):
     import io
 
-    from llm_judge.cli import _json_text
+    from llm_judge.cli.output import json_text
 
     monkeypatch.setattr("sys.stdout", _cp1252_stream())
-    escaped = _json_text({"t": "a\u202fb"})
+    escaped = json_text({"t": "a\u202fb"})
     assert r"a\u202fb" in escaped and "\u202f" not in escaped
     monkeypatch.setattr("sys.stdout", io.TextIOWrapper(io.BytesIO(), encoding="utf-8"))
-    assert "a\u202fb" in _json_text({"t": "a\u202fb"})
+    assert "a\u202fb" in json_text({"t": "a\u202fb"})

@@ -56,7 +56,7 @@ flowchart TB
 
 | Layer | Modules | Responsibility |
 |---|---|---|
-| Interfaces | `cli.py`, `api/`, `app.py` + `dashboard/` | Parse input, call the core, present results. No evaluation logic. |
+| Interfaces | `cli/`, `api/`, `app.py` + `dashboard/` | Parse input, call the core, present results. No evaluation logic. |
 | Application | `datasets/`, `experiments/`, `reliability.py`, `human_agreement.py`, `api/jobs.py` | Datasets at scale, persistence, statistics, background work |
 | Core | `judge.py`, `pointwise.py`, `ranking.py`, `rag.py`, `agents.py` | Evaluation modes |
 | Core helpers | `prompts.py`, `parsing.py`, `scoring.py`, `diagnostics.py`, `metrics.py`, `models.py`, `csv_safety.py` | Prompting, validation, arithmetic, warnings, schemas |

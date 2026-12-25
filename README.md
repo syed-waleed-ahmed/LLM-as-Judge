@@ -835,7 +835,7 @@ src/llm_judge/           # Installable package (src layout)
 │                        #   bundled synthetic samples
 ├─ experiments/          # Run store (SQLite or PostgreSQL), comparison, reports
 ├─ api/                  # FastAPI app: routes, security, job queue (`[api]` extra)
-├─ cli.py                # `llm-judge` command-line interface
+├─ cli/                  # `llm-judge` command-line interface, one module per command group
 ├─ logging_config.py     # Opt-in logging setup
 ├─ py.typed              # PEP 561 marker: ships type information
 └─ providers/            # Pluggable LLM backends

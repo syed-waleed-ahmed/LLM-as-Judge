@@ -51,7 +51,7 @@ has tests.
 | Secret leakage | Keys are excluded from the `Settings` repr, error messages, logs, API responses and experiment metadata. `.env` and `.streamlit/secrets.toml` are git-ignored, and the OpenAI-compatible provider only reads prefixed `JUDGE_OPENAI_*` variables. | `config.py`, `api/`, `experiments/store.py` |
 | Quota exhaustion and abuse (public demo) | Per-session and daily call budgets enforced at the provider layer (retries included), plus input, row, candidate and upload caps | `providers/quota.py`, `dashboard/common.py` |
 | Abuse of the REST API | Authentication and rate limiting in middleware, before the body is parsed; the rate-limit identity is the *authenticated* key or the client address, never an unverified header, and failed authentication is rate-limited too. Optional API keys use constant-time comparison. Admin routes are disabled unless `JUDGE_API_ADMIN_KEY` is set. Also a request-size limit that covers chunked bodies, a concurrency cap that sheds load with 503 (jobs included), and a bounded job queue. | `api/security.py`, `api/app.py`, `api/jobs.py` |
-| Information disclosure in API errors | One JSON error envelope with request ids; stack traces and internals are never returned | `api/app.py` |
+| Information disclosure in API errors | One JSON error envelope with request ids; stack traces and internals are never returned | `api/errors.py` |
 | Privacy of evaluated content | The experiment store keeps hashes of raw inputs, not the inputs. Public-demo sessions keep nothing after the session ends. | `experiments/store.py`, `dashboard/common.py` |
 | Vulnerable dependencies | `pip-audit` runs in CI, weekly as well as on every push, and fails on any advisory except the accepted ones below | `.github/workflows/ci.yml` |
 

@@ -21,26 +21,6 @@ ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
-class ApiError(Exception):
-    """An error that maps directly onto an HTTP response with the standard envelope."""
-
-    def __init__(
-        self,
-        status: int,
-        code: str,
-        message: str,
-        *,
-        headers: dict[str, str] | None = None,
-        details: Any = None,
-    ) -> None:
-        super().__init__(message)
-        self.status = status
-        self.code = code
-        self.message = message
-        self.headers = headers or {}
-        self.details = details
-
-
 def request_id_from(header: str | None) -> str:
     """Use a well-formed client-supplied X-Request-ID, else generate one."""
     if header and _REQUEST_ID_RE.match(header):

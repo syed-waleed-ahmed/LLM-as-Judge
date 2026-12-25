@@ -34,11 +34,11 @@ JobRecorder = Callable[[RunReport, "Job"], str | None]
 
 
 class QueueFullError(Exception):
-    pass
+    """As many jobs are waiting as the queue holds."""
 
 
 class IdempotencyConflictError(Exception):
-    pass
+    """An idempotency key came back with a different payload."""
 
 
 def _now() -> str:
@@ -53,6 +53,8 @@ def payload_hash(payload: Any) -> str:
 
 @dataclass
 class Job:
+    """One queued, running or finished evaluation of a dataset."""
+
     id: str
     kind: DatasetKind
     total: int
@@ -71,6 +73,7 @@ class Job:
     stop: threading.Event = field(default_factory=threading.Event)
 
     def info(self) -> JobInfo:
+        """The response form of the job."""
         return JobInfo(
             id=self.id,
             status=self.status,
@@ -88,6 +91,8 @@ class Job:
 
 
 class JobManager:
+    """The queue: a small thread pool and the jobs it knows about, oldest evicted first."""
+
     def __init__(
         self, *, max_running: int = 1, max_queued: int = 10, max_retained: int = 100
     ) -> None:
@@ -177,13 +182,17 @@ class JobManager:
             return list(reversed(self._jobs.values()))
 
     def cancel(self, job_id: str) -> Job | None:
+        """Drop a waiting job, or ask a running one to stop after the rows in flight."""
         job = self.get(job_id)
-        if job is None:
-            return None
+        if job is not None:
+            self._stop(job)
+        return job
+
+    @staticmethod
+    def _stop(job: Job) -> None:
         job.stop.set()
         if job.status == "queued":
             job.status, job.finished_at = "cancelled", _now()
-        return job
 
     def _evict(self) -> None:
         finished = [
@@ -198,7 +207,5 @@ class JobManager:
     def shutdown(self) -> None:
         """Stop accepting work, cancel queued jobs and stop running ones gracefully."""
         for job in self.list():
-            job.stop.set()
-            if job.status == "queued":
-                job.status, job.finished_at = "cancelled", _now()
+            self._stop(job)
         self._executor.shutdown(wait=True, cancel_futures=True)

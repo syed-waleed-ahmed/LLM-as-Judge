@@ -69,6 +69,7 @@ def test_pairwise_report_restates_the_stored_run():
     summary = stored.summary
     wins = summary["wins_a"]
     assert f"| Wins | {wins} ({wins / summary['succeeded']:.0%})" in text
+    assert "| Criterion | Output A | Output B |" in text
     assert "### Per model" in text and "| alpha | 4 |" in text
     assert "## Failed rows" not in text  # nothing failed
     assert _json_block(text)["prompt_version"] == stored.prompt_version

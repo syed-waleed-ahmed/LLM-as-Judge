@@ -149,7 +149,7 @@ def _results_section(run: RunInfo) -> list[str]:
     means: dict[str, dict[str, float]] = s.get("criteria_means") or {}
     if means:
         sides = sorted({side for values in means.values() for side in values})
-        labels = {"a": "Output A", "b": "Output B", "score": "Mean score"}
+        labels = {"A": "Output A", "B": "Output B", "score": "Mean score"}
         lines += ["", "### Per criterion (raw scale)", ""]
         lines += _table(
             ["Criterion", *(labels.get(side, side) for side in sides)],

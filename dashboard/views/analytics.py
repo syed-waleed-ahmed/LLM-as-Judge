@@ -166,8 +166,8 @@ with criteria_tab:
         st.plotly_chart(
             charts.criterion_comparison(
                 names,
-                [_normalise(means[n].get("a", 0.0), scales[n]) for n in names],
-                [_normalise(means[n].get("b", 0.0), scales[n]) for n in names],
+                [_normalise(means[n].get("A", 0.0), scales[n]) for n in names],
+                [_normalise(means[n].get("B", 0.0), scales[n]) for n in names],
                 scale=(0.0, 1.0),
                 theme=theme,
             ),

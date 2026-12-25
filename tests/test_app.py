@@ -6,6 +6,7 @@ using the offline mock judge, so nothing touches the network.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -180,6 +181,18 @@ def test_analytics_charts_recorded_runs(app):
     charts = app.get("plotly_chart")
     assert len(charts) >= 4  # trend, distribution, criteria and bias charts
     assert any(m.label == "Rows" for m in app.metric)
+
+
+def test_analytics_draws_the_criterion_means_of_both_outputs(app):
+    _open(app, "benchmarks")
+    app.selectbox(key="bm:name").select("summarization").run()
+    app.button(key="bm:run").click().run()
+    _open(app, "analytics")
+    figures = [json.loads(chart.proto.spec) for chart in app.get("plotly_chart")]
+    figure = next(f for f in figures if f["layout"].get("barmode") == "group")
+    # The mock judge scores every sample above the bottom of its scale.
+    assert {trace["name"] for trace in figure["data"]} == {"Output A", "Output B"}
+    assert all(value > 0 for trace in figure["data"] for value in trace["x"])
 
 
 def test_session_settings_reach_the_judge(tmp_path, monkeypatch):

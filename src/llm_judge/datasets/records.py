@@ -100,7 +100,7 @@ class ReferenceRecord(PointwiseRecord):
 
 
 Record = PairwiseRecord | PointwiseRecord | ReferenceRecord
-RECORD_TYPES: dict[DatasetKind, type[_Record]] = {
+RECORD_TYPES: dict[DatasetKind, type[PairwiseRecord] | type[PointwiseRecord]] = {
     "pairwise": PairwiseRecord,
     "pointwise": PointwiseRecord,
     "reference": ReferenceRecord,

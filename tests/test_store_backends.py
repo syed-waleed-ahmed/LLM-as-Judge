@@ -206,6 +206,22 @@ def test_a_newer_schema_is_refused(store, tmp_path):
         ("postgres://user:p%40ss@host/db", "postgres://user:***@host/db"),
         ("postgresql://user@host/db", "postgresql://user@host/db"),
         ("postgresql://host/db", "postgresql://host/db"),
+        ("postgresql://host:5432/db", "postgresql://host:5432/db"),
+        # The query can hold passwords too.
+        (
+            "postgresql://host/db?user=u&password=secret&sslmode=require",
+            "postgresql://host/db?user=u&password=***&sslmode=require",
+        ),
+        (
+            "postgresql://u@host/db?sslkey=k&sslpassword=secret",
+            "postgresql://u@host/db?sslkey=k&sslpassword=***",
+        ),
+        # Special characters that should have been percent-encoded.
+        ("postgresql://user:p/a?s#s@w@host/db", "postgresql://user:***@host/db"),
+        ("postgresql://user:p[ss@host/db", "postgresql://user:***@host/db"),
+        # Several hosts, and an IPv6 address.
+        ("postgresql://user:pw@h1:5432,h2:5433/db", "postgresql://user:***@h1:5432,h2:5433/db"),
+        ("postgresql://user:pw@[::1]:5432/db", "postgresql://user:***@[::1]:5432/db"),
     ],
 )
 def test_passwords_are_redacted(url, expected):

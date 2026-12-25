@@ -12,6 +12,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   columns, or `null` in JSONL. The judge got the word "None" as the output.
 - `llm-judge rank` refuses a candidate whose `output` is `null` in the candidates file. It was
   ranked as if it had answered "None".
+- The password of a PostgreSQL URL is also hidden when it stands in the query (`?password=`), or
+  holds a `/`, `?` or `#` that is not percent-encoded. The CLI, the dashboard and the connection
+  error showed it. URLs with several hosts no longer fail, and IPv6 addresses keep their
+  brackets.
 
 ## [2.6.3] - 2026-12-25
 

@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, Field, field_validator
 from pydantic import ValidationError as PydanticValidationError
 
+from .criteria import CriteriaInput
 from .diagnostics import injection_warnings, self_preference_warnings
 from .exceptions import ResponseParsingError
 from .metrics import reference_metrics
@@ -32,7 +33,7 @@ from .models import (
 )
 from .parsing import extract_json_object
 from .prompts import PROMPT_VERSION, guidance_block, new_boundary
-from .providers.base import ChatMessage
+from .providers.base import ChatMessage, judge_identity
 from .providers.embeddings import cosine_similarity
 from .providers.fallback import fallback_warnings, track_fallbacks
 from .scoring import match_criteria, weighted_mean
@@ -195,15 +196,13 @@ def run_pointwise(
     judge: Judge,
     task_description: str,
     output: str,
-    criteria: Sequence[Criterion | str] | Criterion | str,
+    criteria: CriteriaInput,
     *,
     reference: str | None = None,
     candidate_model: str | None = None,
     instructions: str | None = None,
 ) -> PointwiseResult:
     """Grade ``output`` for ``task_description``; see :meth:`Judge.evaluate_pointwise`."""
-    from .judge import provider_name
-
     resolved = judge.resolve_criteria(criteria)
     warnings: list[EvaluationWarning] = []
     task_description = judge.validate_text("task_description", task_description, warnings)
@@ -281,7 +280,7 @@ def run_pointwise(
     warnings.extend(self_preference_warnings(judge_model, {"output": candidate_model}))
     update["warnings"] = warnings
     metadata: dict[str, object] = {
-        "judge": {"provider": provider_name(judge.provider), "model": judge_model},
+        "judge": judge_identity(judge.provider),
         "candidate": {"model": candidate_model},
         "prompt_version": PROMPT_VERSION,
         "latency_seconds": latency,

@@ -52,6 +52,17 @@ class LLMProvider(Protocol):
         ...
 
 
+def provider_name(provider: LLMProvider) -> str:
+    """Return a provider's short name (its ``name`` attribute, else its class name)."""
+    name = getattr(provider, "name", None)
+    return name if isinstance(name, str) and name else type(provider).__name__
+
+
+def judge_identity(provider: LLMProvider) -> dict[str, str]:
+    """The ``judge`` entry in the metadata of every result."""
+    return {"provider": provider_name(provider), "model": provider.model}
+
+
 @dataclass(frozen=True)
 class ProviderHealth:
     """Result of a provider health check (no inference is performed)."""

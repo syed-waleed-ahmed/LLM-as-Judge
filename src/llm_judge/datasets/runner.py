@@ -36,6 +36,8 @@ from typing import IO, TYPE_CHECKING, Any
 from ..criteria import DEFAULT_REFERENCE_CRITERIA
 from ..csv_safety import safe_rows
 from ..models import Criterion, JudgeResult, PointwiseResult
+from ..prompts import PROMPT_VERSION
+from ..providers.base import judge_identity
 from ..providers.quota import QuotaExceededError
 from .io import DatasetError
 from .records import (
@@ -228,13 +230,9 @@ class DatasetRunner:
 
     def _config_key(self, criteria: list[Criterion]) -> str:
         """Fingerprint of everything that changes how rows are judged."""
-        from ..judge import provider_name
-        from ..prompts import PROMPT_VERSION
-
         settings = self.judge.settings
         payload: dict[str, Any] = {
-            "provider": provider_name(self.judge.provider),
-            "model": self.judge.provider.model,
+            **judge_identity(self.judge.provider),
             "criteria": [c.model_dump() for c in criteria],
             "mitigate_position_bias": settings.mitigate_position_bias,
             "tie_margin": settings.tie_margin,

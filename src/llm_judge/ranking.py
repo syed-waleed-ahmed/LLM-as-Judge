@@ -25,6 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
+from .criteria import CriteriaInput
 from .exceptions import LLMJudgeError, ValidationError
 from .models import (
     Criterion,
@@ -37,6 +38,7 @@ from .models import (
     Winner,
 )
 from .prompts import PROMPT_VERSION
+from .providers.base import judge_identity
 
 if TYPE_CHECKING:
     from .judge import Judge
@@ -96,7 +98,7 @@ def run_ranking(
     judge: Judge,
     task_description: str,
     candidates: Mapping[str, str] | Sequence[str],
-    criteria: Sequence[Criterion | str] | Criterion | str,
+    criteria: CriteriaInput,
     *,
     strategy: Strategy = "round_robin",
     candidate_models: Mapping[str, str | None] | None = None,
@@ -131,10 +133,8 @@ def run_ranking(
     else:
         raise ValidationError(f"Unknown ranking strategy '{strategy}'.")
 
-    from .judge import provider_name
-
     result.metadata = {
-        "judge": {"provider": provider_name(judge.provider), "model": judge.provider.model},
+        "judge": judge_identity(judge.provider),
         "candidates": {cid: {"model": models.get(cid)} for cid in texts},
         "prompt_version": PROMPT_VERSION,
         "position_bias_mitigated": judge.settings.mitigate_position_bias,

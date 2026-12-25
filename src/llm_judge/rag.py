@@ -32,7 +32,7 @@ from .exceptions import ResponseParsingError, ValidationError
 from .models import RESULT_SCHEMA_VERSION, EvaluationWarning
 from .parsing import extract_json_object
 from .prompts import PROMPT_VERSION, new_boundary
-from .providers.base import ChatMessage
+from .providers.base import ChatMessage, judge_identity
 from .providers.fallback import fallback_warnings, track_fallbacks
 
 if TYPE_CHECKING:
@@ -208,8 +208,6 @@ def run_rag(
     reference: str | None = None,
 ) -> RagResult:
     """Evaluate a RAG answer; see :meth:`Judge.evaluate_rag`."""
-    from .judge import provider_name
-
     if isinstance(contexts, str) or not contexts:
         raise ValidationError("Provide at least one retrieved context (a list of strings).")
     if len(contexts) > MAX_CONTEXTS:
@@ -289,7 +287,7 @@ def run_rag(
         unsupported_claims=[c.claim for c in raw.claims if not c.supported],
         warnings=warnings,
         metadata={
-            "judge": {"provider": provider_name(judge.provider), "model": judge.provider.model},
+            "judge": judge_identity(judge.provider),
             "prompt_version": PROMPT_VERSION,
             "contexts": len(ctx),
             "latency_seconds": latency,

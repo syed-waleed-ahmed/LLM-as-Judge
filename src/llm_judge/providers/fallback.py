@@ -31,7 +31,7 @@ from dataclasses import asdict, dataclass
 
 from ..exceptions import ConfigurationError, ProviderError
 from ..models import EvaluationWarning
-from .base import ChatMessage, LLMProvider, ProviderHealth
+from .base import ChatMessage, LLMProvider, ProviderHealth, provider_name
 from .quota import QuotaExceededError
 
 logger = logging.getLogger(__name__)
@@ -55,8 +55,7 @@ class FallbackEvent:
 
 def label(provider: LLMProvider) -> str:
     """``"name · model"`` for messages and metadata."""
-    name = getattr(provider, "name", None) or type(provider).__name__
-    return f"{name} · {provider.model}"
+    return f"{provider_name(provider)} · {provider.model}"
 
 
 @contextmanager
@@ -100,7 +99,7 @@ class FallbackProvider:
         self.primary = primary
         self.fallbacks = list(fallbacks)
         # Metadata always names the configured judge; fallbacks are reported separately.
-        self.name = getattr(primary, "name", None) or type(primary).__name__
+        self.name = provider_name(primary)
         self.model = primary.model
         self.usage = getattr(primary, "usage", None)
 

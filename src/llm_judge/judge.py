@@ -35,13 +35,15 @@ import threading
 import time
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from typing import TYPE_CHECKING, Any, Concatenate, Literal, ParamSpec, TypeVar
+from typing import Any, Concatenate, ParamSpec, TypeVar
 
 from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
+from . import __version__
+from .agents import AgentResult, AgentTrace, run_agent_evaluation
 from .cache import ResultCache, cache_key, shared_cache
 from .config import Settings, get_settings
-from .criteria import DEFAULT_REFERENCE_CRITERIA, resolve_criterion
+from .criteria import DEFAULT_REFERENCE_CRITERIA, CriteriaInput, resolve_criterion
 from .diagnostics import injection_warnings, self_preference_warnings, verbosity_warning
 from .exceptions import ProviderError, ResponseParsingError, ValidationError
 from .models import (
@@ -54,6 +56,7 @@ from .models import (
     Winner,
 )
 from .parsing import parse_judge_result
+from .pointwise import run_pointwise
 from .prompts import (
     PROMPT_VERSION,
     build_repair_prompt,
@@ -61,23 +64,20 @@ from .prompts import (
     build_user_prompt,
     new_boundary,
 )
-from .providers.base import ChatMessage, LLMProvider
+from .providers import registry
+from .providers.base import ChatMessage, LLMProvider, judge_identity, provider_name
 from .providers.embeddings import EmbeddingProvider, build_embedder
 from .providers.fallback import fallback_warnings, track_fallbacks
 from .providers.quota import QuotaExceededError
+from .rag import RagResult, run_rag
+from .ranking import Strategy, run_ranking
 from .scoring import criterion_key, decide_winner, match_criteria, weighted_mean
-
-if TYPE_CHECKING:
-    from .agents import AgentResult, AgentTrace
-    from .rag import RagResult
 
 logger = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
 _P = ParamSpec("_P")
 _R = TypeVar("_R")
-
-CriteriaInput = Sequence[Criterion | str] | Criterion | str
 
 # How much of a rejected reply is echoed back to the judge in a repair retry.
 _MAX_ECHO_CHARS = 4_000
@@ -148,12 +148,6 @@ def _is_retryable(exc: BaseException) -> bool:
     return isinstance(exc, ProviderError) and exc.retryable
 
 
-def provider_name(provider: LLMProvider) -> str:
-    """Return a provider's short name (its ``name`` attribute, else its class name)."""
-    name = getattr(provider, "name", None)
-    return name if isinstance(name, str) and name else type(provider).__name__
-
-
 def _async_method(
     method: Callable[Concatenate[Judge, _P], _R],
 ) -> Callable[Concatenate[Judge, _P], Coroutine[Any, Any, _R]]:
@@ -204,9 +198,7 @@ class Judge:
 
     @staticmethod
     def _build_default_provider(settings: Settings) -> LLMProvider:
-        from .providers.registry import build_provider
-
-        return build_provider(settings)
+        return registry.build_provider(settings)
 
     # -- public API ---------------------------------------------------------
 
@@ -306,7 +298,7 @@ class Judge:
         metadata: dict[str, object] = {
             # "model" is kept for backwards compatibility with v1.0 consumers.
             "model": judge_model,
-            "judge": {"provider": provider_name(self.provider), "model": judge_model},
+            "judge": judge_identity(self.provider),
             "candidates": {"A": {"model": candidate_a_model}, "B": {"model": candidate_b_model}},
             "prompt_version": PROMPT_VERSION,
             "position_bias_mitigated": self.settings.mitigate_position_bias,
@@ -337,8 +329,6 @@ class Judge:
         to reference-oriented criteria. ``instructions`` is optional judge
         guidance, as in :meth:`evaluate`.
         """
-        from .pointwise import run_pointwise
-
         key = self._cache_key(
             "pointwise",
             criteria,
@@ -395,7 +385,7 @@ class Judge:
         candidates: Mapping[str, str] | Sequence[str],
         criteria: CriteriaInput = "Helpfulness",
         *,
-        strategy: Literal["round_robin", "pointwise"] = "round_robin",
+        strategy: Strategy = "round_robin",
         candidate_models: Mapping[str, str | None] | None = None,
         max_workers: int | None = None,
         instructions: str | None = None,
@@ -406,8 +396,6 @@ class Judge:
         "1", "2", ...). ``"round_robin"`` compares every pair head to head.
         ``"pointwise"`` grades each candidate independently, which is cheaper.
         """
-        from .ranking import run_ranking
-
         return run_ranking(
             self,
             task_description,
@@ -432,8 +420,6 @@ class Judge:
         ``contexts`` are the retrieved passages in rank order. With ``reference``,
         context recall is computed too. See :mod:`llm_judge.rag`.
         """
-        from .rag import run_rag
-
         return run_rag(self, question, contexts, answer, reference=reference)
 
     def evaluate_agent(
@@ -447,8 +433,6 @@ class Judge:
 
         See :mod:`llm_judge.agents` for the trace format.
         """
-        from .agents import run_agent_evaluation
-
         items: list[Criterion | str] | None = None
         if criteria is not None:
             items = [criteria] if isinstance(criteria, (str, Criterion)) else list(criteria)
@@ -471,8 +455,6 @@ class Judge:
         """The cache key for an evaluation, or None when caching doesn't apply."""
         if self.cache is None or self.settings.temperature != 0:
             return None
-        from . import __version__  # lazy: the package imports this module first
-
         s = self.settings
         return cache_key(
             kind,

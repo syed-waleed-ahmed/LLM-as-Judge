@@ -6,6 +6,36 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The API reference, architecture, benchmarks, deployment and roadmap documents moved from the
+  repository's root to `docs/project/`. Their addresses on the documentation site stay the same.
+
+### Fixed
+
+- `llm_judge.batch.read_records` refuses a row with a missing value: a CSV row with too few
+  columns, or `null` in JSONL. The judge got the word "None" as the output.
+- `llm-judge rank` refuses a candidate whose `output` is `null` in the candidates file. It was
+  ranked as if it had answered "None".
+- The password of a PostgreSQL URL is also hidden when it stands in the query (`?password=`), or
+  holds a `/`, `?` or `#` that is not percent-encoded. The CLI, the dashboard and the connection
+  error showed it. URLs with several hosts no longer fail, and IPv6 addresses keep their
+  brackets.
+- `--resume` continues after a crash that cut the last checkpoint line inside a character such as
+  "é". It ended with a `UnicodeDecodeError`.
+- Values that Python can't hold, such as an integer with 5,000 digits in JSON or the date
+  2024-13-45 in YAML, give a `DatasetError` or a `ResponseParsingError` instead of a plain
+  `ValueError`. In a judge's reply, such a number now leads to the usual repair request.
+- Invalid settings, such as `JUDGE_TEMPERATURE=5`, end the CLI with a short error that names them
+  and exit code 2. It was a traceback and exit code 1, which means that rows failed or that a run
+  regressed.
+- A results file that can't be written, for example because it is open in Excel, ends the CLI
+  with an error and exit code 2 instead of a traceback.
+- On the Analytics page, the criterion chart of pairwise runs labels its bars with two decimals,
+  "0.47" instead of "0.466667".
+- On the documentation site, the steps of the deployment guide, the protections of the REST API
+  and nested changelog entries are lists again. They ran together as text or lost their levels.
+
 ## [2.6.3] - 2026-12-25
 
 ### Fixed
@@ -86,7 +116,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `--max-calls N` on `batch` and `validate` stops a run within a free tier's quota and
   keeps the checkpoint, so `--resume` can continue the next day.
 - `scripts/mtbench_study.py` prepares the public MT-Bench human votes for `validate`.
-  [BENCHMARKS.md](BENCHMARKS.md) has the default judge's results on them.
+  [BENCHMARKS.md](docs/project/benchmarks.md) has the default judge's results on them.
 - The synchronous batch endpoint returns a `stop_reason` when it stops early.
 
 ### Changed
@@ -270,17 +300,17 @@ Security hardening, a working PyPI page, and Supabase verified live.
 ### Security
 - Resolved all seven open CodeQL alerts. None was exploitable, but each fix
   removes the pattern rather than dismissing the alert:
-  - `POST /api/v1/datasets/validate` names its temporary upload file from a
-    fixed suffix table, so the client's `format` value never reaches a path.
-    The schema already rejected anything but `csv`, `jsonl`, `json` and
-    `yaml`, and a new test checks hostile values such as `../../evil`.
-  - The dashboard no longer hashes the Groq API key to build its client
-    cache key. It passes the values to Streamlit's in-memory cache instead,
-    which still gives a rotated key a new client.
-  - New `llm_judge.datasets.load_rows()` validates in-memory rows and never
-    reads a file. The REST API uses it for request bodies, so no request
-    value can reach the file readers. `load_dataset()` is unchanged and
-    hands in-memory rows to it.
+    - `POST /api/v1/datasets/validate` names its temporary upload file from a
+      fixed suffix table, so the client's `format` value never reaches a path.
+      The schema already rejected anything but `csv`, `jsonl`, `json` and
+      `yaml`, and a new test checks hostile values such as `../../evil`.
+    - The dashboard no longer hashes the Groq API key to build its client
+      cache key. It passes the values to Streamlit's in-memory cache instead,
+      which still gives a rotated key a new client.
+    - New `llm_judge.datasets.load_rows()` validates in-memory rows and never
+      reads a file. The REST API uses it for request bodies, so no request
+      value can reach the file readers. `load_dataset()` is unchanged and
+      hands in-memory rows to it.
 
 ## [2.3.0] - 2026-11-11
 
@@ -310,6 +340,7 @@ Published on PyPI, with one-click releases. Python 3.10 support ends.
 ## [2.2.0] - 2026-11-10
 
 The next phases from the roadmap:
+
 - a PostgreSQL experiment store, including Supabase, tested in CI against a
   real server;
 - live CI checks for the Ollama provider and Ollama embeddings, both passing;
@@ -319,25 +350,25 @@ The public API and the result schema are unchanged.
 
 ### Added
 - PostgreSQL experiment store, including Supabase.
-  - Set `JUDGE_DB_PATH` to a `postgresql://` URL (`pip install -e ".[postgres]"`)
-    to keep recorded runs in PostgreSQL instead of SQLite, for example on a free
-    Supabase project.
-  - Both backends sit behind the same `ExperimentStore` API and store the same
-    data, so comparisons, reports, analytics, the CLI, the REST API and the
-    dashboard all work unchanged.
-  - Server-side prepared statements are disabled, so Supabase's transaction
-    pooler works.
-  - The password is redacted wherever the location is shown (`store.location`),
-    and the setting is excluded from the settings repr.
-  - A new CI job runs the store tests against a real PostgreSQL 16 service
-    container, and fails if they're skipped.
+    - Set `JUDGE_DB_PATH` to a `postgresql://` URL (`pip install -e ".[postgres]"`)
+      to keep recorded runs in PostgreSQL instead of SQLite, for example on a free
+      Supabase project.
+    - Both backends sit behind the same `ExperimentStore` API and store the same
+      data, so comparisons, reports, analytics, the CLI, the REST API and the
+      dashboard all work unchanged.
+    - Server-side prepared statements are disabled, so Supabase's transaction
+      pooler works.
+    - The password is redacted wherever the location is shown (`store.location`),
+      and the setting is excluded from the settings repr.
+    - A new CI job runs the store tests against a real PostgreSQL 16 service
+      container, and fails if they're skipped.
 - Three more bundled benchmark samples, all original and synthetic:
-  - `math_reasoning` (reference): word problems, some answered wrongly. In a
-    live Groq run, the judge scored both wrong answers near 0 and flagged them
-    as unsupported claims.
-  - `customer_support` (pairwise): helpful, on-brand replies against
-    dismissive or rambling ones.
-  - `data_extraction` (reference): JSON fields, some missing or invented.
+    - `math_reasoning` (reference): word problems, some answered wrongly. In a
+      live Groq run, the judge scored both wrong answers near 0 and flagged them
+      as unsupported claims.
+    - `customer_support` (pairwise): helpful, on-brand replies against
+      dismissive or rambling ones.
+    - `data_extraction` (reference): JSON fields, some missing or invented.
 - A "Live Ollama" workflow checks the Ollama provider and Ollama embeddings
   against a real server: the official `ollama/ollama` image, with
   `qwen2.5:1.5b` and `nomic-embed-text`. It runs weekly, on demand, and on
@@ -347,6 +378,7 @@ The public API and the result schema are unchanged.
 
 Closes the gaps that a line-by-line review against the original platform plan
 found:
+
 - judge instructions, opt-in provider fallback, async methods and a result
   cache;
 - Markdown evaluation reports;
@@ -372,25 +404,25 @@ schema only gains optional fields (`reference_metrics.semantic_similarity` and
   `JUDGE_MAX_INSTRUCTIONS_CHARS`. The prompt version is now 2.1.
 - Opt-in provider fallback (`JUDGE_FALLBACK_PROVIDERS`). When the primary
   provider fails, the configured fallbacks are tried in order.
-  - Every result answered by a fallback carries a `provider_fallback` warning
-    and a `metadata.fallback` record (which provider failed, which answered,
-    and why). `metadata.judge` keeps naming the configured judge.
-  - An exhausted demo budget and replies that fail validation never fall
-    back, and the mock judge can't be a fallback.
-  - `llm-judge health` and `/api/v1/system/status` report every provider in
-    the chain.
-  - Verified live, with Ollama down and Groq answering.
+    - Every result answered by a fallback carries a `provider_fallback` warning
+      and a `metadata.fallback` record (which provider failed, which answered,
+      and why). `metadata.judge` keeps naming the configured judge.
+    - An exhausted demo budget and replies that fail validation never fall
+      back, and the mock judge can't be a fallback.
+    - `llm-judge health` and `/api/v1/system/status` report every provider in
+      the chain.
+    - Verified live, with Ollama down and Groq answering.
 - Async evaluation methods: `aevaluate`, `aevaluate_pointwise`,
   `aevaluate_reference`, `arank`, `aevaluate_rag` and `aevaluate_agent`.
   They run the synchronous engine in worker threads, so they can be awaited
   and gathered without blocking an event loop, and they're fully typed.
 - Opt-in result cache (`JUDGE_CACHE_SIZE`, `llm_judge.cache`).
-  - An in-memory LRU cache of identical temperature-0 evaluations; the key
-    covers inputs, criteria, instructions, judge, prompt version and scoring
-    settings.
-  - Hits are marked `metadata["cache_hit"]` and don't spend provider quota.
-  - Answers from a fallback provider are never cached, and consistency
-    analysis always bypasses the cache.
+    - An in-memory LRU cache of identical temperature-0 evaluations; the key
+      covers inputs, criteria, instructions, judge, prompt version and scoring
+      settings.
+    - Hits are marked `metadata["cache_hit"]` and don't spend provider quota.
+    - Answers from a fallback provider are never cached, and consistency
+      analysis always bypasses the cache.
 - Evaluation reports: `run_report()`, `llm-judge experiments report` and
   `GET /api/v1/runs/{id}/report` produce a shareable Markdown report of a
   recorded run. It covers how the run was judged (criteria, instructions,
@@ -400,52 +432,53 @@ schema only gains optional fields (`reference_metrics.semantic_similarity` and
   run and comparison reports as downloads.
 - `GET /api/v1/experiments/{name}`: one experiment and a page of its runs.
 - Optional semantic similarity for reference grading.
-  - With `JUDGE_EMBEDDINGS_PROVIDER` set to `ollama` (local, e.g.
-    `nomic-embed-text`) or `openai_compatible` (any `/v1/embeddings` server),
-    `reference_metrics.semantic_similarity` holds the cosine similarity of
-    the output's and the reference's embeddings, alongside token F1.
-  - Batch outputs, run summaries (`mean_semantic_similarity`), reports, the
-    CLI and the dashboard show it.
-  - An embedding failure leaves it empty, with a
-    `semantic_similarity_unavailable` warning.
-  - Tested against simulated responses only: Groq offers no embeddings API.
+    - With `JUDGE_EMBEDDINGS_PROVIDER` set to `ollama` (local, e.g.
+      `nomic-embed-text`) or `openai_compatible` (any `/v1/embeddings` server),
+      `reference_metrics.semantic_similarity` holds the cosine similarity of
+      the output's and the reference's embeddings, alongside token F1.
+    - Batch outputs, run summaries (`mean_semantic_similarity`), reports, the
+      CLI and the dashboard show it.
+    - An embedding failure leaves it empty, with a
+      `semantic_similarity_unavailable` warning.
+    - Tested against simulated responses only: Groq offers no embeddings API.
 - README and docs site:
-  - screenshots of the Playground, RAG evaluation, Experiments and Analytics
-    pages, with live Groq judgments;
-  - an architecture diagram, a technology-stack section and a limitations
-    section;
-  - a coverage badge. The docs workflow measures coverage on every deploy
-    from `main` and publishes it for shields.io (`scripts/coverage_badge.py`),
-    so no third-party coverage service is needed.
+    - screenshots of the Playground, RAG evaluation, Experiments and Analytics
+      pages, with live Groq judgments;
+    - an architecture diagram, a technology-stack section and a limitations
+      section;
+    - a coverage badge. The docs workflow measures coverage on every deploy
+      from `main` and publishes it for shields.io (`scripts/coverage_badge.py`),
+      so no third-party coverage service is needed.
 - Dashboard **Analytics** page, computed only from recorded runs:
-  - score trends across runs, and the score or margin distribution of a run;
-  - per-criterion comparison;
-  - bias signals: the share of rows with each reliability warning, with the
-    caveat that these are heuristics;
-  - operational reliability: failure rate, judge latency, rows answered by
-    a fallback, cache hits.
+    - score trends across runs, and the score or margin distribution of a run;
+    - per-criterion comparison;
+    - bias signals: the share of rows with each reliability warning, with the
+      caveat that these are heuristics;
+    - operational reliability: failure rate, judge latency, rows answered by
+      a fallback, cache hits.
 - Dashboard **Settings** page:
-  - judge temperature and tie margin for the current session;
-  - providers and their configuration, a provider health check (no
-    inference), and the fallback chain;
-  - limits in effect, including REST API limits;
-  - storage and cache status;
-  - privacy controls: in the public demo, delete your session's runs.
+    - judge temperature and tie margin for the current session;
+    - providers and their configuration, a provider health check (no
+      inference), and the fallback chain;
+    - limits in effect, including REST API limits;
+    - storage and cache status;
+    - privacy controls: in the public demo, delete your session's runs.
 
-  The About page now focuses on how results stay honest, and its install
-  instructions no longer point at PyPI.
+    The About page now focuses on how results stay honest, and its install
+    instructions no longer point at PyPI.
+
 - The public demo is live at <https://llm-as-judge.streamlit.app/> (Streamlit Community
   Cloud, demo mode). The README, the documentation site and the package
   metadata link to it.
 
 ### Deprecated
 - Python 3.10, which reached end of life in October 2026.
-  - The library, CLI and REST API still run on it, and a new CI job audits
-    their dependencies on 3.10.
-  - Importing the package on 3.10 emits a `DeprecationWarning`.
-  - The dashboard should run on Python 3.11 or later, because Pillow's
-    security fixes need it. The Settings page warns when the app runs on
-    3.10.
+    - The library, CLI and REST API still run on it, and a new CI job audits
+      their dependencies on 3.10.
+    - Importing the package on 3.10 emits a `DeprecationWarning`.
+    - The dashboard should run on Python 3.11 or later, because Pillow's
+      security fixes need it. The Settings page warns when the app runs on
+      3.10.
 
 ### Verified
 - The `openai_compatible` provider was tested live against Groq's
@@ -488,11 +521,11 @@ CLI and REST API are unchanged.
   and line endings, YAML and TOML syntax, merge-conflict markers, large files
   and private keys.
 - Documentation site:
-  - instant navigation with a progress bar, top-level tabs, previous and
-    next links, search suggestions and shareable searches;
-  - Open Graph and Twitter card tags for link previews;
-  - fonts served from the site itself (privacy plugin), so pages make no
-    third-party requests.
+    - instant navigation with a progress bar, top-level tabs, previous and
+      next links, search suggestions and shareable searches;
+    - Open Graph and Twitter card tags for link previews;
+    - fonts served from the site itself (privacy plugin), so pages make no
+      third-party requests.
 
 ### Fixed
 - Dashboard: with Streamlit 1.67, the first chart could fail with
@@ -528,6 +561,7 @@ The first platform release. It bundles development versions 1.1.0 to 1.9.0,
 which were never published separately; `CHANGELOG.md` has their detailed
 entries. LLM-as-Judge grows from a pairwise judging library into an evaluation
 platform:
+
 - pointwise, reference, ranking, RAG and agent evaluation;
 - reliability safeguards and analytics;
 - Groq, Ollama, OpenAI-compatible and offline mock providers;
@@ -560,10 +594,10 @@ are fixed, with regression tests.
 - YAML datasets: aliases allowed a ~600-byte "billion laughs" file to exhaust
   memory. Aliases are now rejected, and so are nested field values.
 - Dataset columns:
-  - padded header names crashed loading;
-  - two aliases for the same field overwrote each other;
-  - encoding and oversized-field CSV errors escaped as raw exceptions;
-  - duplicate-id issues reported the wrong row.
+    - padded header names crashed loading;
+    - two aliases for the same field overwrote each other;
+    - encoding and oversized-field CSV errors escaped as raw exceptions;
+    - duplicate-id issues reported the wrong row.
 - The Groq SDK's hidden retries multiplied requests (up to 12 per call) and
   made the demo quotas undercount. Groq JSON-mode rejections skipped the
   repair retry.
@@ -571,24 +605,24 @@ are fixed, with regression tests.
   candidate could pass the regression gate. They now warn, and return
   `insufficient_data` when too few rows succeeded.
 - REST API:
-  - random `X-API-Key` values bypassed the rate limit on open servers;
-  - authentication ran after body parsing;
-  - jobs ignored the concurrency cap;
-  - over-long criterion names returned 500;
-  - `%` and `_` were wildcards in run lookups.
+    - random `X-API-Key` values bypassed the rate limit on open servers;
+    - authentication ran after body parsing;
+    - jobs ignored the concurrency cap;
+    - over-long criterion names returned 500;
+    - `%` and `_` were wildcards in run lookups.
 - CLI:
-  - usage errors exited 1 instead of 2;
-  - an unsupported `--output` failed only after the paid run;
-  - `--json` output mixed progress text into stdout;
-  - `consistency` exited 0 when nothing could be measured;
-  - `LOG_LEVEL` was ignored.
+    - usage errors exited 1 instead of 2;
+    - an unsupported `--output` failed only after the paid run;
+    - `--json` output mixed progress text into stdout;
+    - `consistency` exited 0 when nothing could be measured;
+    - `LOG_LEVEL` was ignored.
 - Dashboard:
-  - uploaded agent traces were ignored;
-  - switching dataset samples dropped their criteria;
-  - downloads cleared the results;
-  - an exhausted quota during a batch was not explained;
-  - the quota caption lagged one action behind;
-  - numeric-looking ids broke chart order.
+    - uploaded agent traces were ignored;
+    - switching dataset samples dropped their criteria;
+    - downloads cleared the results;
+    - an exhausted quota during a batch was not explained;
+    - the quota caption lagged one action behind;
+    - numeric-looking ids broke chart order.
 - Long agent traces lost their final answer to truncation.
 - "Output A and B" was relabelled incorrectly in bias-mitigated merges.
 - Criterion presets matched case-sensitively, and invalid criterion names
@@ -619,10 +653,10 @@ Phase 9 of the platform roadmap: security and performance hardening.
 - A `Dockerfile` (non-root; dashboard by default, REST API on demand) and a
   CI job that builds the image and smoke-tests both services in containers.
 - Hardening tests:
-  - hostile datasets (deep nesting, YAML object tags, oversized files);
-  - secret hygiene in errors, logs and API responses;
-  - exact quotas and rate limits under 32-64 concurrent threads;
-  - a 400-row, 16-worker runner stress test with checkpoint integrity.
+    - hostile datasets (deep nesting, YAML object tags, oversized files);
+    - secret hygiene in errors, logs and API responses;
+    - exact quotas and rate limits under 32-64 concurrent threads;
+    - a 400-row, 16-worker runner stress test with checkpoint integrity.
 - `scripts/perf_baseline.py` and `BENCHMARKS.md`: measured library overhead,
   concurrency scaling and the parallel bias-mitigation speed-up.
 
@@ -704,11 +738,11 @@ Phase 6 of the platform roadmap: REST API.
 - Background jobs: a bounded queue, cancellation, `Idempotency-Key` replay
   with conflict detection, paginated rows, and optional experiment recording.
 - Security and resilience:
-  - optional API keys (constant-time comparison);
-  - admin routes disabled unless `JUDGE_API_ADMIN_KEY` is set;
-  - per-client token-bucket rate limiting;
-  - an ASGI request-size limit that also covers chunked bodies;
-  - a concurrency cap that sheds load with 503.
+    - optional API keys (constant-time comparison);
+    - admin routes disabled unless `JUDGE_API_ADMIN_KEY` is set;
+    - per-client token-bucket rate limiting;
+    - an ASGI request-size limit that also covers chunked bodies;
+    - a concurrency cap that sheds load with 503.
 - Operations: one JSON error envelope with request ids, and structured JSON
   access logs (no bodies).
 - `[all]` extra; `make serve`; `JUDGE_API_*` settings.
@@ -870,10 +904,10 @@ of scripts into an installable, tested, and documented framework.
 - Installable `llm_judge` package (src layout) exposing a stable public API,
   shipped with a `py.typed` marker (PEP 561).
 - `Judge` engine with:
-  - strict, Pydantic-validated JSON output (provider JSON mode),
-  - **position-bias mitigation** (judge both A/B orders and average),
-  - score clamping and winner reconciliation for internally consistent results,
-  - automatic retries with exponential backoff for transient provider errors.
+    - strict, Pydantic-validated JSON output (provider JSON mode),
+    - **position-bias mitigation** (judge both A/B orders and average),
+    - score clamping and winner reconciliation for internally consistent results,
+    - automatic retries with exponential backoff for transient provider errors.
 - Pluggable provider layer (`LLMProvider` protocol) with a Groq implementation.
 - Multi-criteria scoring and six built-in criteria presets.
 - Concurrent batch evaluation (`llm-judge batch`) for CSV/JSONL datasets, with

@@ -167,7 +167,7 @@ with criteria_tab:
                 names,
                 [_normalise(means[n].get("A", 0.0), scales[n]) for n in names],
                 [_normalise(means[n].get("B", 0.0), scales[n]) for n in names],
-                scale=(0.0, 1.0),
+                scale=None,
                 theme=theme,
             ),
             key="an:crit-chart",

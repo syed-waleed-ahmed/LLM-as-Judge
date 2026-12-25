@@ -5,7 +5,7 @@ repo_url: https://github.com/syed-waleed-ahmed/LLM-as-Judge
 repo_name: syed-waleed-ahmed/LLM-as-Judge
 copyright: Copyright &copy; Syed Waleed Ahmed. MIT licensed.
 
-# Rewrites repository-relative links (DEPLOYMENT.md, .env.example, ...) so they work
+# Rewrites repository-relative links (SECURITY.md, .env.example, ...) so they work
 # on the site, and fails the strict build on links to files that don't exist.
 hooks:
   - scripts/docs_links.py
@@ -82,7 +82,7 @@ markdown_extensions:
           class: mermaid
           format: !!python/name:pymdownx.superfences.fence_code_format
 
-# Pages include repository files (README sections, ARCHITECTURE.md, ...) as the single
+# Pages include repository files (README sections, CHANGELOG.md, ...) as the single
 # source of truth. MkDocs can't resolve their repository-relative links, so it reports
 # them at info level; scripts/docs_links.py then rewrites them and warns (failing the
 # strict build) about any that point at a missing file.

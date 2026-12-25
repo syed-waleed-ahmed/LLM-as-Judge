@@ -90,7 +90,7 @@ def read_records(path: str | Path) -> list[BatchRecord]:
 
     records: list[BatchRecord] = []
     for i, row in enumerate(rows):
-        missing = [f for f in _REQUIRED_FIELDS if not str(row.get(f, "")).strip()]
+        missing = [f for f in _REQUIRED_FIELDS if _optional_str(row.get(f)) is None]
         if missing:
             raise ValueError(f"Row {i} is missing required field(s): {missing}")
         records.append(

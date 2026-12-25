@@ -7,12 +7,12 @@ insertion order is read back.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
 
 from ..exceptions import LLMJudgeError
 
@@ -129,15 +129,15 @@ def is_postgres_url(location: str | Path) -> bool:
     return str(location).startswith(("postgresql://", "postgres://"))
 
 
+_QUERY_PASSWORD = re.compile(r"([?&](?:ssl)?password=)[^&]*")
+# Up to the last "@", because a password may hold characters that should have been
+# percent-encoded. A URL parser would cut it off there and report no password at all.
+_USER_PASSWORD = re.compile(r"^(\w+://[^:@/]*:).*@")
+
+
 def redact_url(url: str) -> str:
-    """A connection URL with its password replaced, safe to print or log."""
-    parts = urlsplit(url)
-    if parts.password is None:
-        return url
-    user = parts.username or ""
-    host = parts.hostname or ""
-    port = f":{parts.port}" if parts.port else ""
-    return urlunsplit(parts._replace(netloc=f"{user}:***@{host}{port}"))
+    """A connection URL with its passwords replaced, safe to print or log."""
+    return _USER_PASSWORD.sub(r"\1***@", _QUERY_PASSWORD.sub(r"\1***", url))
 
 
 class SqliteBackend:

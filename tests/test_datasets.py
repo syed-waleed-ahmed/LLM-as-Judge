@@ -87,6 +87,11 @@ def test_reads_csv_jsonl_json_and_yaml(tmp_path):
         ("d.json", "[1]", "record 1 is not an object"),
         ("d.json", "{broken", "invalid JSON"),
         ("d.yaml", "a: [unclosed", "invalid YAML"),
+        # Well-formed, but Python can't hold the value.
+        ("d.jsonl", '{"id": %s}\n' % ("1" * 5000), "line 1: invalid JSON"),
+        ("d.json", '[{"id": %s}]' % ("1" * 5000), "invalid JSON"),
+        ("d.yaml", "- {id: %s}" % ("1" * 5000), "invalid YAML"),
+        ("d.yaml", "- {task_description: 2024-13-45}", "invalid YAML"),
         ("d.csv", "a,b\n1,2,3\n", "too many values"),
     ],
 )
@@ -462,6 +467,19 @@ def test_a_torn_checkpoint_line_does_not_break_later_resumes(
     second = DatasetRunner(judge, checkpoint=checkpoint, resume=True).run(pairwise_records(4))
     assert second.resumed == 4  # the earlier resume left a well-formed file
     assert all(line.endswith("}") for line in checkpoint.read_text("utf-8").splitlines())
+
+
+def test_resume_after_a_write_cut_inside_a_character(
+    tmp_path, hermetic_settings, single_criterion_payload
+):
+    checkpoint = tmp_path / "run.ckpt.jsonl"
+    judge = Judge(provider=FakeProvider(single_criterion_payload), settings=hermetic_settings)
+    DatasetRunner(judge, checkpoint=checkpoint).run(pairwise_records(2))
+    with checkpoint.open("ab") as fh:
+        fh.write('{"v": 1, "id": "r2", "error": "é'.encode()[:-1])
+    report = DatasetRunner(judge, checkpoint=checkpoint, resume=True).run(pairwise_records(3))
+    assert report.complete and report.resumed == 2
+    assert set(read_checkpoint(checkpoint, "pairwise")) == {"r0", "r1", "r2"}
 
 
 def test_resume_refuses_changed_records(tmp_path, hermetic_settings, single_criterion_payload):

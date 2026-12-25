@@ -217,7 +217,7 @@ def test_runner_stress_keeps_order_and_checkpoint_integrity(tmp_path):
 
 def test_bandit_reports_no_unreviewed_issues():
     pytest.importorskip("bandit")
-    result = subprocess.run(  # noqa: S603 - fixed argument list, no shell
+    result = subprocess.run(
         [
             sys.executable,
             "-m",

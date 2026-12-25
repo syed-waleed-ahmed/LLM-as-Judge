@@ -7,7 +7,7 @@ Run with::
 All evaluation logic lives in the :mod:`llm_judge` package. The dashboard is a
 thin layer over it, so the UI, CLI, REST API and Python callers behave the same.
 Set ``JUDGE_DEMO_MODE=true`` for a public deployment (quotas, input caps,
-session-only storage); see DEPLOYMENT.md.
+session-only storage); see docs/project/deployment.md.
 """
 
 from __future__ import annotations

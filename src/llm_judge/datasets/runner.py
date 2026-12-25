@@ -165,15 +165,16 @@ class _CheckpointWriter:
 def read_checkpoint(path: Path, kind: DatasetKind) -> dict[str, CheckpointEntry]:
     """Load a checkpoint. Later lines for the same id win (retries append)."""
     entries: dict[str, CheckpointEntry] = {}
-    # Not splitlines(): it also breaks at separators such as U+2028, which a judge's
-    # explanation may contain and JSON does not escape.
-    lines = path.read_text(encoding="utf-8").rstrip("\n").split("\n")
+    # Bytes, because a crash can cut the last line inside a character. Not splitlines() on
+    # text: it also breaks at separators such as U+2028, which a judge's explanation may
+    # contain and JSON does not escape.
+    lines = path.read_bytes().rstrip(b"\n").split(b"\n")
     for number, line in enumerate(lines, start=1):
         if not line.strip():
             continue
         try:
             data = json.loads(line)
-        except (json.JSONDecodeError, RecursionError):
+        except (ValueError, RecursionError):  # not JSON, or not UTF-8
             if number == len(lines):  # a write cut short by a crash; that row reruns
                 logger.warning("Ignoring incomplete last line of checkpoint %s", path)
                 continue

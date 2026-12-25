@@ -12,8 +12,8 @@ benchmark samples. By taking part, you agree to follow the
   If you can, reproduce bugs with `--provider mock`, so no API key is needed.
 - **Pick up an issue.** Issues labelled `good first issue` are a good start.
   Comment on the issue before you begin larger work, so effort isn't duplicated.
-- **Improve the docs.** The documentation site is built from `README.md`, the
-  top-level project files and `docs/`.
+- **Improve the docs.** The documentation site is built from `docs/`, whose guides
+  show sections of `README.md`.
 - **Report a security vulnerability** privately, as described in
   [`SECURITY.md`](https://github.com/syed-waleed-ahmed/LLM-as-Judge/blob/main/SECURITY.md),
   never in a public issue.
@@ -71,8 +71,8 @@ noisy diffs.
 3. Add or update tests. New behaviour needs tests, and they must run offline,
    without an API key or network access.
 4. Update the docs where behaviour or configuration changes: `README.md`,
-   `.env.example`, `API_REFERENCE.md` for CLI commands and REST routes (a test
-   checks this), and the pages under `docs/`.
+   `.env.example`, `docs/project/api-reference.md` for CLI commands and REST
+   routes (a test checks this), and the other pages under `docs/`.
 5. Add an entry under **Unreleased** in `CHANGELOG.md`.
 6. Open the pull request and fill in the template. CI must pass before
    merging.
@@ -108,8 +108,8 @@ These keep the project usable by anyone, at no cost:
 - **Adding a provider?** Implement the `LLMProvider` protocol in
   `src/llm_judge/providers/` and register it with `register_provider` (or,
   for a separate package, the `llm_judge.providers` entry-point group). The
-  judging logic shouldn't need any changes. See
-  [`ARCHITECTURE.md`](https://github.com/syed-waleed-ahmed/LLM-as-Judge/blob/main/ARCHITECTURE.md).
+  judging logic shouldn't need any changes. See the
+  [architecture page](https://github.com/syed-waleed-ahmed/LLM-as-Judge/blob/main/docs/project/architecture.md).
 
 ## Releases (maintainers)
 
@@ -121,5 +121,5 @@ These keep the project usable by anyone, at no cost:
 
 The release workflow builds the package and creates the tag and the GitHub
 Release, using that version's changelog section as the notes. It also
-publishes to PyPI (`llm-as-judge-platform`) when "Publish to PyPI" is ticked. See
-[`DEPLOYMENT.md`](https://github.com/syed-waleed-ahmed/LLM-as-Judge/blob/main/DEPLOYMENT.md).
+publishes to PyPI (`llm-as-judge-platform`) when "Publish to PyPI" is ticked. See the
+[deployment guide](https://github.com/syed-waleed-ahmed/LLM-as-Judge/blob/main/docs/project/deployment.md).

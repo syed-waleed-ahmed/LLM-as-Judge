@@ -7,6 +7,7 @@ using the offline mock judge, so nothing touches the network.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -244,6 +245,8 @@ def test_analytics_draws_the_criterion_means_of_both_outputs(app):
     # The mock judge scores every sample above the bottom of its scale.
     assert {trace["name"] for trace in figure["data"]} == {"Output A", "Output B"}
     assert all(value > 0 for trace in figure["data"] for value in trace["x"])
+    labels = [label for trace in figure["data"] for label in trace["text"]]
+    assert all(re.fullmatch(r"\d\.\d\d", label) for label in labels), labels
 
 
 def test_session_settings_reach_the_judge(tmp_path, monkeypatch):

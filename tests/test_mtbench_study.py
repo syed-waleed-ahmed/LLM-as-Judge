@@ -113,6 +113,13 @@ def test_published_verdicts_cannot_carry_a_spreadsheet_formula(tmp_path):
     assert row["id"] == "'=1+1"
 
 
+def test_results_may_hold_unicode_line_separators(tmp_path):
+    row = {**_result("q81-gpt-llama", "A", "A"), "comment": "first\u2028second"}
+    results = tmp_path / "r.jsonl"
+    results.write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
+    assert study.read_results(results) == [row]
+
+
 def test_results_without_a_judged_row_are_refused(tmp_path):
     results = tmp_path / "r.jsonl"
     results.write_text(json.dumps({"id": "q81-gpt-llama", "ok": False}) + "\n", encoding="utf-8")
@@ -140,7 +147,7 @@ def test_a_changed_download_is_refused(tmp_path, monkeypatch):
 
 
 def test_the_published_figures_follow_from_the_published_verdicts():
-    """BENCHMARKS.md must not drift from benchmarks/mtbench/*.csv, or the other way round."""
+    """The benchmarks page must not drift from benchmarks/mtbench/*.csv, or the other way round."""
     with (ROOT / "benchmarks/mtbench/gpt-oss-120b.csv").open(encoding="utf-8") as handle:
         rows = list(csv.DictReader(handle))
     judged = [
@@ -159,7 +166,7 @@ def test_the_published_figures_follow_from_the_published_verdicts():
     def cell(estimate) -> str:
         return f"{estimate.value:.1%} ({estimate.ci_low:.1%} to {estimate.ci_high:.1%})"
 
-    text = (ROOT / "BENCHMARKS.md").read_text(encoding="utf-8")
+    text = (ROOT / "docs/project/benchmarks.md").read_text(encoding="utf-8")
     for name, report in (("`openai/gpt-oss-120b`", judge), ("GPT-4, published verdicts", gpt4)):
         line = f"| {name} | {cell(report.agreement)} | {cell(report.agreement_without_ties)} |"
         assert line in text, line

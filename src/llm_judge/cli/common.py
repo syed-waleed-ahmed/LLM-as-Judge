@@ -137,7 +137,12 @@ def load_settings(args: argparse.Namespace) -> Settings:
         updates["mitigate_position_bias"] = not args.single_order
     if getattr(args, "temperature", None) is not None:
         updates["temperature"] = args.temperature
-    settings = config.get_settings()
+    try:
+        settings = config.get_settings()
+    except PydanticValidationError as exc:
+        # Without the values: one of them could be a key put in the wrong variable.
+        problems = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
+        raise CliError(f"invalid settings: {problems}") from None
     return settings.model_copy(update=updates) if updates else settings
 
 

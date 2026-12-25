@@ -268,6 +268,17 @@ def test_rank_command_accepts_a_mapping_and_json_output(real_judge_with, capsys,
     assert payload["leaderboard"][0]["candidate"] == "a"
 
 
+def test_rank_command_refuses_a_candidate_without_an_output(real_judge_with, capsys, tmp_path):
+    provider = SlotAwareProvider(by_quality)
+    real_judge_with(provider)
+    candidates = tmp_path / "c.json"
+    items = [{"id": "a", "output": "best"}, {"id": "b", "output": None}]
+    candidates.write_text(json.dumps(items), encoding="utf-8")
+    assert main(["rank", "--task", "t", "--candidates-file", str(candidates)]) == 2
+    assert "candidate 'b'" in capsys.readouterr().err
+    assert provider.calls == 0
+
+
 def test_rank_command_reads_candidates_saved_with_a_byte_order_mark(
     real_judge_with, capsys, tmp_path
 ):
@@ -303,7 +314,12 @@ def test_text_files_that_cannot_be_read_exit_with_an_error(tmp_path, capsys):
 
 @pytest.mark.parametrize(
     "content",
-    ["not json", json.dumps([1, 2]), json.dumps([{"id": "x"}, {"id": "x"}])],
+    [
+        "not json",
+        json.dumps([1, 2]),
+        json.dumps([{"id": "x"}, {"id": "x"}]),
+        pytest.param('{"x": %s}' % ("1" * 5000), id="number too long to read"),
+    ],
 )
 def test_rank_command_rejects_bad_candidate_files(real_judge_with, tmp_path, content):
     real_judge_with(FakeProvider("{}"))
@@ -378,6 +394,19 @@ def test_unknown_provider_exits_with_an_error(keyless_settings, capsys):
     assert "Unknown provider" in capsys.readouterr().err
 
 
+def test_an_invalid_setting_exits_with_an_error_that_names_it(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)  # no developer .env
+    monkeypatch.setattr(config_module, "get_settings", Settings)
+    monkeypatch.setenv("JUDGE_TEMPERATURE", "5")
+    monkeypatch.setenv("JUDGE_MAX_RETRIES", "sk-secret")
+    assert main(["evaluate", "--task", "t", "--output-a", "a", "--output-b", "b"]) == 2
+    error = capsys.readouterr().err
+    assert error.startswith("error: invalid settings: ")
+    assert "JUDGE_TEMPERATURE: Input should be less than or equal to 2" in error
+    assert "JUDGE_MAX_RETRIES: " in error
+    assert "sk-secret" not in error  # the value could be a key put in the wrong place
+
+
 def test_version_command(capsys):
     assert main(["version"]) == 0
     assert __version__ in capsys.readouterr().out
@@ -394,7 +423,7 @@ def test_cli_usage_errors_exit_2_and_respect_log_level(mock_settings, capsys, mo
     assert logging.getLogger("llm_judge").level == logging.DEBUG
 
 
-# --- console encoding (found by a live run on a cp1252 Windows console) -----------
+# --- console encoding (cp1252 is a common one on Windows) --------------------------
 
 
 def _cp1252_stream():

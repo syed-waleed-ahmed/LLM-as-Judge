@@ -120,12 +120,13 @@ jobs:
           pip install -e ".[dev,postgres]"
 
       - name: Run the store tests on SQLite and PostgreSQL
+        shell: bash # with pipefail, so that a failing test fails the step
         env:
           JUDGE_TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/postgres
         run: |
-          pytest tests/test_store_backends.py -rs -p no:cacheprovider
+          pytest tests/test_store_backends.py -rs -p no:cacheprovider | tee store-tests.txt
           # Fail if the PostgreSQL variants were skipped instead of run.
-          test "$(pytest tests/test_store_backends.py -q -p no:cacheprovider -rs | grep -c SKIPPED)" = 0
+          ! grep SKIPPED store-tests.txt
 
   security:
     runs-on: ubuntu-latest

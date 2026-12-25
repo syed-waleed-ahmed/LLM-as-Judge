@@ -16,6 +16,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   holds a `/`, `?` or `#` that is not percent-encoded. The CLI, the dashboard and the connection
   error showed it. URLs with several hosts no longer fail, and IPv6 addresses keep their
   brackets.
+- `--resume` continues after a crash that cut the last checkpoint line inside a character such as
+  "é". It ended with a `UnicodeDecodeError`.
 
 ## [2.6.3] - 2026-12-25
 

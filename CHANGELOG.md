@@ -18,6 +18,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   not with a traceback.
 - An experiment database that can't be opened, or is another kind of file, raises
   `ExperimentError` with its location instead of an error from `sqlite3`.
+- When a dataset has both a column and the same name with spaces around it, the padded one is
+  listed as ignored. It was dropped without a word when it came first.
 
 ## [2.6.2] - 2026-12-25
 

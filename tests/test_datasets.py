@@ -119,6 +119,14 @@ def test_kind_inference_and_aliases():
     assert canonical_columns(["task_description", "prompt"])["prompt"] == "prompt"
 
 
+def test_a_padded_column_is_reported_when_another_has_the_exact_name():
+    for columns in (("output", " output "), (" output ", "output")):
+        row = {"task_description": "t"} | {c: f"from {c!r}" for c in columns}
+        records, report = load_rows([row])
+        assert records[0].output == "from 'output'"
+        assert report.unknown_columns == [" output "]
+
+
 def test_fingerprints():
     r1 = PairwiseRecord(id="1", **PAIR)
     r2 = PairwiseRecord(id="2", **PAIR)

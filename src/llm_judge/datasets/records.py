@@ -140,10 +140,10 @@ def canonical_columns(columns: Iterable[object]) -> dict[str, str]:
     """Map each original column name (as given) to its canonical field name.
 
     Names are compared after trimming whitespace, so ``" output "`` is
-    ``output``. An alias such as ``prompt`` applies only when the canonical
-    column is absent and no earlier column already claimed that field. Any
-    other column keeps its own name and is reported as unknown, so two columns
-    never silently overwrite each other.
+    ``output``, unless another column has exactly that name. An alias such as
+    ``prompt`` applies only when the canonical column is absent and no earlier
+    column already claimed that field. Any other column keeps its own name and
+    is reported as unknown, so two columns never silently overwrite each other.
     """
     original = [str(c) for c in columns]
     present = {c.strip() for c in original}
@@ -156,7 +156,8 @@ def canonical_columns(columns: Iterable[object]) -> dict[str, str]:
             alias = FIELD_ALIASES.get(name.lower())
             if alias and alias not in present:
                 target = alias
-        if target in CANONICAL_FIELDS and target in claimed:
+        taken = target in claimed or (target in original and target != col)
+        if target in CANONICAL_FIELDS and taken:
             target = col  # a second source for the same field: keep it separate
         claimed.add(target)
         mapping[col] = target

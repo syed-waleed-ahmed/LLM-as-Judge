@@ -407,6 +407,7 @@ curl -s http://127.0.0.1:8000/api/v1/evaluate/pairwise \
 | `GET /api/v1/system/status`, `/providers`, `/criteria`, `/statistics`, `GET /health` | Service information |
 
 Protections, all configurable:
+
 - **API keys.** `JUDGE_API_KEYS` (comma-separated), sent as `X-API-Key` or `Authorization: Bearer`.
 - **Admin routes.** Deleting runs and listing all jobs are disabled unless `JUDGE_API_ADMIN_KEY` is set.
 - **Rate limiting.** A per-client limit, with `Retry-After` on 429.
@@ -770,6 +771,7 @@ in every explanation.
 **Fallback (opt-in).** Set `JUDGE_FALLBACK_PROVIDERS` (for example `ollama`) to
 try other providers, in order, when a call to the primary one fails. It is off
 by default and never silent:
+
 - a result answered by a fallback carries a `provider_fallback` warning;
 - it also carries `metadata.fallback` entries naming the provider that failed,
   the one that answered, and the error;

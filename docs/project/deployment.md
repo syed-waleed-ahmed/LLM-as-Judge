@@ -27,15 +27,16 @@ Cloud account (sign in with GitHub at <https://share.streamlit.io>).
    [`.streamlit/secrets.toml.example`](../../.streamlit/secrets.toml.example) with
    your real key:
 
-   ```toml
-   GROQ_API_KEY = "gsk_..."
-   JUDGE_DEMO_MODE = "true"
-   JUDGE_DEMO_SESSION_CALLS = "25"
-   JUDGE_DEMO_DAILY_CALLS = "90"
-   ```
+    ```toml
+    GROQ_API_KEY = "gsk_..."
+    JUDGE_DEMO_MODE = "true"
+    JUDGE_DEMO_SESSION_CALLS = "25"
+    JUDGE_DEMO_DAILY_CALLS = "90"
+    ```
 
-   You can leave `GROQ_API_KEY` out. The demo then runs with the offline mock
-   judge only, and that's fully functional.
+    You can leave `GROQ_API_KEY` out. The demo then runs with the offline mock
+    judge only, and that's fully functional.
+
 4. Click **Deploy**. Community Cloud installs `requirements.txt`, which
    installs this package with its `[ui]` extra (Streamlit and Plotly).
 
@@ -167,6 +168,7 @@ JUDGE_API_KEYS=change-me llm-judge serve --host 0.0.0.0 --port 8000
 ```
 
 Before exposing the API beyond localhost:
+
 - set `JUDGE_API_KEYS`;
 - keep `JUDGE_API_ADMIN_KEY` unset unless you need the admin routes;
 - tune the `JUDGE_API_*` limits (rate, body size, concurrency, rows, queue).

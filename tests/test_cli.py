@@ -423,7 +423,7 @@ def test_cli_usage_errors_exit_2_and_respect_log_level(mock_settings, capsys, mo
     assert logging.getLogger("llm_judge").level == logging.DEBUG
 
 
-# --- console encoding (found by a live run on a cp1252 Windows console) -----------
+# --- console encoding (cp1252 is a common one on Windows) --------------------------
 
 
 def _cp1252_stream():

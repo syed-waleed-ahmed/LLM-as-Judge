@@ -774,10 +774,12 @@ by default and never silent:
   the one that answered, and the error;
 - `metadata.judge` keeps naming the configured judge.
 
-Two things never trigger a fallback: an exhausted demo budget, and a reply
+Two things never trigger a fallback: an exhausted call budget, and a reply
 that fails validation (the repair retry handles that). The mock judge can't be
-a fallback, because its scores aren't LLM judgments. Third-party packages can add providers through the
-`llm_judge.providers` entry-point group (see `llm_judge/providers/registry.py`).
+a fallback, because its scores aren't LLM judgments.
+
+Third-party packages can add providers through the `llm_judge.providers`
+entry-point group (see `llm_judge/providers/registry.py`).
 
 Small local models are weaker judges than large hosted ones. Expect noisier
 scores and more repair retries, and prefer a judge from a different model

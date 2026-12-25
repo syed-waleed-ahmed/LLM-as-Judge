@@ -5,55 +5,18 @@ __pycache__/
 build/
 dist/
 .eggs/
+.ipynb_checkpoints/
 
 # Virtual environments
 .venv/
 venv/
 env/
 
-# Environment variables & secrets
+# Secrets, keys and machine-local settings (.env.example documents the variables)
 .env
 .env.*
 !.env.example
-
-# Streamlit: keep config.toml, never commit secrets
 .streamlit/secrets.toml
-
-# Testing / coverage
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-.coverage
-htmlcov/
-coverage.xml
-.hypothesis/
-
-# Documentation build output and MkDocs plugin caches
-site/
-.cache/
-
-# Editors / IDEs / assistants
-.idea/
-.vscode/
-.claude/settings.local.json
-.claude/worktrees/
-
-# OS-specific
-.DS_Store
-Thumbs.db
-
-# Local batch outputs
-*.results.csv
-*.results.jsonl
-
-# A local code-graph tool's output, regenerable and unused by the project.
-graphify-out/
-
-# Local experiment database and checkpoints
-.llm_judge/
-*.checkpoint.jsonl
-
-# Secrets, keys and machine-local settings: never commit them (.env.example documents the variables)
 *.pem
 *.key
 *.p12
@@ -61,11 +24,38 @@ graphify-out/
 id_rsa*
 id_ed25519*
 
-# OS, editor and log files
-desktop.ini
+# Tests, coverage and tool caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# Documentation build output and MkDocs plugin caches
+site/
+.cache/
+
+# Experiment database, checkpoints and result files of local runs
+.llm_judge/
+*.checkpoint.jsonl
+*.results.csv
+*.results.jsonl
+
+# Editors and assistants
+.idea/
+.vscode/
+.claude/settings.local.json
+.claude/worktrees/
 *.swp
+
+# Operating systems and logs
+.DS_Store
+Thumbs.db
+desktop.ini
 *.log
 
-# Python environments and caches
-.coverage.*
-.ipynb_checkpoints/
+# A local code-graph tool's output
+graphify-out/

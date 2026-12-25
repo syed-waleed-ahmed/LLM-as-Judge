@@ -3,8 +3,6 @@
 # Run on everything with: pre-commit run --all-files
 # CI runs the full gate (mypy, Bandit, tests, docs) on every pull request.
 
-exclude: ^graphify-out/  # generated knowledge-graph artifacts
-
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0

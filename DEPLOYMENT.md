@@ -101,20 +101,17 @@ protection, not billing-grade accounting.
 `scripts/e2e_dashboard.py` drives every page in a real browser (Playwright with
 the installed Microsoft Edge). It runs with both the live and the mock judge,
 exercises the demo quota until it is exhausted, and fails on any Streamlit
-exception or browser console error. See the script's docstring for setup. It
-was run against a fresh clone installed only from `requirements.txt`, with
-configuration from `.streamlit/secrets.toml` exactly as on Community Cloud,
-and every check passed.
+exception or browser console error. See the script's docstring for setup.
 
 ### Smoke test after deploying
 
 1. **Overview** loads. The sidebar shows *Live LLM (groq)* when a key is
    configured, and only *Mock* otherwise.
 2. **Playground → Compare two outputs.** Load the *Summary* example, then
-   click Compare. You should see a blue `groq · <model>` badge, the scores and
-   the per-criterion chart. The sidebar quota caption goes down by one (by two
+   click Compare. You should see a red "Judged by groq/<model>" badge, the scores
+   and the per-criterion chart. The sidebar quota caption goes down by one (by two
    with bias mitigation on).
-3. Switch the sidebar to **Mock** and compare again. You should see an orange
+3. Switch the sidebar to **Mock** and compare again. You should see a yellow
    "Mock judge (not an LLM)" badge.
 4. **Benchmarks:** run `safety`. **Experiments:** run it a second time and
    compare the two runs. The verdict is usually "No significant change".

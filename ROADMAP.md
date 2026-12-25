@@ -1,15 +1,9 @@
 # Roadmap
 
-Version 2.0.0 (released 2026-11-10) turned a pairwise judging library (v1.0.0)
-into an open-source LLM evaluation platform, in the phases below. Version 2.1.0
-closed the remaining gaps that a line-by-line review against the original plan
-found. Versions 2.2.0 to 2.4.0 added a PostgreSQL/Supabase store, live CI
-checks against a real Ollama server, publishing to PyPI, and security
-hardening driven by CodeQL. Version 2.5.0 redesigned the dashboard and the
-documentation site, and 2.6.0 added `llm-judge validate`, which measures the judge
-against human labels. The [delivery report](docs/design/delivery-report.md)
-covers each release up to 2.4.0, and the [changelog](CHANGELOG.md) covers them
-all. The guiding constraints, which still apply to new work:
+What comes next, and the constraints that every change has to meet. The
+[changelog](CHANGELOG.md) lists what each release added.
+
+## Constraints
 
 - **$0 to run.** Use only open-source software and free tiers, with no
   mandatory paid service and no credit card. Every cloud integration is
@@ -18,24 +12,6 @@ all. The guiding constraints, which still apply to new work:
   compatible.
 - **No fake functionality.** A feature counts as done when it is tested.
   Anything not externally verified is labelled as such.
-
-Status key: **done** = implemented and tested; **ready** = implemented and
-tested, waiting for an account-specific step.
-
-| Phase | Scope | Status |
-|---|---|---|
-| 0 | Repository audit ([report](docs/design/phase-0-audit.md)) | done |
-| 1 | Core hardening: neutral prompt, injection-resistant prompting, exact criteria validation, scale normalisation and weights, consistent bias merges, parallel swap runs, JSON repair retries, brace-aware parsing, verbosity and self-preference signals, judge/candidate metadata | done |
-| 2 | Evaluation modes: pointwise, reference-based, multi-candidate ranking | done |
-| 3 | Providers: mock (no key), Ollama (local), generic OpenAI-compatible, provider registry | done |
-| 4 | Datasets: validation, streaming reads, checkpointed and resumable batches, bundled synthetic sample sets | done |
-| 5 | Experiment tracking: SQLite or PostgreSQL/Supabase store (2.2.0; tested in CI against PostgreSQL 16 and verified against a live Supabase project), run comparison, regression detection | done |
-| 6 | REST API (FastAPI, local or self-hosted) and expanded CLI | done |
-| 7 | Multi-page Streamlit dashboard with demo mode and quotas | done |
-| 8 | RAG and agent evaluation, reliability analytics (repeat-sampling confidence intervals) | done |
-| 9 | Security and performance hardening (upload limits, dependency audit, concurrency tests) | done |
-| 10 | Free-tier public demo on Streamlit Community Cloud ([live](https://llm-as-judge.streamlit.app/), [guide](DEPLOYMENT.md)), tested in a browser | done |
-| 11 | Documentation site (MkDocs Material, [published](https://syed-waleed-ahmed.github.io/LLM-as-Judge/)) and release automation ([v2.0.0](https://github.com/syed-waleed-ahmed/LLM-as-Judge/releases/tag/v2.0.0)) and PyPI publishing ([`llm-as-judge-platform`](https://pypi.org/project/llm-as-judge-platform/), 2.3.0) | done |
 
 ## What's next
 

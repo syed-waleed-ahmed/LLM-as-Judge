@@ -957,16 +957,10 @@ benchmark samples.
 
 ## Roadmap
 
-Version 2.0.0 completed the planned phases, and 2.1.0 closed the gaps a
-line-by-line review of the plan found: evaluation modes, providers,
-datasets, experiment tracking, the REST API, the dashboard, RAG and agent
-evaluation, security hardening, and documentation. Versions 2.2.0 to 2.4.0
-added a PostgreSQL/Supabase experiment store, live CI checks against Ollama,
-publishing to PyPI, and security hardening driven by CodeQL. Version 2.5.0
-redesigned the dashboard and the documentation site, and 2.6.0 added
-`llm-judge validate`, which measures the judge against human labels. Open items
-are a larger judge validation, more providers and more benchmark samples. See
-[`ROADMAP.md`](ROADMAP.md) for the status of each phase.
+Open items are a larger validation of the judge against human labels, more
+providers and more benchmark samples. [`ROADMAP.md`](ROADMAP.md) describes them,
+with the constraints that new work has to meet; the
+[changelog](CHANGELOG.md) lists what each release added.
 
 ---
 

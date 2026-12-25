@@ -50,9 +50,10 @@ labelled mock judge.
 - [Citing](#citing)
 - [License](#license)
 
-More documents: [Deployment](DEPLOYMENT.md) ·
-[Architecture](ARCHITECTURE.md) · [API reference](API_REFERENCE.md) ·
-[Benchmarks](BENCHMARKS.md) · [Security policy](SECURITY.md)
+More documents: [Deployment](docs/project/deployment.md) ·
+[Architecture](docs/project/architecture.md) ·
+[API reference](docs/project/api-reference.md) ·
+[Benchmarks](docs/project/benchmarks.md) · [Security policy](SECURITY.md)
 
 ---
 
@@ -221,8 +222,8 @@ License) are served by the app itself from `static/fonts/`.
 
 For a public deployment, set `JUDGE_DEMO_MODE=true`. That adds per-session
 and daily live-call budgets and input caps, and keeps each visitor's data
-session-only. See [`DEPLOYMENT.md`](DEPLOYMENT.md) for free Streamlit
-Community Cloud hosting.
+session-only. See the [deployment guide](docs/project/deployment.md) for free
+hosting on Streamlit Community Cloud.
 
 ### 2. Command line
 
@@ -535,8 +536,8 @@ labelled pairwise run.
 The default judge has been measured this way on public MT-Bench votes. In a
 30-pair pilot it agreed with 72% of the human votes (95% interval 54% to 85%),
 and with 82% of those where neither side said tie (64% to 92%). See
-[BENCHMARKS.md](BENCHMARKS.md#1-agreement-with-people-mt-bench) for the method, the
-comparison with GPT-4 and the limits.
+the [benchmarks](docs/project/benchmarks.md#1-agreement-with-people-mt-bench)
+for the method, the comparison with GPT-4 and the limits.
 
 ### Judge reliability
 
@@ -637,7 +638,7 @@ extra (`pip install -e ".[postgres]"`), then set
 `JUDGE_DB_PATH=postgresql://postgres.<ref>:<password>@<host>:6543/postgres`,
 the "Transaction pooler" connection string from the project's Connect dialog.
 Tables are created on first use, and both backends store the same data.
-[DEPLOYMENT.md](DEPLOYMENT.md#persistent-runs-on-supabase-optional-free)
+The [deployment guide](docs/project/deployment.md#persistent-runs-on-supabase-optional-free)
 covers choosing a pooler and keeping the tables out of Supabase's REST API.
 
 Each run stores its per-row results with
@@ -809,8 +810,8 @@ flowchart LR
     CORE --> PROV
 ```
 
-[`ARCHITECTURE.md`](ARCHITECTURE.md) has the detailed diagram, the request flow
-and the design principles.
+The [architecture page](docs/project/architecture.md) has the detailed diagram,
+the request flow and the design principles.
 
 ```text
 src/llm_judge/           # Installable package (src layout)
@@ -960,8 +961,8 @@ benchmark samples.
 ## Roadmap
 
 Open items are a larger validation of the judge against human labels, more
-providers and more benchmark samples. [`ROADMAP.md`](ROADMAP.md) describes them,
-with the constraints that new work has to meet; the
+providers and more benchmark samples. The [roadmap](docs/project/roadmap.md)
+describes them, with the constraints that new work has to meet; the
 [changelog](CHANGELOG.md) lists what each release added.
 
 ---

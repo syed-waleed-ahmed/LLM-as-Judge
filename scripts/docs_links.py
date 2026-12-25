@@ -1,8 +1,8 @@
 """MkDocs hook: make repository-relative links work on the documentation site.
 
-Docs pages include repository files (README sections, ROADMAP.md, ...), so their
-links are written relative to the repository, such as ``DEPLOYMENT.md`` or
-``.env.example``. Those would 404 on the site. This hook rewrites each one in the
+Docs pages include repository files (README sections, CHANGELOG.md, ...) or link to
+them, so some links are relative to the repository, such as ``SECURITY.md`` or
+``../../.env.example``. Those would 404 on the site. This hook rewrites each one in the
 rendered HTML:
 
 - a file that a docs page renders, or a page under ``docs/``, links to that page;
@@ -26,13 +26,8 @@ GITHUB = "https://github.com/syed-waleed-ahmed/LLM-as-Judge"
 
 # Repository files that a docs page renders in full, and that page's path.
 RENDERED = {
-    "ARCHITECTURE.md": "project/architecture/",
-    "API_REFERENCE.md": "project/api-reference/",
-    "BENCHMARKS.md": "project/benchmarks/",
     "CHANGELOG.md": "project/changelog/",
     "CONTRIBUTING.md": "project/contributing/",
-    "DEPLOYMENT.md": "project/deployment/",
-    "ROADMAP.md": "project/roadmap/",
     "SECURITY.md": "project/security/",
 }
 
@@ -41,7 +36,7 @@ _SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 
 
 def repo_path(href: str) -> str:
-    """``../../ROADMAP.md`` -> ``ROADMAP.md`` (links are relative to the repository root)."""
+    """``../../SECURITY.md`` -> ``SECURITY.md`` (links are relative to the repository root)."""
     return "/".join(part for part in href.split("/") if part not in ("", ".", ".."))
 
 

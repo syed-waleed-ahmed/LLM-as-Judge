@@ -28,13 +28,15 @@ hook = _load_hook()
 @pytest.mark.parametrize(
     ("href", "expected"),
     [
-        ("DEPLOYMENT.md", SITE + "project/deployment/"),
-        ("DEPLOYMENT.md#3-rest-api", SITE + "project/deployment/#3-rest-api"),
-        ("../../ROADMAP.md", SITE + "project/roadmap/"),
-        ("docs/guide/providers.md", SITE + "guide/providers/"),
+        ("SECURITY.md", SITE + "project/security/"),
+        ("SECURITY.md#threat-model", SITE + "project/security/#threat-model"),
+        ("../../CHANGELOG.md", SITE + "project/changelog/"),
+        ("docs/project/deployment.md", SITE + "project/deployment/"),
+        ("docs/project/deployment.md#releases", SITE + "project/deployment/#releases"),
         ("README.md", SITE),
         ("README.md#installation", f"{GITHUB}/blob/main/README.md#installation"),
         (".env.example", f"{GITHUB}/blob/main/.env.example"),
+        ("../../.env.example", f"{GITHUB}/blob/main/.env.example"),
         ("LICENSE", f"{GITHUB}/blob/main/LICENSE"),
         ("scripts/e2e_dashboard.py", f"{GITHUB}/blob/main/scripts/e2e_dashboard.py"),
         ("src/llm_judge", f"{GITHUB}/tree/main/src/llm_judge"),
@@ -68,15 +70,15 @@ def test_missing_repository_files_warn(caplog: pytest.LogCaptureFixture) -> None
 
 def test_on_page_content_rewrites_only_anchor_hrefs() -> None:
     html = (
-        '<p><a href="DEPLOYMENT.md">guide</a> '
+        '<p><a href="SECURITY.md">policy</a> '
         '<a class="x" href="https://example.com">site</a> '
-        '<img src="DEPLOYMENT.md"></p>'
+        '<img src="SECURITY.md"></p>'
     )
     config = SimpleNamespace(get=lambda key: SITE if key == "site_url" else None)
     out = hook.on_page_content(html, page=None, config=config, files=None)
-    assert f'<a href="{SITE}project/deployment/">guide</a>' in out
+    assert f'<a href="{SITE}project/security/">policy</a>' in out
     assert 'href="https://example.com"' in out
-    assert '<img src="DEPLOYMENT.md">' in out
+    assert '<img src="SECURITY.md">' in out
 
 
 def test_every_rendered_file_exists_and_has_a_docs_page() -> None:

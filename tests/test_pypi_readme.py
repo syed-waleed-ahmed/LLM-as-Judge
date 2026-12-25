@@ -26,12 +26,12 @@ pypi_readme = _load_script()
 
 def test_links_images_and_fragments():
     text = (
-        "See [the roadmap](ROADMAP.md) and [Supabase](DEPLOYMENT.md#supabase).\n"
+        "See [the changelog](CHANGELOG.md) and [Supabase](docs/guide.md#supabase).\n"
         "![Shot](docs/assets/shot.png) [![Wrapped](./img/a.PNG)](docs/big.png)\n"
     )
     out = pypi_readme.absolutize(text, REPO, REF)
-    assert "[the roadmap](https://github.com/owner/name/blob/v9.9.9/ROADMAP.md)" in out
-    assert "(https://github.com/owner/name/blob/v9.9.9/DEPLOYMENT.md#supabase)" in out
+    assert "[the changelog](https://github.com/owner/name/blob/v9.9.9/CHANGELOG.md)" in out
+    assert "(https://github.com/owner/name/blob/v9.9.9/docs/guide.md#supabase)" in out
     raw = "https://raw.githubusercontent.com/owner/name/v9.9.9"
     assert f"![Shot]({raw}/docs/assets/shot.png)" in out
     # A link wrapping an image: both targets are rewritten.

@@ -147,7 +147,7 @@ def test_a_changed_download_is_refused(tmp_path, monkeypatch):
 
 
 def test_the_published_figures_follow_from_the_published_verdicts():
-    """BENCHMARKS.md must not drift from benchmarks/mtbench/*.csv, or the other way round."""
+    """The benchmarks page must not drift from benchmarks/mtbench/*.csv, or the other way round."""
     with (ROOT / "benchmarks/mtbench/gpt-oss-120b.csv").open(encoding="utf-8") as handle:
         rows = list(csv.DictReader(handle))
     judged = [
@@ -166,7 +166,7 @@ def test_the_published_figures_follow_from_the_published_verdicts():
     def cell(estimate) -> str:
         return f"{estimate.value:.1%} ({estimate.ci_low:.1%} to {estimate.ci_high:.1%})"
 
-    text = (ROOT / "BENCHMARKS.md").read_text(encoding="utf-8")
+    text = (ROOT / "docs/project/benchmarks.md").read_text(encoding="utf-8")
     for name, report in (("`openai/gpt-oss-120b`", judge), ("GPT-4, published verdicts", gpt4)):
         line = f"| {name} | {cell(report.agreement)} | {cell(report.agreement_without_ties)} |"
         assert line in text, line

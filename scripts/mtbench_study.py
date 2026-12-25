@@ -1,4 +1,4 @@
-"""Measure the judge against the MT-Bench human votes (see BENCHMARKS.md).
+"""Measure the judge against the MT-Bench human votes (see docs/project/benchmarks.md).
 
 MT-Bench human judgments (Zheng et al., 2023, https://arxiv.org/abs/2306.05685) hold
 expert votes on pairs of model answers, and GPT-4's verdict on the same pairs. The

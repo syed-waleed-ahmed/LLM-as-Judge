@@ -6,6 +6,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The API reference, architecture, benchmarks, deployment and roadmap documents moved from the
+  repository's root to `docs/project/`. Their addresses on the documentation site stay the same.
+
 ### Fixed
 
 - `llm_judge.batch.read_records` refuses a row with a missing value: a CSV row with too few
@@ -109,7 +114,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `--max-calls N` on `batch` and `validate` stops a run within a free tier's quota and
   keeps the checkpoint, so `--resume` can continue the next day.
 - `scripts/mtbench_study.py` prepares the public MT-Bench human votes for `validate`.
-  [BENCHMARKS.md](BENCHMARKS.md) has the default judge's results on them.
+  [BENCHMARKS.md](docs/project/benchmarks.md) has the default judge's results on them.
 - The synchronous batch endpoint returns a `stop_reason` when it stops early.
 
 ### Changed

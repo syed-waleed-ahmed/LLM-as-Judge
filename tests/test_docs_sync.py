@@ -12,7 +12,7 @@ from llm_judge.cli import build_parser
 from llm_judge.config import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
-REFERENCE = (ROOT / "API_REFERENCE.md").read_text(encoding="utf-8")
+REFERENCE = (ROOT / "docs/project/api-reference.md").read_text(encoding="utf-8")
 
 
 def _commands() -> list[str]:
@@ -40,23 +40,23 @@ def test_every_rest_route_is_documented():
     for path, operations in spec["paths"].items():
         for method in operations:
             row = re.compile(rf"\|\s*{method.upper()}\s*\|\s*`{re.escape(path)}`\s*\|")
-            assert row.search(REFERENCE), f"{method.upper()} {path} is not in API_REFERENCE.md"
+            assert row.search(REFERENCE), f"{method.upper()} {path} is not in api-reference.md"
 
 
 @pytest.mark.parametrize(
     "name",
     [
         "README.md",
-        "ARCHITECTURE.md",
-        "API_REFERENCE.md",
-        "BENCHMARKS.md",
         "CHANGELOG.md",
         "CODE_OF_CONDUCT.md",
         "CONTRIBUTING.md",
-        "DEPLOYMENT.md",
         "LICENSE",
-        "ROADMAP.md",
         "SECURITY.md",
+        "docs/project/api-reference.md",
+        "docs/project/architecture.md",
+        "docs/project/benchmarks.md",
+        "docs/project/deployment.md",
+        "docs/project/roadmap.md",
     ],
 )
 def test_project_documents_exist(name):

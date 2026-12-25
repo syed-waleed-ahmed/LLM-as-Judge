@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         The project runs on free tiers and local models only, so features must not
-        require a paid service. See the [roadmap](https://github.com/syed-waleed-ahmed/LLM-as-Judge/blob/main/ROADMAP.md)
+        require a paid service. See the [roadmap](https://github.com/syed-waleed-ahmed/LLM-as-Judge/blob/main/docs/project/roadmap.md)
         for what's already planned.
   - type: textarea
     id: problem

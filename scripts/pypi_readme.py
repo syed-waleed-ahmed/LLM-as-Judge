@@ -1,7 +1,7 @@
 """Point README.md's relative links and images at GitHub, for the PyPI page.
 
 PyPI shows the README without the repository's files, so relative links and
-images (screenshots, ROADMAP.md, LICENSE, ...) break there. The release workflow
+images (screenshots, CHANGELOG.md, LICENSE, ...) break there. The release workflow
 runs this on its own checkout just before building, pinning every link to the
 release tag; the README in the repository keeps its relative links.
 

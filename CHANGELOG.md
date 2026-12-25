@@ -6,6 +6,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.6.2] - 2026-12-25
+
 ### Fixed
 
 - `llm-judge rag`, `rank` and `agent` read JSON files saved with a byte order mark. `rag` judged
@@ -874,7 +876,8 @@ of scripts into an installable, tested, and documented framework.
 - Legacy flat modules (`config.py`, `judge.py`, `prompts.py`) superseded by the
   package.
 
-[Unreleased]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.6.1...HEAD
+[Unreleased]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.6.2...HEAD
+[2.6.2]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.6.1...v2.6.2
 [2.6.1]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.6.0...v2.6.1
 [2.6.0]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.5.2...v2.6.0
 [2.5.2]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.5.1...v2.5.2

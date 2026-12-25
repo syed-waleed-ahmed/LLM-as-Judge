@@ -24,6 +24,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Invalid settings, such as `JUDGE_TEMPERATURE=5`, end the CLI with a short error that names them
   and exit code 2. It was a traceback and exit code 1, which means that rows failed or that a run
   regressed.
+- A results file that can't be written, for example because it is open in Excel, ends the CLI
+  with an error and exit code 2 instead of a traceback.
 
 ## [2.6.3] - 2026-12-25
 

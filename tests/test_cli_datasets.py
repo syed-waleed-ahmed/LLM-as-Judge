@@ -274,6 +274,14 @@ def test_max_calls_must_be_positive(tmp_path, capsys):
     assert "at least 1" in capsys.readouterr().err
 
 
+def test_results_that_cannot_be_written_exit_with_an_error(tmp_path, capsys):
+    folder = tmp_path / "results.csv"
+    folder.mkdir()
+    assert main(["benchmark", "summarization", "--output", str(folder)]) == 2
+    last_line = capsys.readouterr().err.splitlines()[-1]
+    assert last_line.startswith("error: ") and "results.csv" in last_line
+
+
 def test_unsupported_output_is_rejected_before_any_evaluation(tmp_path, capsys, monkeypatch):
     def never(*args, **kwargs):
         raise AssertionError("no evaluation should run")

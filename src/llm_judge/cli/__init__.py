@@ -83,6 +83,6 @@ def main(argv: list[str] | None = None) -> int:
     handler: Callable[[argparse.Namespace], int] = args.handler
     try:
         return handler(args)
-    except (LLMJudgeError, CliError, FileNotFoundError) as exc:
+    except (LLMJudgeError, CliError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

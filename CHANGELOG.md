@@ -14,6 +14,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the table above it, instead of "A" and "B".
 - Agent evaluation no longer reports `trace_truncated` for a complete trace whose own text says
   "later step(s) omitted".
+- A text file that isn't UTF-8 or can't be opened ends the CLI with a short error and exit code 2,
+  not with a traceback.
 
 ## [2.6.2] - 2026-12-25
 

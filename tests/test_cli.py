@@ -306,6 +306,15 @@ def test_text_files_are_read_without_their_byte_order_mark(real_judge_with, tmp_
     assert "\ufeff" not in prompt
 
 
+def test_text_files_that_cannot_be_read_exit_with_an_error(tmp_path, capsys):
+    latin = tmp_path / "answer.txt"
+    latin.write_bytes("café".encode("cp1252"))
+    for path, reason in ((latin, "not UTF-8 text"), (tmp_path, "can't read")):
+        assert main(["grade", "--task", "t", "--output-file", str(path)]) == 2
+        error = capsys.readouterr().err
+        assert error.startswith("error: ") and str(path) in error and reason in error
+
+
 @pytest.mark.parametrize(
     "content",
     ["not json", json.dumps([1, 2]), json.dumps([{"id": "x"}, {"id": "x"}])],

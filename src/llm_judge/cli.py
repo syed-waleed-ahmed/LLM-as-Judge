@@ -78,7 +78,12 @@ def _call_limit(value: str) -> int:
 
 def _read_file(path: str) -> str:
     """A UTF-8 file's text, without the byte order mark that some Windows programs add."""
-    return Path(path).read_text(encoding="utf-8-sig")
+    try:
+        return Path(path).read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        raise CliError(f"{path} is not UTF-8 text") from None
+    except OSError as exc:
+        raise CliError(f"can't read {path}: {exc.strerror}") from None
 
 
 def _read_text_arg(value: str | None, file_value: str | None, name: str) -> str:

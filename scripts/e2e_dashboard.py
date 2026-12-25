@@ -110,7 +110,7 @@ with sync_playwright() as p:
     page.get_by_role("button", name="Compare", exact=True).click()
     idle(page, 120)
     check("playground: live verdict", text_visible(page, r"preferred overall|tie overall", 120_000))
-    check("playground: live badge", text_visible(page, r"groq · openai/gpt-oss-120b"))
+    check("playground: live badge", text_visible(page, r"Judged by groq/openai/gpt-oss-120b"))
     check("sidebar: quota decremented", text_visible(page, r"5/6 live judge calls left"))
     no_exceptions(page, "playground live")
     shot(page, "02_playground_live")
@@ -151,7 +151,7 @@ with sync_playwright() as p:
 
     # --- Datasets ----------------------------------------------------------------------
     nav(page, "Datasets")
-    check("datasets: validation summary", text_visible(page, r"Validation: \d+/\d+ valid rows"))
+    check("datasets: validation summary", text_visible(page, r"Validation: \d+ of \d+ rows valid"))
     page.get_by_role("button", name=re.compile(r"^Evaluate \d+ row")).click()
     idle(page)
     check("datasets: run summary", text_visible(page, r"Rows evaluated"))

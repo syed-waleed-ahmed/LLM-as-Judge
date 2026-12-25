@@ -1,4 +1,4 @@
-"""RAG evaluation and agent trajectory evaluation (Phase 8)."""
+"""RAG evaluation and agent trajectory evaluation."""
 
 from __future__ import annotations
 
@@ -253,3 +253,17 @@ def test_invalid_traces_are_rejected():
         AgentTrace.model_validate({"task": "", "final_answer": "x"})
     with pytest.raises(PydanticValidationError):
         AgentTrace.model_validate({"task": "t", "steps": [{"type": "dance"}]})
+
+
+def test_long_agent_traces_keep_the_final_answer():
+    steps = [{"type": "message", "content": "x" * 1500} for _ in range(5)]
+    trace = AgentTrace(task="Do it", steps=steps, final_answer="The answer is 42.")
+    text = render_trace(trace, max_chars=4000)
+    assert len(text) <= 4000 and text.endswith("Final answer: The answer is 42.")
+    assert "later step(s) omitted" in text
+
+    provider = FakeProvider(make_pointwise_payload(("Task Completion", 6)))
+    judge = _judge(provider, max_input_chars=4000)
+    result = judge.evaluate_agent(trace, "Task Completion")
+    assert "trace_truncated" in [c.code for c in result.checks]
+    assert "The answer is 42." in provider.messages[0][1]["content"]

@@ -5,7 +5,9 @@ import json
 import pytest
 
 from llm_judge.exceptions import ResponseParsingError
-from llm_judge.parsing import parse_judge_result
+from llm_judge.parsing import extract_json_object, parse_judge_result
+
+from .conftest import make_entry, make_payload
 
 VALID = {
     "criteria": [
@@ -95,3 +97,40 @@ def test_library_fields_are_never_read_from_model_output():
     assert result.overall_score_a is None
     assert result.warnings == []
     assert result.metadata == {}
+
+
+def _reply(score_a: int, score_b: int) -> str:
+    return json.dumps(make_payload(make_entry("Helpfulness", score_a, score_b)))
+
+
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        "<think>First idea: {draft} but B is right.</think>\n{final}",
+        "<think>one</think> <THINKING>{draft}</THINKING> ```json\n{final}\n```",
+        # Some chat templates leave out the opening tag.
+        "First idea: {draft} but no.</think>\n{final}",
+        "My draft was {draft}. After checking again: {final}",
+        "{draft}\n\nCorrection:\n{final}\nI used {{braces}} above.",
+    ],
+)
+def test_the_final_answer_counts_and_not_the_draft(wrap):
+    raw = wrap.replace("{draft}", _reply(9, 1)).replace("{final}", _reply(2, 8))
+    result = parse_judge_result(raw)
+    assert (result.criteria[0].output_a_score, result.criteria[0].output_b_score) == (2, 8)
+
+
+def test_a_reply_that_never_left_its_reasoning_is_no_answer():
+    with pytest.raises(ResponseParsingError):
+        parse_judge_result(f"<think>Perhaps {_reply(9, 1)} or")
+
+
+def test_a_later_object_without_scores_does_not_replace_the_answer():
+    raw = f'Result: {_reply(2, 8)} Usage: {{"tokens": 12}}'
+    assert parse_judge_result(raw).criteria[0].output_b_score == 8
+
+
+def test_an_explanation_may_mention_the_tag():
+    payload = json.loads(_reply(2, 8))
+    payload["overall_comment"] = "Output A leaks its </think> tag."
+    assert extract_json_object(json.dumps(payload))["overall_comment"].endswith("</think> tag.")

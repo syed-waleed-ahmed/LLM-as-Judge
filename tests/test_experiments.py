@@ -1,13 +1,13 @@
-"""Experiment tracking: store, reproducibility metadata, comparisons and CLI (Phase 5)."""
+"""Experiment tracking: store, reproducibility metadata, comparisons and CLI."""
 
 from __future__ import annotations
 
 import json
+import random
 import sqlite3
 
 import pytest
 
-import llm_judge.config as config_module
 from llm_judge.cli import main
 from llm_judge.config import Settings
 from llm_judge.datasets import DatasetRunner, PairwiseRecord, PointwiseRecord, load_sample
@@ -24,7 +24,13 @@ from llm_judge.judge import Judge
 from llm_judge.models import Criterion
 from llm_judge.providers import MockProvider
 
-from .conftest import FnProvider, make_pointwise_payload, single_output, slots
+from .conftest import (
+    FnProvider,
+    make_pointwise_payload,
+    pairwise_records,
+    single_output,
+    slots,
+)
 
 
 def _judge(**overrides) -> Judge:
@@ -159,6 +165,13 @@ def test_reproducibility_config_has_no_secrets():
     assert "secret" not in json.dumps(config)
 
 
+def test_run_lookup_treats_wildcards_literally():
+    store = ExperimentStore(":memory:")
+    judge = _judge()
+    record_dataset_run(store, DatasetRunner(judge).run(pairwise_records(1)), judge)
+    assert store.get_run("%") is None and store.get_run("_") is None
+
+
 # --- comparisons -----------------------------------------------------------------------------
 
 
@@ -285,17 +298,68 @@ def test_confidence_interval_methods():
     assert method == "normal" and low < 0 < high
 
 
+@pytest.mark.parametrize("rows", [5, 8, 12, 20])
+def test_equal_systems_rarely_differ(rows):
+    """A 95% interval may miss zero in 5% of the comparisons of two equal systems, not in 17%."""
+    rng = random.Random(7)
+    runs = 800
+    misses = 0
+    for _ in range(runs):
+        low, high, _method = confidence_interval([rng.gauss(0, 0.1) for _ in range(rows)])
+        misses += low > 0 or high < 0
+    assert misses / runs < 0.075
+
+
+@pytest.mark.parametrize(
+    ("n", "t"), [(2, 12.7062), (3, 4.3027), (5, 2.7764), (10, 2.2622), (11, 2.2281), (29, 2.0484)]
+)
+def test_the_interval_uses_the_t_distribution(n, t):
+    # Values 0 and 2 in equal numbers, plus a 1 when n is odd: the mean is 1.
+    values = [0.0, 2.0] * (n // 2) + [1.0] * (n % 2)
+    spread = ((n // 2) * 2 / (n - 1)) ** 0.5
+    low, high, method = confidence_interval(values)
+    assert method == "t"
+    assert (high - low) / 2 == pytest.approx(t * spread / n**0.5, rel=1e-3)
+    assert (high + low) / 2 == pytest.approx(1)
+
+
+def test_run_comparisons_count_failed_rows_and_refuse_thin_evidence():
+    store = ExperimentStore(":memory:")
+    judge = _judge()
+    base = record_dataset_run(store, DatasetRunner(judge).run(pairwise_records(10)), judge)
+
+    def mostly_down(messages):
+        if slots(messages)[0] not in ("a0", "a1"):
+            raise ProviderError("judge down", retryable=False)
+        return json.loads(MockProvider().complete_json(messages))
+
+    failing = Judge(provider=FnProvider(mostly_down), settings=Settings(_env_file=None))
+    cand = record_dataset_run(store, DatasetRunner(failing).run(pairwise_records(10)), failing)
+    comparison = compare_runs(store, base.id, cand.id)
+    assert comparison.verdict == "insufficient_data"
+    assert comparison.candidate_failed_rows == 8 and comparison.matched_rows == 2
+    assert any("failed in the candidate run" in w for w in comparison.warnings)
+    assert any("too few for a reliable verdict" in w for w in comparison.warnings)
+
+    partial = DatasetRunner(judge).run(pairwise_records(4))
+    short = record_dataset_run(store, partial, judge)
+    warnings = compare_runs(store, base.id, short.id).warnings
+    assert any("missing from the candidate run" in w for w in warnings)
+
+
+def test_comparisons_notice_changed_criterion_weights():
+    store = ExperimentStore(":memory:")
+    judge = _judge()
+    light = Criterion(name="Helpfulness", description="d", weight=1)
+    heavy = Criterion(name="Helpfulness", description="d", weight=5)
+    a = record_dataset_run(store, DatasetRunner(judge, [light]).run(pairwise_records(3)), judge)
+    b = record_dataset_run(store, DatasetRunner(judge, [heavy]).run(pairwise_records(3)), judge)
+    assert a.config["criteria"][0]["weight"] == 1
+    warnings = compare_runs(store, a.id, b.id).warnings
+    assert any("criterion definitions" in w for w in warnings)
+
+
 # --- CLI ------------------------------------------------------------------------------
-
-
-@pytest.fixture
-def mock_cli(monkeypatch, tmp_path):
-    monkeypatch.setattr(
-        config_module,
-        "get_settings",
-        lambda: Settings(_env_file=None, provider="mock", db_path=str(tmp_path / "exp.db")),
-    )
-    return tmp_path
 
 
 def _run_ids(capsys) -> list[str]:
@@ -303,11 +367,11 @@ def _run_ids(capsys) -> list[str]:
     return [line.split()[0] for line in capsys.readouterr().out.splitlines() if line.strip()]
 
 
-def test_cli_records_compares_exports_and_deletes(mock_cli, capsys):
-    data = mock_cli / "qa.jsonl"
+def test_cli_records_compares_exports_and_deletes(mock_settings, tmp_path, capsys):
+    data = tmp_path / "qa.jsonl"
     main(["datasets", "export", "general_qa", "--output", str(data)])
     main(
-        ["batch", "--input", str(data), "--output", str(mock_cli / "v1.csv"), "--experiment", "qa"]
+        ["batch", "--input", str(data), "--output", str(tmp_path / "v1.csv"), "--experiment", "qa"]
     )
     assert "Recorded run" in capsys.readouterr().out
 
@@ -315,7 +379,7 @@ def test_cli_records_compares_exports_and_deletes(mock_cli, capsys):
     for row in rows:
         if row["id"] in ("qa-1", "qa-2", "qa-3", "qa-5"):
             row["output"] = "I am not sure."
-    v2 = mock_cli / "qa_v2.jsonl"
+    v2 = tmp_path / "qa_v2.jsonl"
     v2.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
     main(["benchmark", str(v2), "--experiment", "qa", "--run-name", "v2"])
     capsys.readouterr()
@@ -337,7 +401,7 @@ def test_cli_records_compares_exports_and_deletes(mock_cli, capsys):
     assert json.loads(capsys.readouterr().out)["name"] == "v2"
 
     for suffix in ("csv", "jsonl"):
-        out = mock_cli / f"export.{suffix}"
+        out = tmp_path / f"export.{suffix}"
         assert main(["experiments", "export", candidate, "--output", str(out)]) == 0
         assert out.read_text(encoding="utf-8").count("qa-") >= 6
     capsys.readouterr()
@@ -347,7 +411,7 @@ def test_cli_records_compares_exports_and_deletes(mock_cli, capsys):
     assert _run_ids(capsys) == [baseline]
 
 
-def test_cli_empty_database_and_unknown_run(mock_cli, capsys):
+def test_cli_empty_database_and_unknown_run(mock_settings, tmp_path, capsys):
     assert main(["experiments", "list"]) == 0
     assert "No experiments" in capsys.readouterr().out
     assert main(["experiments", "runs"]) == 0

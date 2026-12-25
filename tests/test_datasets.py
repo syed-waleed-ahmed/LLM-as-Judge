@@ -36,9 +36,16 @@ from llm_judge.datasets.samples import get_sample
 from llm_judge.datasets.validation import ensure_single_kind
 from llm_judge.exceptions import ProviderError
 from llm_judge.judge import Judge
-from llm_judge.providers import MockProvider
+from llm_judge.providers import CallBudget, MockProvider, QuotaProvider
 
-from .conftest import FakeProvider, FnProvider, make_pointwise_payload, single_output, slots
+from .conftest import (
+    FakeProvider,
+    FnProvider,
+    make_pointwise_payload,
+    pairwise_records,
+    single_output,
+    slots,
+)
 
 
 def _settings(**overrides) -> Settings:
@@ -102,6 +109,51 @@ def test_empty_csv_yields_nothing(tmp_path):
     assert list(iter_rows(_write(tmp_path / "e.csv", ""))) == []
 
 
+def test_yaml_aliases_are_rejected(tmp_path):
+    bomb = 'a: &a ["x","x","x","x","x","x","x","x","x","x"]\nb: &b [*a,*a,*a,*a,*a,*a,*a,*a]\n'
+    path = tmp_path / "bomb.yaml"
+    path.write_text(bomb + "records:\n  - {task_description: t, output: *b}\n", "utf-8")
+    with pytest.raises(DatasetError, match="aliases are not allowed"):
+        list(iter_rows(path))
+
+
+def test_non_string_yaml_keys_do_not_crash(tmp_path):
+    path = tmp_path / "keys.yaml"
+    path.write_text("- {task_description: t, output: o, 7: extra}\n", "utf-8")
+    records, report = load_dataset(path, settings=_settings())
+    assert report.ok and report.unknown_columns == ["7"]
+
+
+def test_padded_column_names_are_recognised(tmp_path):
+    path = tmp_path / "padded.csv"
+    path.write_text("id, task_description , output\n1, Explain DNS, It maps names.\n", "utf-8")
+    records, report = load_dataset(path, settings=_settings())
+    assert report.ok and records[0].task_description == " Explain DNS"
+
+
+def test_encoding_and_csv_size_errors_are_dataset_errors(tmp_path):
+    latin = tmp_path / "latin.csv"
+    latin.write_bytes("task_description,output\ncaf\xe9,ok\n".encode("cp1252"))
+    with pytest.raises(DatasetError, match="not valid UTF-8"):
+        list(iter_rows(latin))
+    big = tmp_path / "big.csv"
+    big.write_text("task_description,output\nt," + "x" * 200_000 + "\n", "utf-8")
+    assert len(list(iter_rows(big))[0]["output"]) == 200_000
+
+
+@pytest.mark.parametrize("name", ["rows.jsonl", "rows.json", "rows.csv"])
+def test_files_saved_with_a_byte_order_mark_are_read(tmp_path, name):
+    row = {"task_description": "t", "output": "o"}
+    text = {
+        "rows.jsonl": json.dumps(row) + "\n",
+        "rows.json": json.dumps([row]),
+        "rows.csv": "task_description,output\nt,o\n",
+    }[name]
+    path = tmp_path / name
+    path.write_text(text, encoding="utf-8-sig")
+    assert list(iter_rows(path)) == [row]
+
+
 # --- records --------------------------------------------------------------------------------
 
 
@@ -151,6 +203,17 @@ def test_sampling_and_splitting_are_reproducible():
         split_records(items, (0.5, 0.2))
     with pytest.raises(Exception, match="non-negative"):
         sample_records(items, -1)
+
+
+def test_two_aliases_for_one_field_do_not_overwrite_each_other():
+    mapping = canonical_columns(["prompt", "question", "response"])
+    assert mapping == {"prompt": "task_description", "question": "question", "response": "output"}
+    records, report = load_dataset(
+        [{"prompt": "Explain DNS", "question": "", "output": "It maps names."}],
+        settings=_settings(),
+    )
+    assert report.ok and records[0].task_description == "Explain DNS"
+    assert report.unknown_columns == ["question"]
 
 
 # --- validation ----------------------------------------------------------------------------
@@ -249,14 +312,28 @@ def test_mixed_kinds_cannot_run_together():
         ensure_single_kind([])
 
 
-# --- runner -----------------------------------------------------------------------------------
+def test_nested_field_values_are_rejected_not_stringified():
+    records, report = load_dataset(
+        [{"task_description": "t", "output": ["x"] * 3}, {"task_description": "t", "output": "ok"}],
+        settings=_settings(),
+    )
+    assert [r.id for r in records] == ["1"]
+    assert "must be text or numbers, not list" in report.issues[0].message
 
 
-def _pairs(n: int) -> list[PairwiseRecord]:
-    return [
-        PairwiseRecord(id=f"r{i}", task_description="t", output_a=f"a{i}", output_b="b")
-        for i in range(n)
+def test_duplicate_id_issues_report_the_original_row():
+    rows = [
+        {"id": "a", "task_description": "t", "output": "o"},
+        {"task_description": "t"},  # invalid, so it is skipped
+        {"id": "b", "task_description": "t", "output": "o"},
+        {"id": "b", "task_description": "t", "output": "o2"},
     ]
+    _, report = load_dataset(rows, settings=_settings())
+    duplicate = next(i for i in report.issues if i.field == "id")
+    assert duplicate.row == 4
+
+
+# --- runner -----------------------------------------------------------------------------------
 
 
 def _failing_provider(bad: set[str], payload: dict):
@@ -272,7 +349,7 @@ def test_runner_evaluates_pairwise_in_input_order(hermetic_settings, single_crit
     judge = Judge(provider=FakeProvider(single_criterion_payload), settings=hermetic_settings)
     seen = []
     report = DatasetRunner(judge, max_workers=3, progress=lambda d, t: seen.append((d, t))).run(
-        _pairs(7)
+        pairwise_records(7)
     )
     assert [o.id for o in report.outcomes] == [f"r{i}" for i in range(7)]
     assert report.succeeded == 7 and report.complete and seen[-1] == (7, 7)
@@ -300,7 +377,7 @@ def test_runner_isolates_failures(hermetic_settings, single_criterion_payload):
     judge = Judge(
         provider=_failing_provider({"a1"}, single_criterion_payload), settings=hermetic_settings
     )
-    report = DatasetRunner(judge).run(_pairs(3))
+    report = DatasetRunner(judge).run(pairwise_records(3))
     assert [o.ok for o in report.outcomes] == [True, False, True]
     assert "judge down" in report.outcomes[1].error
 
@@ -318,23 +395,25 @@ def test_checkpoint_resume_skips_done_and_retries_failed(
 
     provider = FnProvider(recovering)
     judge = Judge(provider=provider, settings=hermetic_settings)
-    first = DatasetRunner(judge, checkpoint=checkpoint).run(_pairs(3))
+    first = DatasetRunner(judge, checkpoint=checkpoint).run(pairwise_records(3))
     assert first.failed == 1
     assert len(checkpoint.read_text(encoding="utf-8").splitlines()) == 3
 
     # Starting again without --resume must not silently mix runs.
     with pytest.raises(DatasetError, match="already exists"):
-        DatasetRunner(judge, checkpoint=checkpoint).run(_pairs(3))
+        DatasetRunner(judge, checkpoint=checkpoint).run(pairwise_records(3))
 
     state["healthy"] = True
     before = provider.calls
-    second = DatasetRunner(judge, checkpoint=checkpoint, resume=True).run(_pairs(3))
+    second = DatasetRunner(judge, checkpoint=checkpoint, resume=True).run(pairwise_records(3))
     assert provider.calls - before == 1  # only the failed row was re-run
     assert second.succeeded == 3 and second.resumed == 2
     assert read_checkpoint(checkpoint, "pairwise")["r1"].ok is True  # the retry appended
 
     before = provider.calls
-    DatasetRunner(judge, checkpoint=checkpoint, resume=True, retry_failed=False).run(_pairs(4))
+    DatasetRunner(judge, checkpoint=checkpoint, resume=True, retry_failed=False).run(
+        pairwise_records(4)
+    )
     assert provider.calls - before == 1  # just the new row r3
 
 
@@ -343,7 +422,7 @@ def test_resume_refuses_a_different_judge_configuration(
 ):
     checkpoint = tmp_path / "run.ckpt.jsonl"
     judge = Judge(provider=FakeProvider(single_criterion_payload), settings=hermetic_settings)
-    DatasetRunner(judge, ["Helpfulness"], checkpoint=checkpoint).run(_pairs(2))
+    DatasetRunner(judge, ["Helpfulness"], checkpoint=checkpoint).run(pairwise_records(2))
 
     other_model = Judge(
         provider=FakeProvider(single_criterion_payload, model="another-model"),
@@ -360,10 +439,12 @@ def test_resume_refuses_a_different_judge_configuration(
     ]
     for candidate, criteria in attempts:
         with pytest.raises(DatasetError, match="different judge configuration"):
-            DatasetRunner(candidate, criteria, checkpoint=checkpoint, resume=True).run(_pairs(3))
+            DatasetRunner(candidate, criteria, checkpoint=checkpoint, resume=True).run(
+                pairwise_records(3)
+            )
     # The original configuration still resumes.
     report = DatasetRunner(judge, ["Helpfulness"], checkpoint=checkpoint, resume=True).run(
-        _pairs(3)
+        pairwise_records(3)
     )
     assert report.resumed == 2 and report.succeeded == 3
 
@@ -373,12 +454,12 @@ def test_a_torn_checkpoint_line_does_not_break_later_resumes(
 ):
     checkpoint = tmp_path / "run.ckpt.jsonl"
     judge = Judge(provider=FakeProvider(single_criterion_payload), settings=hermetic_settings)
-    DatasetRunner(judge, checkpoint=checkpoint).run(_pairs(2))
+    DatasetRunner(judge, checkpoint=checkpoint).run(pairwise_records(2))
     with checkpoint.open("a", encoding="utf-8") as fh:
         fh.write('{"v": 1, "id": "r2", "kind": "pair')  # a crash mid-write
-    first = DatasetRunner(judge, checkpoint=checkpoint, resume=True).run(_pairs(4))
+    first = DatasetRunner(judge, checkpoint=checkpoint, resume=True).run(pairwise_records(4))
     assert first.complete and first.resumed == 2
-    second = DatasetRunner(judge, checkpoint=checkpoint, resume=True).run(_pairs(4))
+    second = DatasetRunner(judge, checkpoint=checkpoint, resume=True).run(pairwise_records(4))
     assert second.resumed == 4  # the earlier resume left a well-formed file
     assert all(line.endswith("}") for line in checkpoint.read_text("utf-8").splitlines())
 
@@ -386,8 +467,11 @@ def test_a_torn_checkpoint_line_does_not_break_later_resumes(
 def test_resume_refuses_changed_records(tmp_path, hermetic_settings, single_criterion_payload):
     checkpoint = tmp_path / "c.jsonl"
     judge = Judge(provider=FakeProvider(single_criterion_payload), settings=hermetic_settings)
-    DatasetRunner(judge, checkpoint=checkpoint).run(_pairs(2))
-    changed = [_pairs(2)[0], _pairs(2)[1].model_copy(update={"output_b": "edited"})]
+    DatasetRunner(judge, checkpoint=checkpoint).run(pairwise_records(2))
+    changed = [
+        pairwise_records(2)[0],
+        pairwise_records(2)[1].model_copy(update={"output_b": "edited"}),
+    ]
     with pytest.raises(DatasetError, match="changed since it was checkpointed"):
         DatasetRunner(judge, checkpoint=checkpoint, resume=True).run(changed)
 
@@ -395,7 +479,7 @@ def test_resume_refuses_changed_records(tmp_path, hermetic_settings, single_crit
 def test_checkpoint_robustness(tmp_path, hermetic_settings, single_criterion_payload):
     checkpoint = tmp_path / "c.jsonl"
     judge = Judge(provider=FakeProvider(single_criterion_payload), settings=hermetic_settings)
-    DatasetRunner(judge, checkpoint=checkpoint).run(_pairs(2))
+    DatasetRunner(judge, checkpoint=checkpoint).run(pairwise_records(2))
     good = checkpoint.read_text(encoding="utf-8")
 
     checkpoint.write_text(good + '{"id": "r9", "kin', encoding="utf-8")  # crash mid-write
@@ -422,11 +506,11 @@ def test_stop_event_interrupts_and_resume_finishes(
         checkpoint=checkpoint,
         stop_event=stop,
         progress=lambda done, total: stop.set() if done >= 1 else None,
-    ).run(_pairs(10))
+    ).run(pairwise_records(10))
     assert first.interrupted and not first.complete
     assert 1 <= len(first.outcomes) < 10
 
-    second = DatasetRunner(judge, checkpoint=checkpoint, resume=True).run(_pairs(10))
+    second = DatasetRunner(judge, checkpoint=checkpoint, resume=True).run(pairwise_records(10))
     assert second.complete and second.succeeded == 10
 
 
@@ -437,7 +521,7 @@ def test_keyboard_interrupt_drains_in_flight_rows(hermetic_settings, single_crit
         return single_criterion_payload
 
     judge = Judge(provider=FnProvider(fn), settings=hermetic_settings)
-    report = DatasetRunner(judge, max_workers=1).run(_pairs(6))
+    report = DatasetRunner(judge, max_workers=1).run(pairwise_records(6))
     ids = {o.id for o in report.outcomes}
     assert report.interrupted
     assert "r0" in ids and "r1" not in ids and "r5" not in ids
@@ -447,6 +531,47 @@ def test_runner_rejects_duplicate_ids(hermetic_settings, single_criterion_payloa
     judge = Judge(provider=FakeProvider(single_criterion_payload), settings=hermetic_settings)
     with pytest.raises(DatasetError, match="unique"):
         DatasetRunner(judge).run([PairwiseRecord(id="x", **PAIR)] * 2)
+
+
+def test_an_exhausted_budget_stops_the_run_with_a_reason():
+    budget = CallBudget(2, name="session budget")
+    judge = Judge(provider=QuotaProvider(MockProvider(), [budget]), settings=_settings())
+    report = DatasetRunner(judge, max_workers=1).run(pairwise_records(6))
+    assert report.interrupted and report.stop_reason and "session budget" in report.stop_reason
+    # The refused rows were never judged, so they are left to resume, not reported as failed.
+    assert (report.succeeded, report.failed) == (2, 0)
+    assert report.succeeded == 2 and len(report.outcomes) < 6
+
+
+def test_a_checkpoint_survives_unusual_line_separators(tmp_path):
+    comment = "one\u2028two\u2029three\x85four"
+
+    path = tmp_path / "run.checkpoint.jsonl"
+    records = [PointwiseRecord(id=str(n), task_description="t", output="o") for n in range(3)]
+    reply = make_pointwise_payload(("Helpfulness", 7), feedback=comment)
+    judge = Judge(provider=FnProvider(lambda _m: reply), settings=Settings(_env_file=None))
+    DatasetRunner(judge, checkpoint=path).run(records)
+
+    def unreachable(_messages):
+        raise AssertionError("a finished row was judged again")
+
+    judge = Judge(provider=FnProvider(unreachable), settings=Settings(_env_file=None))
+    again = DatasetRunner(judge, checkpoint=path, resume=True).run(records)
+    assert [row.result.feedback for row in again.outcomes] == [comment] * 3
+
+
+def test_resuming_with_another_temperature_is_refused(tmp_path):
+    path = tmp_path / "run.checkpoint.jsonl"
+    records = [PointwiseRecord(id="1", task_description="t", output="o")]
+    provider = FnProvider(lambda _m: make_pointwise_payload(("Helpfulness", 7)))
+    for temperature in (0.0, 0.7):
+        judge = Judge(provider=provider, settings=Settings(_env_file=None, temperature=temperature))
+        runner = DatasetRunner(judge, checkpoint=path, resume=True)
+        if temperature:
+            with pytest.raises(DatasetError, match="temperature"):
+                runner.run(records)
+        else:
+            runner.run(records)
 
 
 # --- writers and summary ------------------------------------------------------------------

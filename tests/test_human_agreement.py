@@ -22,6 +22,7 @@ from llm_judge.exceptions import ValidationError
 from llm_judge.human_agreement import human_agreement_markdown, measure_human_agreement
 from llm_judge.judge import Judge
 from llm_judge.models import JudgeResult
+from llm_judge.providers import MockProvider
 from llm_judge.reliability import cohen_kappa
 
 from .conftest import PositionBiasedProvider, SlotAwareProvider, make_entry, make_payload
@@ -331,8 +332,6 @@ def test_kappa_is_undefined_when_nobody_varies():
 
 
 def test_mock_verdicts_are_labelled_as_mock():
-    from llm_judge.providers import MockProvider
-
     run = DatasetRunner(Judge(provider=MockProvider(), settings=_settings())).run(
         [_record(human_winner="A")]
     )

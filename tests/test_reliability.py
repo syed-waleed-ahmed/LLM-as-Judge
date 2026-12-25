@@ -1,7 +1,4 @@
-"""Regression tests for the Phase 1 reliability fixes (audit findings R1-R9).
-
-Each test names the finding it pins down; see docs/design/phase-0-audit.md.
-"""
+"""The judge's safeguards: prompting, validation of replies, scoring and position-bias merges."""
 
 from __future__ import annotations
 
@@ -26,6 +23,7 @@ from .conftest import (
     SlotAwareProvider,
     make_entry,
     make_payload,
+    make_pointwise_payload,
     slots,
 )
 
@@ -39,7 +37,7 @@ def mitigated(hermetic_settings: Settings) -> Settings:
     return hermetic_settings.model_copy(update={"mitigate_position_bias": True})
 
 
-# --- R1: no anchoring in the schema example --------------------------------------
+# --- no anchoring in the schema example --------------------------------------
 
 
 def test_schema_example_contains_no_concrete_scores_or_winners():
@@ -56,7 +54,7 @@ def test_schema_example_uses_each_criterions_own_scale():
     assert "<integer from 0 (worst) to 100 (best)>" in prompt
 
 
-# --- R7: injection-resistant prompting ---------------------------------------------
+# --- injection-resistant prompting ---------------------------------------------
 
 
 def test_untrusted_content_is_wrapped_in_token_markers():
@@ -102,7 +100,7 @@ def test_forged_markers_stay_inside_the_output(hermetic_settings, single_criteri
     assert "possible_prompt_injection" in _codes(result)
 
 
-# --- R4: returned criteria must match the request exactly -----------------------------
+# --- returned criteria must match the request exactly -----------------------------
 
 
 def test_missing_criterion_is_rejected_after_a_repair_attempt(hermetic_settings):
@@ -155,7 +153,7 @@ def test_criteria_count_is_limited(hermetic_settings, single_criterion_payload):
         judge.evaluate("t", "a", "b", ["Helpfulness", "Creativity", "Conciseness"])
 
 
-# --- R6: malformed JSON gets a controlled repair retry -------------------------------
+# --- malformed JSON gets a controlled repair retry -------------------------------
 
 
 def test_malformed_reply_is_repaired(hermetic_settings, single_criterion_payload):
@@ -188,7 +186,13 @@ def test_repair_retries_can_be_disabled(hermetic_settings):
     assert provider.calls == 1
 
 
-# --- R5: scale normalisation and weights ---------------------------------------------
+def test_repair_conversation_echoes_the_rejected_reply(hermetic_settings):
+    provider = ScriptedProvider(["not json", make_pointwise_payload(("Helpfulness", 5))])
+    Judge(provider=provider, settings=hermetic_settings).evaluate_pointwise("t", "o")
+    assert provider.messages[1][2] == {"role": "assistant", "content": "not json"}
+
+
+# --- scale normalisation and weights ---------------------------------------------
 
 
 def test_overall_score_normalises_different_scales(hermetic_settings):
@@ -225,7 +229,7 @@ def test_out_of_range_scores_are_flagged(hermetic_settings):
     assert "score_out_of_range" in _codes(result)
 
 
-# --- R2: bias-mitigated text stays consistent with the averaged verdict -----------------
+# --- bias-mitigated text stays consistent with the averaged verdict -----------------
 
 
 def test_disagreeing_orderings_keep_both_labelled_explanations(mitigated):
@@ -288,7 +292,7 @@ def test_agreeing_orderings_prefer_the_original_text(mitigated):
     assert result.metadata["runs"]["swapped"]["overall_winner"] == "A"
 
 
-# --- R3: the two orderings run concurrently --------------------------------------------
+# --- the two orderings run concurrently --------------------------------------------
 
 
 def test_bias_runs_execute_concurrently(mitigated, single_criterion_payload):
@@ -307,7 +311,7 @@ def test_bias_runs_can_be_sequential(mitigated, single_criterion_payload):
     assert provider.threads == {threading.get_ident()}
 
 
-# --- R8/R9: diagnostics and metadata -----------------------------------------------------
+# --- diagnostics and metadata -----------------------------------------------------
 
 
 def test_metadata_separates_judge_and_candidates(hermetic_settings, single_criterion_payload):

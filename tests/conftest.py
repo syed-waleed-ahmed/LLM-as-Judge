@@ -7,19 +7,45 @@ in-memory fake provider, so the whole suite runs offline and deterministically.
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 from collections.abc import Callable
 
 import pytest
 
+import llm_judge.config as config_module
 from llm_judge.config import Settings
+from llm_judge.datasets import PairwiseRecord
 from llm_judge.exceptions import ProviderError
 
 _SLOT_RE = {
     label: re.compile(rf"<<<OUTPUT {label} (\w+)>>>\n(.*?)\n<<<END OUTPUT {label} \1>>>", re.S)
     for label in ("A", "B")
 }
+
+
+# An answer with one supported and one unsupported claim, and one context that is off the topic.
+RAG_CONTEXTS = ["The Aurora 3 e-bike has a range of up to 80 km.", "Office hours are 9 to 5."]
+RAG_ANSWER = "The Aurora 3 has a range of up to 80 km. It ships with a free helmet."
+
+AGENT_TRACE = {
+    "task": "What is the weather in Paris?",
+    "tools": [{"name": "weather", "required_args": ["city"]}],
+    "steps": [
+        {"type": "tool_call", "tool": "weather", "arguments": {"city": "Paris"}},
+        {"type": "tool_result", "tool": "weather", "content": "Sunny"},
+    ],
+    "final_answer": "It is sunny in Paris.",
+}
+
+
+def pairwise_records(n: int) -> list[PairwiseRecord]:
+    """``n`` rows with the ids r0, r1, ... and a different Output A in each."""
+    return [
+        PairwiseRecord(id=f"r{i}", task_description="Explain DNS", output_a=f"a{i}", output_b="b")
+        for i in range(n)
+    ]
 
 
 def make_entry(
@@ -42,6 +68,16 @@ def make_entry(
 
 def make_payload(*entries: dict, overall: str = "A", comment: str = "") -> dict:
     return {"criteria": list(entries), "overall_winner": overall, "overall_comment": comment}
+
+
+# Outputs by name for tests that rank them; "broken" makes the judge fail.
+QUALITY = {"best": 9, "good": 7, "fine": 7, "weak": 3}
+
+
+def by_quality(slot_a: str, slot_b: str) -> dict:
+    if "broken" in (slot_a, slot_b):
+        raise ProviderError("judge unavailable", retryable=False)
+    return make_payload(make_entry("Helpfulness", QUALITY[slot_a], QUALITY[slot_b]))
 
 
 def slots(messages: list[dict[str, str]]) -> tuple[str, str]:
@@ -182,6 +218,14 @@ def hermetic_settings() -> Settings:
 
 
 @pytest.fixture
+def mock_settings(monkeypatch, tmp_path) -> Settings:
+    """Settings with the offline mock judge and a database of the test's own, for the CLI."""
+    settings = Settings(_env_file=None, provider="mock", db_path=str(tmp_path / "exp.db"))
+    monkeypatch.setattr(config_module, "get_settings", lambda: settings)
+    return settings
+
+
+@pytest.fixture
 def single_criterion_payload() -> dict:
     return make_payload(
         make_entry("Helpfulness", 8, 4, "A answers the task.", "B is vague."),
@@ -235,8 +279,6 @@ def make_pointwise_payload(
 @pytest.fixture(autouse=True)
 def _hermetic_environment(monkeypatch):
     """Ignore the developer's shell configuration (API keys, JUDGE_* overrides)."""
-    import os
-
     for name in list(os.environ):
         if name.startswith(("JUDGE_", "GROQ_")):
             monkeypatch.delenv(name, raising=False)

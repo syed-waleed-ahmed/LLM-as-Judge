@@ -1,4 +1,4 @@
-"""Multi-candidate ranking (Phase 2)."""
+"""Multi-candidate ranking."""
 
 from __future__ import annotations
 
@@ -6,25 +6,18 @@ from collections import Counter
 
 import pytest
 
+from llm_judge.config import Settings
 from llm_judge.exceptions import LLMJudgeError, ProviderError, ValidationError
 from llm_judge.judge import Judge
 
 from .conftest import (
+    QUALITY,
     FnProvider,
     SlotAwareProvider,
-    make_entry,
-    make_payload,
+    by_quality,
     make_pointwise_payload,
     single_output,
 )
-
-QUALITY = {"best": 9, "good": 7, "fine": 7, "weak": 3}
-
-
-def by_quality(slot_a: str, slot_b: str) -> dict:
-    if "broken" in (slot_a, slot_b):
-        raise ProviderError("judge unavailable", retryable=False)
-    return make_payload(make_entry("Helpfulness", QUALITY[slot_a], QUALITY[slot_b]))
 
 
 def _judge(settings, fn=by_quality) -> Judge:
@@ -153,3 +146,9 @@ def test_invalid_candidates_are_rejected(hermetic_settings, candidates, message)
 def test_unknown_strategy_is_rejected(hermetic_settings):
     with pytest.raises(ValidationError, match="Unknown ranking strategy"):
         _judge(hermetic_settings).rank("t", ["weak", "best"], strategy="elo")  # type: ignore[arg-type]
+
+
+def test_a_candidate_cannot_be_called_tie():
+    judge = Judge(provider=FnProvider(lambda _m: "{}"), settings=Settings(_env_file=None))
+    with pytest.raises(ValidationError, match="'tie'"):
+        judge.rank("t", {"tie": "one", "other": "two"})

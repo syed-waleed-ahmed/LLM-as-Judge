@@ -1,15 +1,24 @@
 from __future__ import annotations
 
+import io
 import json
+import logging
 from types import SimpleNamespace
 
 import pytest
 
 import llm_judge.config as config_module
 import llm_judge.judge as judge_module
+import llm_judge.providers.registry as registry
+from llm_judge import __version__
 from llm_judge.cli import main
+from llm_judge.cli.output import json_text, make_console_safe, print_judgment
 from llm_judge.config import Settings
-from llm_judge.models import CriterionScore, JudgeResult, Winner
+from llm_judge.criteria import resolve_criterion
+from llm_judge.models import Criterion, CriterionScore, EvaluationWarning, JudgeResult, Winner
+from llm_judge.providers.base import ProviderHealth
+
+from .conftest import FakeProvider, SlotAwareProvider, by_quality, make_pointwise_payload
 
 
 class _FakeJudge:
@@ -25,9 +34,6 @@ class _FakeJudge:
         _FakeJudge.last_settings = settings
 
     def resolve_criteria(self, criteria):
-        from llm_judge.criteria import resolve_criterion
-        from llm_judge.models import Criterion
-
         items = [criteria] if isinstance(criteria, (str, Criterion)) else criteria
         return [c if isinstance(c, Criterion) else resolve_criterion(c) for c in items]
 
@@ -150,9 +156,6 @@ def test_invalid_weights_exit_with_an_error(patched_judge, weights):
 
 
 def test_summary_shows_overall_scores_and_warnings(capsys):
-    from llm_judge.cli.output import print_judgment
-    from llm_judge.models import EvaluationWarning
-
     result = JudgeResult(
         criteria=[CriterionScore(criterion="C", output_a_score=8, output_b_score=3, winner="A")],
         overall_winner=Winner.A,
@@ -203,8 +206,6 @@ def test_list_criteria_includes_reference_presets(capsys):
 
 
 def test_grade_command_pointwise(real_judge_with, capsys):
-    from .conftest import FakeProvider, make_pointwise_payload
-
     real_judge_with(FakeProvider(make_pointwise_payload(("Helpfulness", 8), feedback="Shorter.")))
     code = main(["grade", "--task", "t", "--output", "o"])
     assert code == 0
@@ -214,8 +215,6 @@ def test_grade_command_pointwise(real_judge_with, capsys):
 
 
 def test_grade_command_with_reference_uses_reference_criteria(real_judge_with, capsys, tmp_path):
-    from .conftest import FakeProvider, make_pointwise_payload
-
     provider = real_judge_with(
         FakeProvider(
             make_pointwise_payload(
@@ -235,17 +234,12 @@ def test_grade_command_with_reference_uses_reference_criteria(real_judge_with, c
 
 
 def test_grade_command_json(real_judge_with, capsys):
-    from .conftest import FakeProvider, make_pointwise_payload
-
     real_judge_with(FakeProvider(make_pointwise_payload(("Helpfulness", 8))))
     main(["grade", "--task", "t", "--output", "o", "--json"])
     assert json.loads(capsys.readouterr().out)["mode"] == "pointwise"
 
 
 def test_rank_command(real_judge_with, capsys, tmp_path):
-    from .conftest import SlotAwareProvider
-    from .test_ranking import by_quality
-
     real_judge_with(SlotAwareProvider(by_quality))
     candidates = tmp_path / "c.json"
     candidates.write_text(
@@ -266,9 +260,6 @@ def test_rank_command(real_judge_with, capsys, tmp_path):
 
 
 def test_rank_command_accepts_a_mapping_and_json_output(real_judge_with, capsys, tmp_path):
-    from .conftest import SlotAwareProvider
-    from .test_ranking import by_quality
-
     real_judge_with(SlotAwareProvider(by_quality))
     candidates = tmp_path / "c.json"
     candidates.write_text(json.dumps({"a": "best", "b": "weak"}), encoding="utf-8")
@@ -280,9 +271,6 @@ def test_rank_command_accepts_a_mapping_and_json_output(real_judge_with, capsys,
 def test_rank_command_reads_candidates_saved_with_a_byte_order_mark(
     real_judge_with, capsys, tmp_path
 ):
-    from .conftest import SlotAwareProvider
-    from .test_ranking import by_quality
-
     real_judge_with(SlotAwareProvider(by_quality))
     candidates = tmp_path / "c.json"
     candidates.write_text(json.dumps({"a": "best", "b": "weak"}), encoding="utf-8-sig")
@@ -291,8 +279,6 @@ def test_rank_command_reads_candidates_saved_with_a_byte_order_mark(
 
 
 def test_text_files_are_read_without_their_byte_order_mark(real_judge_with, tmp_path):
-    from .conftest import FakeProvider, make_pointwise_payload
-
     provider = FakeProvider(make_pointwise_payload(("Correctness", 8), ("Completeness", 8)))
     real_judge_with(provider)
     args = ["grade"]
@@ -320,8 +306,6 @@ def test_text_files_that_cannot_be_read_exit_with_an_error(tmp_path, capsys):
     ["not json", json.dumps([1, 2]), json.dumps([{"id": "x"}, {"id": "x"}])],
 )
 def test_rank_command_rejects_bad_candidate_files(real_judge_with, tmp_path, content):
-    from .conftest import FakeProvider
-
     real_judge_with(FakeProvider("{}"))
     path = tmp_path / "c.json"
     path.write_text(content, encoding="utf-8")
@@ -373,8 +357,6 @@ def test_health_command(keyless_settings, capsys, monkeypatch):
     assert main(["--provider", "mock", "health"]) == 0
     assert "OK" in capsys.readouterr().out
 
-    from llm_judge.providers.base import ProviderHealth
-
     class Unhealthy:
         model = "m"
 
@@ -383,8 +365,6 @@ def test_health_command(keyless_settings, capsys, monkeypatch):
 
     class NoHealth:
         model = "m"
-
-    import llm_judge.providers.registry as registry
 
     monkeypatch.setattr(registry, "build_provider", lambda s: Unhealthy())
     assert main(["health"]) == 1
@@ -399,24 +379,29 @@ def test_unknown_provider_exits_with_an_error(keyless_settings, capsys):
 
 
 def test_version_command(capsys):
-    from llm_judge import __version__
-
     assert main(["version"]) == 0
     assert __version__ in capsys.readouterr().out
+
+
+def test_cli_usage_errors_exit_2_and_respect_log_level(mock_settings, capsys, monkeypatch):
+    long_name = "x" * 200
+    args = ["evaluate", "--task", "t", "--output-a", "a", "--output-b", "b"]
+    assert main([*args, "--criteria", long_name]) == 2
+    assert "Invalid criterion" in capsys.readouterr().err
+
+    monkeypatch.setenv("LOG_LEVEL", "DEBUG")
+    main(["version"])
+    assert logging.getLogger("llm_judge").level == logging.DEBUG
 
 
 # --- console encoding (found by a live run on a cp1252 Windows console) -----------
 
 
 def _cp1252_stream():
-    import io
-
     return io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
 
 
 def test_console_safe_stream_survives_unencodable_characters():
-    from llm_judge.cli.output import make_console_safe
-
     stream = _cp1252_stream()
     make_console_safe(stream)
     print("narrow\u202fno-break space", file=stream)  # would raise UnicodeEncodeError
@@ -425,10 +410,6 @@ def test_console_safe_stream_survives_unencodable_characters():
 
 
 def test_json_output_is_lossless_on_non_utf8_consoles(monkeypatch):
-    import io
-
-    from llm_judge.cli.output import json_text
-
     monkeypatch.setattr("sys.stdout", _cp1252_stream())
     escaped = json_text({"t": "a\u202fb"})
     assert r"a\u202fb" in escaped and "\u202f" not in escaped

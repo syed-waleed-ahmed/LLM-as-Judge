@@ -7,15 +7,26 @@ using the offline mock judge, so nothing touches the network.
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 pytest.importorskip("streamlit")
 pytest.importorskip("plotly")
-from streamlit.testing.v1 import AppTest  # noqa: E402
+import streamlit as st
+from streamlit.testing.v1 import AppTest
 
-APP = str(Path(__file__).resolve().parents[1] / "app.py")
+from dashboard import charts
+from dashboard.text import plain
+from llm_judge import reliability
+from llm_judge.datasets import SAMPLE_DATASETS
+from llm_judge.experiments import ExperimentStore
+from llm_judge.providers import MockProvider, registry
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = str(ROOT / "app.py")
 PAGES = [
     "overview",
     "playground",
@@ -162,6 +173,46 @@ def test_demo_mode_is_labelled(tmp_path, monkeypatch):
     assert any("public demo" in m.value.lower() for m in at.markdown)
 
 
+def test_dataset_criteria_follow_the_selected_sample(app):
+    at = _open(app, "datasets")
+    assert at.multiselect(key="ds:general_qa:criteria").value == ["Correctness", "Completeness"]
+    at.selectbox(key="ds:sample").select("summarization").run()
+    assert at.multiselect(key="ds:summarization:criteria").value == [
+        "Factual Accuracy",
+        "Conciseness",
+    ]
+    at.multiselect(key="ds:summarization:criteria").set_value([]).run()
+    at.button(key="ds:run").click().run()
+    assert any("Choose at least one criterion" in e.value for e in at.error)
+    assert not at.exception
+
+
+def test_dashboard_rag_page(app):
+    _open(app, "rag").button(key="rag:run").click().run()
+    assert not app.exception
+    labels = {m.label: m.value for m in app.metric}
+    assert labels["Faithfulness"] == "50%"  # the example's helmet claim is unsupported
+    assert labels["Context recall"] == "100%"
+
+
+def test_dashboard_agent_page(app):
+    _open(app, "agents").button(key="ag:run").click().run()
+    assert not app.exception
+    assert any("missing required argument" in e.value for e in app.error)
+
+    app.text_area(key="ag:trace:example").set_value("{not json").run()
+    app.button(key="ag:run").click().run()
+    assert any("not valid" in e.value for e in app.error)
+
+
+def test_dashboard_reliability_page(app):
+    _open(app, "reliability").button(key="rel:run").click().run()
+    assert not app.exception
+    labels = {m.label: m.value for m in app.metric}
+    assert labels["Agreement with modal verdict"] == "100%"
+    assert any("Record at least two runs" in i.value for i in app.info)
+
+
 # --- analytics and settings -----------------------------------------------------------------
 
 
@@ -220,8 +271,6 @@ def test_session_settings_reach_the_judge(tmp_path, monkeypatch):
 
 
 def test_settings_health_check_and_reset(app, monkeypatch):
-    from llm_judge.providers import MockProvider, registry
-
     monkeypatch.setattr(registry, "build_provider", lambda settings, name=None: MockProvider())
     _open(app, "settings")
     app.slider(key="set:temperature").set_value(0.5).run()
@@ -249,7 +298,7 @@ def test_demo_settings_can_delete_the_session_runs(tmp_path, monkeypatch):
     assert any("deleted" in s.value for s in at.success)
 
 
-# --- defects found by driving the dashboard in a browser -------------------------------------
+# --- what a visitor sees and types -------------------------------------
 
 
 def _demo_app(tmp_path, monkeypatch) -> AppTest:
@@ -330,8 +379,6 @@ def test_an_unusable_custom_criterion_is_explained_and_left_out(app):
     ],
 )
 def test_ranking_refuses_candidates_that_share_an_id(app, monkeypatch, rows, message):
-    import streamlit as st
-
     monkeypatch.setattr(st, "data_editor", lambda *args, **kwargs: rows)
     _open(app, "playground")
     app.button(key="rk:run").click().run()
@@ -341,8 +388,6 @@ def test_ranking_refuses_candidates_that_share_an_id(app, monkeypatch, rows, mes
 
 
 def test_a_shared_first_place_names_every_winner(app, monkeypatch):
-    import streamlit as st
-
     same = "Your thoughts, encrypted and only ever yours."
     rows = [{"id": name, "output": same} for name in ("calm", "copy")]
     monkeypatch.setattr(st, "data_editor", lambda *args, **kwargs: rows)
@@ -352,8 +397,6 @@ def test_a_shared_first_place_names_every_winner(app, monkeypatch):
 
 
 def test_ranked_bars_keep_the_given_order_for_equal_values():
-    from dashboard import charts
-
     figure = charts.ranked_bars(
         ["calm", "busy", "best"], [0.5, 0.5, 0.9], theme=charts.LIGHT, x_title="Win rate"
     )
@@ -428,8 +471,6 @@ def test_reliability_inputs_are_capped_in_the_demo(tmp_path, monkeypatch):
 
 
 def test_reliability_reports_a_repeated_failure_once(app, monkeypatch):
-    from llm_judge import reliability
-
     report = reliability.ConsistencyReport(
         mode="pairwise",
         samples=5,
@@ -445,8 +486,6 @@ def test_reliability_reports_a_repeated_failure_once(app, monkeypatch):
 
 
 def test_benchmarks_page_counts_the_bundled_datasets(app):
-    from llm_judge.datasets import SAMPLE_DATASETS
-
     _open(app, "benchmarks")
     assert any(c.value.startswith(f"{len(SAMPLE_DATASETS)} small") for c in app.caption)
 
@@ -468,8 +507,6 @@ def test_an_upload_without_a_kind_says_so(app, content, problem):
 
 @uploads
 def test_a_recorded_upload_keeps_its_file_name(app, tmp_path):
-    from llm_judge.experiments import ExperimentStore
-
     _open(app, "datasets")
     app.radio(key="ds:source").set_value("Upload a file").run()
     content = b"question,output_a,output_b\nExplain DNS,DNS maps names to IPs.,No.\n"
@@ -485,8 +522,6 @@ def test_a_recorded_upload_keeps_its_file_name(app, tmp_path):
 
 
 def test_a_dataset_result_survives_naming_the_experiment_and_can_then_be_recorded(app, tmp_path):
-    from llm_judge.experiments import ExperimentStore
-
     _open(app, "datasets")
     app.button(key="ds:run").click().run()
     assert app.session_state["evaluations"] == 1
@@ -532,8 +567,6 @@ def test_other_results_stay_when_the_sidebar_is_used(app, page, button):
 
 
 def test_demo_rows_never_enter_the_cache_all_visitors_share(tmp_path, monkeypatch):
-    from llm_judge.experiments import ExperimentStore
-
     at = _demo_app(tmp_path, monkeypatch)
     _open(at, "benchmarks")
     at.button(key="bm:run").click().run()
@@ -611,8 +644,6 @@ def test_judge_text_is_never_rendered_as_markdown():
 
 
 def test_plain_text_escapes_markdown_but_keeps_ordinary_sentences():
-    from dashboard.text import plain
-
     sentence = "Clear, correct (mostly) and 3.5x faster; it's well-structured."
     assert plain(sentence) == sentence
     assert plain("a_b *c*") == r"a\_b \*c\*"
@@ -696,8 +727,6 @@ def test_criteria_weights_and_the_verdict_survive_a_visit_to_another_page(app):
     ],
 )
 def test_edited_tables_survive_a_visit_to_another_page(app, monkeypatch, page, edited, after):
-    import streamlit as st
-
     given = []
 
     def editor(rows, **kwargs):
@@ -726,3 +755,19 @@ def test_deleting_the_session_also_clears_what_was_typed(tmp_path, monkeypatch):
     assert not at.exception
     _open(at, "playground")
     assert at.text_area(key="pw:task").value == ""
+
+
+def test_dashboard_charts_import_pandas_before_plotly():
+    """Plotly must never see a half-imported pandas.
+
+    Newer Streamlit versions import pandas lazily in another thread. Plotly looks
+    pandas up in ``sys.modules`` without the import lock, so a chart built during
+    that import failed with "partially initialized module 'pandas'". The charts
+    module therefore imports pandas itself, which waits for any import in progress.
+    """
+    code = (
+        "import sys, dashboard.charts; "
+        "m = sys.modules.get('pandas'); "
+        "assert m is not None and hasattr(m, 'Series'), 'pandas not loaded by dashboard.charts'"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True, cwd=ROOT)

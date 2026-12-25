@@ -15,11 +15,7 @@ from llm_judge.exceptions import ProviderError
 LONG = "A complete answer that covers the question about photosynthesis in plants step by step."
 
 
-@pytest.fixture(autouse=True)
-def mock_settings(monkeypatch):
-    monkeypatch.setattr(
-        config_module, "get_settings", lambda: Settings(_env_file=None, provider="mock")
-    )
+pytestmark = pytest.mark.usefixtures("mock_settings")
 
 
 def _row(i: int, label: str | None = "A") -> dict:

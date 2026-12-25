@@ -1,4 +1,4 @@
-"""Provider backends and the registry (Phase 3). No test touches the network:
+"""Provider backends and the registry. No test touches the network:
 HTTP providers run against ``httpx.MockTransport``."""
 
 from __future__ import annotations

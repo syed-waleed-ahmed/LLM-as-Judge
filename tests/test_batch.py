@@ -41,6 +41,13 @@ def test_read_records_from_jsonl(tmp_path):
     assert records[0].id == "0"  # falls back to row index
 
 
+def test_read_records_from_jsonl_with_a_byte_order_mark(tmp_path):
+    path = tmp_path / "in.jsonl"
+    row = {"id": "1", "task_description": "t", "output_a": "a", "output_b": "b"}
+    path.write_text(json.dumps(row) + "\n", encoding="utf-8-sig")
+    assert [record.id for record in read_records(path)] == ["1"]
+
+
 def test_read_records_missing_field_raises(tmp_path):
     csv_path = tmp_path / "bad.csv"
     csv_path.write_text("task_description,output_a\nt,a\n", encoding="utf-8")

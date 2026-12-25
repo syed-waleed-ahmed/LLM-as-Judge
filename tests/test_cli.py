@@ -277,6 +277,35 @@ def test_rank_command_accepts_a_mapping_and_json_output(real_judge_with, capsys,
     assert payload["leaderboard"][0]["candidate"] == "a"
 
 
+def test_rank_command_reads_candidates_saved_with_a_byte_order_mark(
+    real_judge_with, capsys, tmp_path
+):
+    from .conftest import SlotAwareProvider
+    from .test_ranking import by_quality
+
+    real_judge_with(SlotAwareProvider(by_quality))
+    candidates = tmp_path / "c.json"
+    candidates.write_text(json.dumps({"a": "best", "b": "weak"}), encoding="utf-8-sig")
+    assert main(["rank", "--task", "t", "--candidates-file", str(candidates), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["leaderboard"][0]["candidate"] == "a"
+
+
+def test_text_files_are_read_without_their_byte_order_mark(real_judge_with, tmp_path):
+    from .conftest import FakeProvider, make_pointwise_payload
+
+    provider = FakeProvider(make_pointwise_payload(("Correctness", 8), ("Completeness", 8)))
+    real_judge_with(provider)
+    args = ["grade"]
+    for name in ("task", "output", "reference", "instructions"):
+        path = tmp_path / f"{name}.txt"
+        path.write_text(f"The {name}.", encoding="utf-8-sig")
+        args += [f"--{name}-file", str(path)]
+    assert main(args) == 0
+    prompt = "".join(message["content"] for message in provider.messages[0])
+    assert "The instructions." in prompt and "The reference." in prompt
+    assert "\ufeff" not in prompt
+
+
 @pytest.mark.parametrize(
     "content",
     ["not json", json.dumps([1, 2]), json.dumps([{"id": "x"}, {"id": "x"}])],

@@ -118,7 +118,7 @@ def _read_csv(path: Path) -> list[dict[str, object]]:
 
 def _read_jsonl(path: Path) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
-    with path.open("r", encoding="utf-8") as fh:
+    with path.open("r", encoding="utf-8-sig") as fh:
         for line in fh:
             line = line.strip()
             if line:

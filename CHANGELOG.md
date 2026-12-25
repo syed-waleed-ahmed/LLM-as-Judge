@@ -6,6 +6,15 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `llm-judge rag`, `rank` and `agent` read JSON files saved with a byte order mark. `rag` judged
+  such a contexts file as one single passage, without an error. The mark is also dropped from
+  text files such as `--output-file`, and from JSONL files read with `llm_judge.batch`.
+- `llm-judge rag` refuses a contexts file that is meant as JSON but is broken, instead of judging
+  the raw text. That covers every `.json` file, and other files that start like a list of
+  strings or objects. **Passages in plain text need a file name that doesn't end in `.json`.**
+
 ## [2.6.1] - 2026-12-24
 
 ### Fixed

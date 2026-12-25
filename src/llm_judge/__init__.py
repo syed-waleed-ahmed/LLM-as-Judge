@@ -1,4 +1,4 @@
-"""llm_judge — a production-grade LLM-as-Judge evaluation framework.
+"""Evaluate LLM outputs with an LLM judge.
 
 Quick start::
 

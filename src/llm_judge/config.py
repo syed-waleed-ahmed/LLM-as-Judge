@@ -1,11 +1,10 @@
 """Application configuration.
 
 Configuration is loaded from environment variables (and an optional ``.env``
-file) using ``pydantic-settings``. Unlike the previous implementation, importing
-this module never raises: validation of required secrets happens lazily, when a
-component actually needs them, via :meth:`Settings.require_api_key`. This keeps
-the package importable for testing, documentation builds, and the ``list-criteria``
-CLI command, none of which need a live API key.
+file) using ``pydantic-settings``. Importing this module never raises: required
+secrets are checked when a component actually needs them, via
+:meth:`Settings.require_api_key`. That keeps the package usable without an API
+key for tests, documentation builds and commands such as ``list-criteria``.
 """
 
 from __future__ import annotations
@@ -52,7 +51,7 @@ class Settings(BaseSettings):
     openai_model: str | None = Field(default=None, alias="JUDGE_OPENAI_MODEL")
     openai_json_mode: bool = Field(default=True, alias="JUDGE_OPENAI_JSON_MODE")
 
-    #: Optional embeddings for semantic similarity in reference grading.
+    # Optional embeddings for semantic similarity in reference grading.
     embeddings_provider: str = Field(default="", alias="JUDGE_EMBEDDINGS_PROVIDER")
     embeddings_model: str | None = Field(default=None, alias="JUDGE_EMBEDDINGS_MODEL")
     embeddings_base_url: str | None = Field(default=None, alias="JUDGE_EMBEDDINGS_BASE_URL")
@@ -60,8 +59,8 @@ class Settings(BaseSettings):
         default=None, alias="JUDGE_EMBEDDINGS_API_KEY", repr=False
     )
 
-    #: Opt-in fallback: comma-separated providers tried, in order, when a call to
-    #: the primary provider fails (e.g. "ollama"). Empty disables fallback.
+    # Opt-in fallback: comma-separated providers tried, in order, when a call to
+    # the primary provider fails (e.g. "ollama"). Empty disables fallback.
     fallback_providers: str = Field(default="", alias="JUDGE_FALLBACK_PROVIDERS")
 
     # Generation / request behaviour.
@@ -110,9 +109,8 @@ class Settings(BaseSettings):
     demo_max_rows: int = Field(default=25, ge=1, alias="JUDGE_DEMO_MAX_ROWS")
     demo_max_candidates: int = Field(default=5, ge=2, alias="JUDGE_DEMO_MAX_CANDIDATES")
 
-    # Experiment tracking database (SQLite file).
-    #: SQLite file, ``:memory:``, or a PostgreSQL URL such as a Supabase connection
-    #: string. Excluded from repr because a URL can contain a password.
+    # Experiment store: a SQLite file, ``:memory:``, or a PostgreSQL URL such as a
+    # Supabase connection string. Hidden from repr because a URL can contain a password.
     db_path: str = Field(default=".llm_judge/experiments.db", alias="JUDGE_DB_PATH", repr=False)
 
     # Dataset limits: files are rejected before parsing if they exceed these.
@@ -122,13 +120,14 @@ class Settings(BaseSettings):
     # Safety limit to avoid sending pathologically large prompts. Longer inputs
     # are truncated and the result carries an "input_truncated" warning.
     max_input_chars: int = Field(default=50_000, gt=0, alias="JUDGE_MAX_INPUT_CHARS")
-    #: Opt-in in-memory result cache: how many results to keep (0 disables it).
-    #: Only used at temperature 0; see llm_judge.cache.
-    cache_size: int = Field(default=0, ge=0, le=100_000, alias="JUDGE_CACHE_SIZE")
-    #: Longest evaluator guidance (``instructions``) accepted; longer text is truncated.
+    # The same limit for the evaluator guidance (``instructions``).
     max_instructions_chars: int = Field(
         default=2_000, gt=0, le=20_000, alias="JUDGE_MAX_INSTRUCTIONS_CHARS"
     )
+
+    # Opt-in in-memory result cache: how many results to keep (0 disables it).
+    # Only used at temperature 0; see llm_judge.cache.
+    cache_size: int = Field(default=0, ge=0, le=100_000, alias="JUDGE_CACHE_SIZE")
 
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
 

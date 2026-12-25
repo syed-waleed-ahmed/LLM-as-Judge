@@ -28,7 +28,7 @@ from .models import Criterion
 #: Bumped whenever prompt wording or structure changes.
 PROMPT_VERSION = "2.1"
 
-# Cap how much of a rejected reply is echoed back during a repair retry.
+# How much of the rejection reason a repair prompt repeats.
 _MAX_REPAIR_ERROR_CHARS = 600
 
 
@@ -149,9 +149,8 @@ def build_user_prompt(
 
 def build_repair_prompt(error: str) -> str:
     """Ask the judge to resend a reply that failed parsing or validation."""
-    detail = error if len(error) <= _MAX_REPAIR_ERROR_CHARS else error[:_MAX_REPAIR_ERROR_CHARS]
     return (
-        f"Your previous reply could not be accepted: {detail}\n\n"
+        f"Your previous reply could not be accepted: {error[:_MAX_REPAIR_ERROR_CHARS]}\n\n"
         "Reply again with ONLY one JSON object that follows the required shape exactly, "
         "with one entry for every listed criterion and no other criteria."
     )

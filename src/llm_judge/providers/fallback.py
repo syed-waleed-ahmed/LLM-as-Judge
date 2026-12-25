@@ -14,7 +14,7 @@ Fallback events are collected per evaluation through a context variable, so
 concurrent evaluations (batch rows, ranking matches) each see only their own.
 The judge's own worker threads copy the context explicitly.
 
-Two kinds of failure never trigger a fallback: an exhausted demo budget
+Two kinds of failure never trigger a fallback: a used-up call budget
 (:class:`~llm_judge.providers.quota.QuotaExceededError`), which is a policy
 limit rather than an outage, and replies that fail parsing, which the judge's
 repair retry handles. The mock judge can't be a fallback, because its scores

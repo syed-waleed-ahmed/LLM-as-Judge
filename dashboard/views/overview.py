@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from dashboard.common import app_settings, experiment_store, judge_mode, live_status
+from dashboard.session import app_settings, experiment_store, judge_mode, live_status
 
 settings = app_settings()
 st.title("LLM-as-Judge")

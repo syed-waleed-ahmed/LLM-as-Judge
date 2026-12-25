@@ -202,7 +202,7 @@ def test_session_settings_reach_the_judge(tmp_path, monkeypatch):
     def script():
         import streamlit as st
 
-        from dashboard.common import current_judge
+        from dashboard.session import current_judge
 
         st.session_state["set:temperature"] = 0.7
         st.session_state["set:tie_margin"] = 0.15
@@ -559,7 +559,7 @@ LIVELY = "# Big ![x](https://example.invalid/x.png) :material/home: :red[r] $5 `
 
 def test_judge_text_is_never_rendered_as_markdown():
     def script(text):
-        from dashboard.common import render_pairwise, render_pointwise
+        from dashboard.render import render_pairwise, render_pointwise
         from llm_judge import JudgeResult, PointwiseResult, resolve_criterion
 
         warning = {"code": "note", "message": text}
@@ -611,7 +611,7 @@ def test_judge_text_is_never_rendered_as_markdown():
 
 
 def test_plain_text_escapes_markdown_but_keeps_ordinary_sentences():
-    from dashboard.common import plain
+    from dashboard.text import plain
 
     sentence = "Clear, correct (mostly) and 3.5x faster; it's well-structured."
     assert plain(sentence) == sentence

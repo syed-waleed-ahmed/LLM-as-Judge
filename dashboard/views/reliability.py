@@ -7,20 +7,17 @@ from collections import Counter
 import streamlit as st
 
 from dashboard import charts
-from dashboard.common import (
+from dashboard.inputs import kept
+from dashboard.layout import chart_theme
+from dashboard.results import forget_results, run_safely, save_result, saved_result
+from dashboard.session import (
     app_settings,
-    chart_theme,
     current_judge,
     experiment_store,
-    forget_results,
     judge_mode,
-    kept,
-    plain,
-    run_safely,
-    save_result,
-    saved_result,
     session_settings,
 )
+from dashboard.text import plain
 from llm_judge.reliability import judge_agreement, measure_consistency
 
 settings = app_settings()

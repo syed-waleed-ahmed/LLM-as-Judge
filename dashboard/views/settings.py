@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import streamlit as st
 
-from dashboard.common import (
+from dashboard.inputs import forget_inputs
+from dashboard.results import forget_results
+from dashboard.session import (
     SESSION_SETTINGS,
     app_settings,
     demo_budgets,
     experiment_store,
-    forget_inputs,
-    forget_results,
     judge_mode,
+    row_limit,
+    with_demo_caps,
 )
 from llm_judge.cache import shared_cache
 from llm_judge.experiments import ExperimentStore
@@ -117,22 +119,13 @@ if st.session_state.get("set:health_results"):
 
 # --- limits ----------------------------------------------------------------------------
 st.markdown("#### Limits in effect")
-limits: dict[str, object] = {
-    "max criteria per evaluation": min(settings.max_criteria, 8)
-    if settings.demo_mode
-    else settings.max_criteria,
-    "max characters per input": (
-        settings.demo_max_input_chars if settings.demo_mode else settings.max_input_chars
-    ),
-    "max characters of judge instructions": (
-        min(settings.max_instructions_chars, 1_000)
-        if settings.demo_mode
-        else settings.max_instructions_chars
-    ),
-    "max rows per dataset run": settings.demo_max_rows if settings.demo_mode else 200,
-    "max ranking candidates": (
-        settings.demo_max_candidates if settings.demo_mode else settings.max_candidates
-    ),
+capped = with_demo_caps(settings)
+limits = {
+    "max criteria per evaluation": capped.max_criteria,
+    "max characters per input": capped.max_input_chars,
+    "max characters of judge instructions": capped.max_instructions_chars,
+    "max rows per dataset run": row_limit(),
+    "max ranking candidates": capped.max_candidates,
 }
 if settings.demo_mode:
     session, daily = demo_budgets(settings)

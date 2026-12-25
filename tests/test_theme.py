@@ -102,7 +102,7 @@ def test_the_judge_badge_uses_a_checked_color(provider):
     from streamlit.testing.v1 import AppTest
 
     def script(provider):
-        from dashboard.common import render_judge_badge
+        from dashboard.render import render_judge_badge
 
         render_judge_badge({"judge": {"provider": provider, "model": "some-model"}})
 
@@ -120,12 +120,12 @@ def test_the_primary_color_is_never_small_text_below_the_floor(mode, monkeypatch
     pytest.importorskip("plotly")
     from streamlit.testing.v1 import AppTest
 
-    from dashboard import charts, common
+    from dashboard import charts, layout
 
-    monkeypatch.setattr(common, "chart_theme", lambda: charts.theme_for(mode))
+    monkeypatch.setattr(layout, "chart_theme", lambda: charts.theme_for(mode))
 
     def script():
-        from dashboard.common import render_readable_accents
+        from dashboard.layout import render_readable_accents
 
         render_readable_accents()
 

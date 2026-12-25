@@ -9,22 +9,18 @@ from typing import Any
 import streamlit as st
 
 from dashboard import charts
-from dashboard.common import (
-    app_settings,
-    chart_theme,
-    criteria_picker,
-    current_judge,
-    experiment_store,
+from dashboard.inputs import criteria_picker
+from dashboard.layout import chart_theme
+from dashboard.render import render_human_agreement, render_summary
+from dashboard.results import (
     forget_results,
-    plain,
-    render_human_agreement,
-    render_summary,
-    row_limit,
     run_safely,
     save_result,
     saved_result,
     show_stop_reason,
 )
+from dashboard.session import app_settings, current_judge, experiment_store, row_limit
+from dashboard.text import plain
 from llm_judge.datasets import (
     SAMPLE_DATASETS,
     DatasetRunner,

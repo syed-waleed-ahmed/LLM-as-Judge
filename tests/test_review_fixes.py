@@ -431,7 +431,7 @@ def test_log_handler_follows_a_replaced_stderr(monkeypatch):
 
 def test_dashboard_detects_a_stale_package_install(tmp_path):
     """A deployment that kept an old llm_judge install now explains itself."""
-    from dashboard.common import package_version_mismatch
+    from dashboard.session import package_version_mismatch
     from llm_judge import __version__
 
     init = tmp_path / "src" / "llm_judge" / "__init__.py"
@@ -462,7 +462,7 @@ def test_dashboard_reloads_a_package_the_process_holds_from_an_older_version(tmp
         for name, module in {
             "llm_judge": package,
             "llm_judge.engine": ModuleType("llm_judge.engine"),
-            "dashboard.common": ModuleType("dashboard.common"),
+            "dashboard.session": ModuleType("dashboard.session"),
         }.items():
             monkeypatch.setitem(sys.modules, name, module)
 
@@ -476,7 +476,7 @@ def test_dashboard_reloads_a_package_the_process_holds_from_an_older_version(tmp
 
     hold("1.0.0", init)
     assert reload_if_stale(tmp_path) is True
-    assert not {"llm_judge", "llm_judge.engine", "dashboard.common"} & set(sys.modules)
+    assert not {"llm_judge", "llm_judge.engine", "dashboard.session"} & set(sys.modules)
 
 
 def test_dashboard_reloads_changed_code_that_kept_its_version(tmp_path, monkeypatch):
@@ -492,11 +492,11 @@ def test_dashboard_reloads_changed_code_that_kept_its_version(tmp_path, monkeypa
     from dashboard.reload import reload_if_stale
 
     init = tmp_path / "src" / "llm_judge" / "__init__.py"
-    common = tmp_path / "dashboard" / "common.py"
-    for file in (init, common):
+    module = tmp_path / "dashboard" / "session.py"
+    for file in (init, module):
         file.parent.mkdir(parents=True)
     init.write_text('__version__ = "2.0.0"\n', encoding="utf-8")
-    common.write_text("OLD = 1\n", encoding="utf-8")
+    module.write_text("OLD = 1\n", encoding="utf-8")
 
     def hold() -> None:
         for name in [n for n in sys.modules if n.partition(".")[0] in {"llm_judge", "dashboard"}]:
@@ -504,7 +504,7 @@ def test_dashboard_reloads_changed_code_that_kept_its_version(tmp_path, monkeypa
         package = ModuleType("llm_judge")
         package.__file__, package.__version__ = str(init), "2.0.0"  # type: ignore[attr-defined]
         monkeypatch.setitem(sys.modules, "llm_judge", package)
-        monkeypatch.setitem(sys.modules, "dashboard.common", ModuleType("dashboard.common"))
+        monkeypatch.setitem(sys.modules, "dashboard.session", ModuleType("dashboard.session"))
 
     for name in [n for n in sys.modules if n.partition(".")[0] in {"llm_judge", "dashboard"}]:
         monkeypatch.delitem(sys.modules, name)
@@ -512,16 +512,16 @@ def test_dashboard_reloads_changed_code_that_kept_its_version(tmp_path, monkeypa
 
     hold()
     assert reload_if_stale(tmp_path) is False  # unchanged files
-    assert "dashboard.common" in sys.modules
+    assert "dashboard.session" in sys.modules
 
-    common.write_text("NEW = 1\n", encoding="utf-8")  # same length, so only the time differs
-    later = common.stat().st_mtime_ns + 1_000_000_000
-    os.utime(common, ns=(later, later))
+    module.write_text("NEW = 1\n", encoding="utf-8")  # same length, so only the time differs
+    later = module.stat().st_mtime_ns + 1_000_000_000
+    os.utime(module, ns=(later, later))
     assert reload_if_stale(tmp_path) is True
-    assert not {"llm_judge", "dashboard.common"} & set(sys.modules)
+    assert not {"llm_judge", "dashboard.session"} & set(sys.modules)
 
     hold()
     assert reload_if_stale(tmp_path) is False  # the new code is the current one now
 
-    (common.parent / "extra.py").write_text("", encoding="utf-8")  # an added file counts too
+    (module.parent / "extra.py").write_text("", encoding="utf-8")  # an added file counts too
     assert reload_if_stale(tmp_path) is True

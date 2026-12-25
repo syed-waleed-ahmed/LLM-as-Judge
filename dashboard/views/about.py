@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from dashboard.common import app_settings, experiment_store
+from dashboard.session import app_settings, experiment_store
 from llm_judge import __version__
 
 settings = app_settings()

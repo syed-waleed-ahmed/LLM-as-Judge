@@ -12,7 +12,8 @@ from typing import Any
 import streamlit as st
 
 from dashboard import charts
-from dashboard.common import app_settings, chart_theme, end_page, experiment_store
+from dashboard.layout import chart_theme, end_page
+from dashboard.session import app_settings, experiment_store
 from llm_judge.experiments import RunInfo, StoredRow
 
 settings = app_settings()
@@ -86,14 +87,12 @@ with trends_tab:
             ("Output A", [r.summary.get("mean_overall_score_a") for r in selected]),
             ("Output B", [r.summary.get("mean_overall_score_b") for r in selected]),
         ]
-        y_title = "Mean overall score (0-1)"
     else:
         series = [("Mean score", [r.summary.get("mean_overall_score") for r in selected])]
-        y_title = "Mean overall score (0-1)"
     if len(selected) < 2:
         st.caption("Record at least two runs of this kind to see a trend.")
     st.plotly_chart(
-        charts.trend_lines(names, series, theme=theme, y_title=y_title),
+        charts.trend_lines(names, series, theme=theme, y_title="Mean overall score (0-1)"),
         key="an:trend",
         config=charts.CHART_CONFIG,
     )

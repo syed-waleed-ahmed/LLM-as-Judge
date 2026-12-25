@@ -17,7 +17,7 @@ import time
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 from pydantic import ValidationError as PydanticValidationError
 
 from .criteria import CriteriaInput
@@ -27,14 +27,16 @@ from .metrics import reference_metrics
 from .models import (
     Criterion,
     EvaluationWarning,
+    JudgeText,
+    JudgeTextList,
     PointwiseResult,
     PointwiseScore,
-    clean_str_list,
+    ReferenceMetrics,
 )
 from .parsing import extract_json_object
-from .prompts import PROMPT_VERSION, guidance_block, new_boundary
+from .prompts import PROMPT_VERSION, guidance_block, new_boundary, scale_phrase
 from .providers.base import ChatMessage, judge_identity
-from .providers.embeddings import cosine_similarity
+from .providers.embeddings import EmbeddingProvider, cosine_similarity
 from .providers.fallback import fallback_warnings, track_fallbacks
 from .scoring import match_criteria, weighted_mean
 
@@ -46,23 +48,9 @@ class _RawPointwise(BaseModel):
     """The JSON contract the pointwise judge must satisfy."""
 
     criteria: list[PointwiseScore] = Field(..., min_length=1)
-    feedback: str = ""
-    missing_information: list[str] = Field(default_factory=list)
-    unsupported_claims: list[str] = Field(default_factory=list)
-
-    @field_validator("feedback", mode="before")
-    @classmethod
-    def _none_to_empty(cls, value: object) -> object:
-        return "" if value is None else value
-
-    @field_validator("missing_information", "unsupported_claims", mode="before")
-    @classmethod
-    def _clean_lists(cls, value: object) -> object:
-        return clean_str_list(value)
-
-
-def _scale(c: Criterion) -> str:
-    return f"integer from {c.scale_min} (worst) to {c.scale_max} (best)"
+    feedback: JudgeText = ""
+    missing_information: JudgeTextList = Field(default_factory=list)
+    unsupported_claims: JudgeTextList = Field(default_factory=list)
 
 
 def build_pointwise_system_prompt(
@@ -73,11 +61,13 @@ def build_pointwise_system_prompt(
     instructions: str | None = None,
 ) -> str:
     """System prompt for grading one output (optionally against a reference)."""
-    criteria_block = "\n".join(f"- {c.name}: {c.description} Scale: {_scale(c)}." for c in criteria)
+    criteria_block = "\n".join(
+        f"- {c.name}: {c.description} Scale: {scale_phrase(c)}." for c in criteria
+    )
     entries = ",\n".join(
         "    {\n"
         f'      "criterion": {json.dumps(c.name)},\n'
-        f'      "score": <{_scale(c)}>,\n'
+        f'      "score": <{scale_phrase(c)}>,\n'
         '      "explanation": "<why the output received this score>"\n'
         "    }"
         for c in criteria
@@ -192,6 +182,32 @@ def _finalise(criteria: list[Criterion], raw: _RawPointwise) -> PointwiseResult:
     )
 
 
+def _reference_metrics(
+    output: str,
+    reference: str,
+    embedder: EmbeddingProvider | None,
+    warnings: list[EvaluationWarning],
+) -> ReferenceMetrics:
+    """Lexical overlap with the reference, plus semantic similarity when it's configured."""
+    metrics = reference_metrics(output, reference)
+    if embedder is None:
+        return metrics
+    try:
+        vectors = embedder.embed([output, reference])
+        similarity = cosine_similarity(vectors[0], vectors[1])
+    except Exception as exc:  # an optional metric must never fail the grade
+        warnings.append(
+            EvaluationWarning(
+                code="semantic_similarity_unavailable",
+                message=f"Semantic similarity couldn't be computed: {exc}",
+            )
+        )
+        return metrics
+    metrics.semantic_similarity = round(max(-1.0, min(1.0, similarity)), 4)
+    metrics.embedding_model = embedder.model
+    return metrics
+
+
 def run_pointwise(
     judge: Judge,
     task_description: str,
@@ -243,23 +259,9 @@ def run_pointwise(
     update: dict[str, object] = {"mode": "pointwise"}
     if reference is not None:
         update["mode"] = "reference"
-        metrics = reference_metrics(output, reference)
-        embedder = getattr(judge, "embedder", None)
-        if embedder is not None:
-            try:
-                vectors = embedder.embed([output, reference])
-                metrics.semantic_similarity = round(
-                    max(-1.0, min(1.0, cosine_similarity(vectors[0], vectors[1]))), 4
-                )
-                metrics.embedding_model = embedder.model
-            except Exception as exc:  # an optional metric must never fail the grade
-                warnings.append(
-                    EvaluationWarning(
-                        code="semantic_similarity_unavailable",
-                        message=f"Semantic similarity couldn't be computed: {exc}",
-                    )
-                )
-        update["reference_metrics"] = metrics
+        update["reference_metrics"] = _reference_metrics(
+            output, reference, judge.embedder, warnings
+        )
         if result.unsupported_claims:
             warnings.append(
                 EvaluationWarning(
@@ -276,8 +278,7 @@ def run_pointwise(
         update["missing_information"] = []
         update["unsupported_claims"] = []
 
-    judge_model = judge.provider.model
-    warnings.extend(self_preference_warnings(judge_model, {"output": candidate_model}))
+    warnings.extend(self_preference_warnings(judge.provider.model, {"output": candidate_model}))
     update["warnings"] = warnings
     metadata: dict[str, object] = {
         "judge": judge_identity(judge.provider),

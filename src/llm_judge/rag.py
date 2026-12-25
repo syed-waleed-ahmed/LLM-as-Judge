@@ -29,7 +29,7 @@ from pydantic import ValidationError as PydanticValidationError
 
 from .diagnostics import injection_warnings
 from .exceptions import ResponseParsingError, ValidationError
-from .models import RESULT_SCHEMA_VERSION, EvaluationWarning
+from .models import RESULT_SCHEMA_VERSION, EvaluationWarning, JudgeText
 from .parsing import extract_json_object
 from .prompts import PROMPT_VERSION, new_boundary
 from .providers.base import ChatMessage, judge_identity
@@ -43,38 +43,36 @@ _MAX_CLAIMS = 30
 
 
 class ClaimVerdict(BaseModel):
+    """An atomic claim of the answer and the contexts that support it."""
+
     claim: str
     supported: bool
     context_ids: list[int] = Field(default_factory=list)
 
 
 class ContextVerdict(BaseModel):
+    """Whether one retrieved context helps to answer the question."""
+
     context_id: int
     relevant: bool
-    reason: str = ""
-
-    @field_validator("reason", mode="before")
-    @classmethod
-    def _none_to_empty(cls, value: object) -> object:
-        return "" if value is None else value
+    reason: JudgeText = ""
 
 
 class StatementVerdict(BaseModel):
+    """A statement of the reference answer and whether the contexts contain it."""
+
     statement: str
     supported_by_context: bool
 
 
 class _Relevance(BaseModel):
     score: float = Field(allow_inf_nan=False)
-    explanation: str = ""
-
-    @field_validator("explanation", mode="before")
-    @classmethod
-    def _none_to_empty(cls, value: object) -> object:
-        return "" if value is None else value
+    explanation: JudgeText = ""
 
 
 class _RawRag(BaseModel):
+    """The JSON contract the RAG judge must satisfy."""
+
     claims: list[ClaimVerdict] = Field(default_factory=list)
     contexts: list[ContextVerdict]
     answer_relevance: _Relevance
@@ -114,6 +112,7 @@ def average_precision(relevance: Sequence[bool]) -> float:
 
 
 def build_rag_system_prompt(n_contexts: int, *, boundary: str, with_reference: bool) -> str:
+    """System prompt for one RAG evaluation (optionally with a reference answer)."""
     reference_task = (
         "4. Break the REFERENCE answer into its atomic statements. For each, decide whether "
         "the CONTEXTS contain that information.\n"
@@ -162,6 +161,7 @@ def build_rag_system_prompt(n_contexts: int, *, boundary: str, with_reference: b
 def build_rag_user_prompt(
     question: str, contexts: Sequence[str], answer: str, reference: str | None, *, boundary: str
 ) -> str:
+    """User message with the question, the numbered contexts, the answer and the reference."""
     parts = [f"<<<QUESTION {boundary}>>>\n{question.strip()}\n<<<END QUESTION {boundary}>>>"]
     for i, context in enumerate(contexts, start=1):
         parts.append(

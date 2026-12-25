@@ -40,7 +40,8 @@ def new_boundary(*contents: str) -> str:
             return token
 
 
-def _scale_phrase(c: Criterion) -> str:
+def scale_phrase(c: Criterion) -> str:
+    """How the prompts describe a criterion's scale."""
     return f"integer from {c.scale_min} (worst) to {c.scale_max} (best)"
 
 
@@ -72,13 +73,13 @@ def build_system_prompt(
     """
     boundary = boundary or new_boundary()
     criteria_block = "\n".join(
-        f"- {c.name}: {c.description} Scale: {_scale_phrase(c)}." for c in criteria
+        f"- {c.name}: {c.description} Scale: {scale_phrase(c)}." for c in criteria
     )
     schema_entries = ",\n".join(
         "    {\n"
         f'      "criterion": {json.dumps(c.name)},\n'
-        f'      "output_a_score": <{_scale_phrase(c)}>,\n'
-        f'      "output_b_score": <{_scale_phrase(c)}>,\n'
+        f'      "output_a_score": <{scale_phrase(c)}>,\n'
+        f'      "output_b_score": <{scale_phrase(c)}>,\n'
         '      "output_a_explanation": "<why Output A received its score>",\n'
         '      "output_b_explanation": "<why Output B received its score>",\n'
         '      "winner": "<A | B | tie>"\n'

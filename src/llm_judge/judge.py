@@ -290,14 +290,15 @@ class Judge:
         )
         if verbosity:
             warnings.append(verbosity)
-        judge_model = self.provider.model
         warnings.extend(
-            self_preference_warnings(judge_model, {"A": candidate_a_model, "B": candidate_b_model})
+            self_preference_warnings(
+                self.provider.model, {"A": candidate_a_model, "B": candidate_b_model}
+            )
         )
 
         metadata: dict[str, object] = {
-            # "model" is kept for backwards compatibility with v1.0 consumers.
-            "model": judge_model,
+            # Same value as judge.model, for readers of the 1.0 result schema.
+            "model": self.provider.model,
             "judge": judge_identity(self.provider),
             "candidates": {"A": {"model": candidate_a_model}, "B": {"model": candidate_b_model}},
             "prompt_version": PROMPT_VERSION,
@@ -513,19 +514,9 @@ class Judge:
 
     def validate_text(self, field: str, value: str, warnings: list[EvaluationWarning]) -> str:
         """Reject empty text and truncate oversized text (recording a warning)."""
-        if value is None or not isinstance(value, str) or not value.strip():
+        if not isinstance(value, str) or not value.strip():
             raise ValidationError(f"'{field}' must be a non-empty string.")
-        limit = self.settings.max_input_chars
-        if len(value) > limit:
-            logger.warning("Truncating '%s' from %d to %d chars.", field, len(value), limit)
-            warnings.append(
-                EvaluationWarning(
-                    code="input_truncated",
-                    message=f"'{field}' was truncated from {len(value)} to {limit} characters.",
-                )
-            )
-            return value[:limit]
-        return value
+        return _truncate(field, value, self.settings.max_input_chars, warnings)
 
     def validate_instructions(
         self, instructions: str | None, warnings: list[EvaluationWarning]
@@ -539,18 +530,7 @@ class Judge:
         if not instructions:
             return None
         limit = self.settings.max_instructions_chars
-        if len(instructions) > limit:
-            warnings.append(
-                EvaluationWarning(
-                    code="input_truncated",
-                    message=(
-                        f"'instructions' was truncated from {len(instructions)} to "
-                        f"{limit} characters."
-                    ),
-                )
-            )
-            instructions = instructions[:limit]
-        return instructions
+        return _truncate("instructions", instructions, limit, warnings)
 
     def complete_and_parse(self, messages: list[ChatMessage], parse: Callable[[str], _T]) -> _T:
         """Call the provider and parse the reply, with repair retries.
@@ -595,32 +575,19 @@ class Judge:
         instructions: str | None = None,
     ) -> tuple[JudgeResult, JudgeResult]:
         """Judge (A, B) and (B, A). Returns the raw results of both orderings."""
+        original = functools.partial(
+            self._evaluate_once, task, output_a, output_b, criteria, instructions
+        )
+        swapped = functools.partial(
+            self._evaluate_once, task, output_b, output_a, criteria, instructions
+        )
         if not self.settings.parallel_bias_runs:
-            return (
-                self._evaluate_once(task, output_a, output_b, criteria, instructions),
-                self._evaluate_once(task, output_b, output_a, criteria, instructions),
-            )
+            return original(), swapped()
         # Each worker runs in a copy of this context, so per-evaluation state
         # (such as the fallback log) is shared with the calling thread.
         with ThreadPoolExecutor(max_workers=2, thread_name_prefix="llm-judge-swap") as pool:
-            first = pool.submit(
-                contextvars.copy_context().run,
-                self._evaluate_once,
-                task,
-                output_a,
-                output_b,
-                criteria,
-                instructions,
-            )
-            second = pool.submit(
-                contextvars.copy_context().run,
-                self._evaluate_once,
-                task,
-                output_b,
-                output_a,
-                criteria,
-                instructions,
-            )
+            first = pool.submit(contextvars.copy_context().run, original)
+            second = pool.submit(contextvars.copy_context().run, swapped)
             return first.result(), second.result()
 
     def _evaluate_once(
@@ -648,8 +615,7 @@ class Judge:
 
     def _call_with_retries(self, messages: list[ChatMessage]) -> str:
         """Call the provider, retrying only on retryable :class:`ProviderError`s."""
-
-        @retry(
+        call = retry(
             reraise=True,
             retry=retry_if_exception(_is_retryable),
             stop=stop_after_attempt(self.settings.max_retries + 1),
@@ -661,25 +627,26 @@ class Judge:
                 state.next_action.sleep if state.next_action else 0.0,
                 state.outcome.exception() if state.outcome else "unknown",
             ),
-        )
-        def _do_call() -> str:
-            self._cooldown.wait()
-            try:
-                return self.provider.complete_json(messages)
-            except ProviderError as exc:
-                if exc.retryable and exc.retry_after:
-                    if exc.retry_after > MAX_RETRY_WAIT_SECONDS * max(1, self.settings.max_retries):
-                        # Longer than every retry together: a spent daily quota, not a
-                        # burst limit. Retrying would only burn time, row after row.
-                        raise QuotaExceededError(
-                            "The provider asked to wait "
-                            f"{_duration(exc.retry_after)} before the next request, so its "
-                            f"quota is probably used up. Try again later. ({exc})"
-                        ) from exc
-                    self._cooldown.extend(exc.retry_after)
-                raise
+        )(self._call_provider)
+        return call(messages)
 
-        return _do_call()
+    def _call_provider(self, messages: list[ChatMessage]) -> str:
+        """Call the provider once, honouring and recording its requests to wait."""
+        self._cooldown.wait()
+        try:
+            return self.provider.complete_json(messages)
+        except ProviderError as exc:
+            if exc.retryable and exc.retry_after:
+                if exc.retry_after > MAX_RETRY_WAIT_SECONDS * max(1, self.settings.max_retries):
+                    # Longer than every retry together: a spent daily quota, not a
+                    # burst limit. Retrying would only burn time, row after row.
+                    raise QuotaExceededError(
+                        "The provider asked to wait "
+                        f"{_duration(exc.retry_after)} before the next request, so its "
+                        f"quota is probably used up. Try again later. ({exc})"
+                    ) from exc
+                self._cooldown.extend(exc.retry_after)
+            raise
 
     def _winner(self, norm_a: float, norm_b: float) -> Winner:
         return decide_winner(norm_a, norm_b, self.settings.tie_margin)
@@ -803,6 +770,19 @@ class Judge:
             overall_score_a=round(overall_a, 4),
             overall_score_b=round(overall_b, 4),
         )
+
+
+def _truncate(field: str, value: str, limit: int, warnings: list[EvaluationWarning]) -> str:
+    if len(value) <= limit:
+        return value
+    logger.warning("Truncating '%s' from %d to %d chars.", field, len(value), limit)
+    warnings.append(
+        EvaluationWarning(
+            code="input_truncated",
+            message=f"'{field}' was truncated from {len(value)} to {limit} characters.",
+        )
+    )
+    return value[:limit]
 
 
 def _run_summary(result: JudgeResult) -> dict[str, object]:

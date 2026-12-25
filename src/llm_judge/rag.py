@@ -240,6 +240,25 @@ def run_rag(
     latency = round(time.perf_counter() - started, 3)
     warnings.extend(fallback_warnings(fallbacks))
 
+    metadata: dict[str, object] = {
+        "judge": judge_identity(judge.provider),
+        "prompt_version": PROMPT_VERSION,
+        "contexts": len(ctx),
+        "latency_seconds": latency,
+    }
+    if fallbacks:
+        metadata["fallback"] = [event.as_dict() for event in fallbacks]
+    return _result(raw, warnings, metadata, with_reference=reference is not None)
+
+
+def _result(
+    raw: _RawRag,
+    warnings: list[EvaluationWarning],
+    metadata: dict[str, object],
+    *,
+    with_reference: bool,
+) -> RagResult:
+    """Compute the metrics from the judge's verdicts."""
     relevance = raw.answer_relevance.score
     if not 1 <= relevance <= 10:
         warnings.append(
@@ -250,50 +269,45 @@ def run_rag(
         )
         relevance = max(1.0, min(10.0, relevance))
 
-    supported = [c for c in raw.claims if c.supported]
-    faithfulness = len(supported) / len(raw.claims) if raw.claims else None
-    if faithfulness is None:
+    unsupported = [c.claim for c in raw.claims if not c.supported]
+    if not raw.claims:
         warnings.append(
             EvaluationWarning(
                 code="no_claims",
                 message="The judge found no factual claims in the answer to check.",
             )
         )
-    elif faithfulness < 1:
+    elif unsupported:
         warnings.append(
             EvaluationWarning(
                 code="ungrounded_claims",
                 candidate="answer",
                 message=(
-                    f"{len(raw.claims) - len(supported)} of {len(raw.claims)} claim(s) are not "
+                    f"{len(unsupported)} of {len(raw.claims)} claim(s) are not "
                     "supported by the retrieved contexts (possible hallucination)."
                 ),
             )
         )
-    recall = None
-    if reference is not None and raw.reference_statements:
-        covered = sum(1 for s in raw.reference_statements if s.supported_by_context)
-        recall = covered / len(raw.reference_statements)
-
+    # Without a reference this list has no meaning; never surface stray values.
+    statements = raw.reference_statements if with_reference else []
     return RagResult(
-        faithfulness=None if faithfulness is None else round(faithfulness, 4),
+        faithfulness=_share([c.supported for c in raw.claims]),
         answer_relevance=round((relevance - 1) / 9, 4),
         answer_relevance_explanation=raw.answer_relevance.explanation,
         context_precision=round(average_precision([c.relevant for c in raw.contexts]), 4),
-        context_recall=None if recall is None else round(recall, 4),
+        context_recall=_share([s.supported_by_context for s in statements]),
         claims=raw.claims,
         contexts=raw.contexts,
-        reference_statements=raw.reference_statements if reference is not None else [],
-        unsupported_claims=[c.claim for c in raw.claims if not c.supported],
+        reference_statements=statements,
+        unsupported_claims=unsupported,
         warnings=warnings,
-        metadata={
-            "judge": judge_identity(judge.provider),
-            "prompt_version": PROMPT_VERSION,
-            "contexts": len(ctx),
-            "latency_seconds": latency,
-            **({"fallback": [e.as_dict() for e in fallbacks]} if fallbacks else {}),
-        },
+        metadata=metadata,
     )
+
+
+def _share(verdicts: Sequence[bool]) -> float | None:
+    """The share of true verdicts, or None when there is nothing to count."""
+    return round(sum(verdicts) / len(verdicts), 4) if verdicts else None
 
 
 __all__ = [

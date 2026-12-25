@@ -63,6 +63,55 @@ def test_cli_rag_input_errors(mock_settings, tmp_path, capsys):
     assert "list of strings" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("name", ["contexts.json", "contexts.txt"])
+def test_cli_rag_reads_contexts_saved_with_a_byte_order_mark(mock_settings, capsys, tmp_path, name):
+    path = tmp_path / name
+    text = json.dumps(CONTEXTS) if name.endswith(".json") else "\n\n".join(CONTEXTS)
+    args = ["rag", "--question", "What is the range of the Aurora 3?", "--answer", ANSWER]
+    results = []
+    for encoding in ("utf-8", "utf-8-sig"):
+        path.write_text(text, encoding=encoding)
+        assert main([*args, "--contexts-file", str(path), "--json"]) == 0
+        results.append(json.loads(capsys.readouterr().out))
+    assert results[1]["metadata"]["contexts"] == 2
+    assert results[1]["contexts"] == results[0]["contexts"]
+
+
+@pytest.mark.parametrize(
+    "name,text",
+    [
+        ("contexts.json", '["first passage", "second passage"'),  # cut off
+        ("contexts.json", "first passage\n\nsecond passage"),
+        ("contexts.json", ""),
+        ("contexts.txt", '\n[\n  "first passage",\n  "second passage",\n]\n'),
+        ("contexts.txt", "['first passage', 'second passage']"),
+        ("contexts", '[{"text": "first passage"}, {"text": "second'),
+        ("contexts.json", "[" * 200_000),  # too deep for the parser
+    ],
+)
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
+def test_cli_rag_refuses_a_broken_json_list(mock_settings, capsys, tmp_path, name, text, encoding):
+    path = tmp_path / name
+    path.write_text(text, encoding=encoding)
+    args = ["rag", "--question", "q", "--answer", "a", "--context", "c"]
+    assert main([*args, "--contexts-file", str(path)]) == 2
+    assert f"{path} is not valid JSON" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "first",
+    ["[1] The range is 80 km.", "[Manual](https://example.com) says 80 km.", '"80 km", it says.'],
+)
+def test_cli_rag_still_reads_plain_text_that_starts_like_json(
+    mock_settings, capsys, tmp_path, first
+):
+    path = tmp_path / "contexts.txt"
+    path.write_text(f"{first}\n\nOffice hours are 9 to 5.", encoding="utf-8")
+    args = ["rag", "--question", "q", "--answer", "a", "--contexts-file", str(path), "--json"]
+    assert main(args) == 0
+    assert json.loads(capsys.readouterr().out)["metadata"]["contexts"] == 2
+
+
 def test_cli_agent(mock_settings, capsys, tmp_path):
     trace = tmp_path / "trace.json"
     trace.write_text(json.dumps({**TRACE, "expected_tools": ["weather", "geocode"]}), "utf-8")
@@ -77,6 +126,13 @@ def test_cli_agent(mock_settings, capsys, tmp_path):
     trace.write_text(json.dumps({"task": ""}), encoding="utf-8")
     assert main(["agent", "--trace-file", str(trace)]) == 2
     assert "invalid trace" in capsys.readouterr().err
+
+
+def test_cli_agent_reads_a_trace_saved_with_a_byte_order_mark(mock_settings, capsys, tmp_path):
+    trace = tmp_path / "trace.json"
+    trace.write_text(json.dumps(TRACE), encoding="utf-8-sig")
+    assert main(["agent", "--trace-file", str(trace)]) == 0
+    assert "Steps 2, tool calls 1" in capsys.readouterr().out
 
 
 def test_cli_consistency_and_agreement(mock_settings, capsys):

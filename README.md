@@ -941,6 +941,10 @@ benchmark samples.
   which are lexical. Embedding-based semantic similarity needs an embedding
   backend (`JUDGE_EMBEDDINGS_PROVIDER`). Both embedding backends are verified
   live in CI against Ollama; Groq offers no embeddings API.
+- **Words are found at spaces.** Token F1 and the length checks count single
+  characters in Chinese, Japanese and Thai, which are written without spaces.
+  Other languages written that way, such as Lao, Khmer and Burmese, aren't split,
+  so token F1 is too low for them.
 - **Single-node jobs.** REST API jobs run in an in-process queue that doesn't
   survive a restart, and nothing scales horizontally. Recorded runs can live in
   PostgreSQL or Supabase, so they can outlive a single machine.

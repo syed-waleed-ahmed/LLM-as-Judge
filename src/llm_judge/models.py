@@ -302,7 +302,8 @@ class PointwiseScore(BaseModel):
 class ReferenceMetrics(BaseModel):
     """LLM-free similarity between an output and its reference.
 
-    ``token_f1`` is the SQuAD-style bag-of-words F1 over lower-cased word tokens.
+    ``token_f1`` is the SQuAD-style bag-of-words F1 over lower-cased word tokens
+    (single characters in Chinese, Japanese and Thai).
     It measures lexical overlap, not meaning: a correct paraphrase can score
     low. ``semantic_similarity`` is the cosine similarity of the two texts'
     embeddings; it's filled only when an embedding backend is configured

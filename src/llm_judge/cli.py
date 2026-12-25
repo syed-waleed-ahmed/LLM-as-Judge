@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
@@ -75,10 +76,15 @@ def _call_limit(value: str) -> int:
     return number
 
 
+def _read_file(path: str) -> str:
+    """A UTF-8 file's text, without the byte order mark that some Windows programs add."""
+    return Path(path).read_text(encoding="utf-8-sig")
+
+
 def _read_text_arg(value: str | None, file_value: str | None, name: str) -> str:
     """Resolve a text argument from an inline value or a file path."""
     if file_value:
-        return Path(file_value).read_text(encoding="utf-8")
+        return _read_file(file_value)
     if value is not None:
         return value
     raise CliError(f"provide --{name} or --{name}-file")
@@ -428,7 +434,8 @@ def _build_parser() -> argparse.ArgumentParser:
     rg.add_argument(
         "--contexts-file",
         default=None,
-        help="JSON list of passages, or a text file with passages separated by blank lines.",
+        help="JSON list of passages, or a text file (not named .json) with passages "
+        "separated by blank lines.",
     )
     rg.add_argument("--answer", help="The generated answer (inline).")
     rg.add_argument("--answer-file", help="Path to the generated answer.")
@@ -506,14 +513,14 @@ def _cmd_list_criteria() -> int:
 
 def _optional_text_arg(value: str | None, file_value: str | None) -> str | None:
     if file_value:
-        return Path(file_value).read_text(encoding="utf-8")
+        return _read_file(file_value)
     return value
 
 
 def _load_candidates(path: str) -> tuple[dict[str, str], dict[str, str | None]]:
     """Read candidates (and optional models) from a JSON file."""
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        data = json.loads(_read_file(path))
     except (json.JSONDecodeError, RecursionError) as exc:
         raise CliError(f"{path} is not valid JSON: {exc}") from None
     if isinstance(data, dict) and all(isinstance(v, str) for v in data.values()):
@@ -775,7 +782,14 @@ def _finish_run(report: RunReport, checkpoint: Path | None) -> int:
     if report.interrupted:
         if report.stop_reason:
             print(f"Stopped early: {report.stop_reason}", file=sys.stderr)
-        print(f"Interrupted. Resume with: --resume (checkpoint: {checkpoint})", file=sys.stderr)
+        if checkpoint:
+            print(f"Interrupted. Resume with: --resume (checkpoint: {checkpoint})", file=sys.stderr)
+        else:
+            print(
+                f"Interrupted after {len(report.outcomes)} of {report.total} row(s). The results "
+                "cover only those rows, and there is no checkpoint to resume from.",
+                file=sys.stderr,
+            )
         return 130
     if report.failed:
         if checkpoint:
@@ -1052,9 +1066,7 @@ def _cmd_benchmark(args: argparse.Namespace) -> int:
             print(f"\nPer-row results written to {args.output}")
     source = f"sample:{args.dataset}" if args.dataset in SAMPLE_DATASETS else str(args.dataset)
     _maybe_record(args, report, judge, source)
-    if report.interrupted:
-        return 130
-    return 0 if not report.failed else 1
+    return _finish_run(report, checkpoint=None)
 
 
 def _cmd_providers(args: argparse.Namespace) -> int:
@@ -1091,13 +1103,20 @@ def _cmd_health(args: argparse.Namespace) -> int:
     return 0 if health.ok else 1
 
 
+# A list of strings or objects. Plain text may start with "[1]" or a Markdown link.
+_JSON_LIST_START_RE = re.compile(r"""\s*\[\s*["'{]""")
+
+
 def _read_contexts(args: argparse.Namespace) -> list[str]:
     contexts = list(args.context)
     if args.contexts_file:
-        text = Path(args.contexts_file).read_text(encoding="utf-8")
+        text = _read_file(args.contexts_file)
         try:
             data = json.loads(text)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, RecursionError) as exc:
+            is_json = Path(args.contexts_file).suffix.lower() == ".json"
+            if is_json or _JSON_LIST_START_RE.match(text):
+                raise CliError(f"{args.contexts_file} is not valid JSON: {exc}") from None
             data = None
         if isinstance(data, list) and all(isinstance(c, str) for c in data):
             contexts.extend(data)
@@ -1144,7 +1163,7 @@ def _cmd_agent(args: argparse.Namespace) -> int:
     from .judge import Judge
 
     try:
-        trace = AgentTrace.model_validate_json(Path(args.trace_file).read_text(encoding="utf-8"))
+        trace = AgentTrace.model_validate_json(_read_file(args.trace_file))
     except PydanticValidationError as exc:
         raise CliError(f"invalid trace file: {exc}") from None
     criteria = _parse_criteria(args.criteria) if args.criteria else None

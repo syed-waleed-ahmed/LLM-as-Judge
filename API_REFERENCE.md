@@ -102,7 +102,7 @@ Exit codes:
 - `0`: success.
 - `1`: some rows failed, a health check failed, or `compare --fail-on-regression` found a regression.
 - `2`: configuration or validation error.
-- `130`: the run was interrupted, or a call budget or provider quota ran out (resume it with `--resume`).
+- `130`: the run was interrupted, or a call budget or provider quota ran out (resume it with `--resume`; `benchmark` keeps no checkpoint and starts again).
 
 ## REST API (`/api/v1`)
 

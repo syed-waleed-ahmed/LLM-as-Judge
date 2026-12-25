@@ -200,6 +200,78 @@ def test_a_spent_call_budget_is_named_when_a_run_stops(command, tmp_path, capsys
     assert "--resume" in err
 
 
+@pytest.fixture
+def two_calls_left(monkeypatch):
+    """The provider answers two calls. Then its daily quota is used up."""
+    import llm_judge.providers.mock_provider as mock_module
+    from llm_judge.providers.quota import QuotaExceededError
+
+    original, calls = mock_module.MockProvider.complete_json, iter(range(2))
+
+    def limited(self, messages):
+        if next(calls, None) is None:
+            raise QuotaExceededError("The daily quota is used up.")
+        return original(self, messages)
+
+    monkeypatch.setattr(mock_module.MockProvider, "complete_json", limited)
+
+
+@pytest.mark.parametrize("options", [[], ["--json"]])
+def test_benchmark_says_why_it_stopped_and_what_its_numbers_cover(options, two_calls_left, capsys):
+    assert main(["benchmark", "general_qa", "--workers", "1", *options]) == 130
+    captured = capsys.readouterr()
+    assert "Stopped early: The daily quota is used up." in captured.err
+    assert "2 of 6 row(s)" in captured.err
+    assert "--resume" not in captured.err  # `benchmark` keeps no checkpoint
+    if options:
+        assert json.loads(captured.out)["interrupted"] is True
+    else:
+        assert "2/6 succeeded" in captured.out
+
+
+def test_a_stopped_batch_without_a_checkpoint_does_not_offer_to_resume(
+    two_calls_left, tmp_path, capsys
+):
+    data = _pairs(tmp_path, "a", "aa", "aaa")
+    argv = ["batch", "--input", str(data), "--output", str(tmp_path / "o.csv"), "--workers", "1"]
+    assert main([*argv, "--no-checkpoint"]) == 130
+    err = capsys.readouterr().err
+    assert "Stopped early: The daily quota is used up." in err
+    assert "2 of 3 row(s)" in err
+    assert "--resume" not in err
+
+
+def test_an_interrupted_benchmark_says_what_its_numbers_cover(capsys, monkeypatch):
+    from llm_judge.datasets import DatasetRunner
+
+    original = DatasetRunner.run
+
+    def interrupted(self, records):  # as after Ctrl+C: there is no reason to name
+        report = original(self, records[:1])
+        report.total, report.interrupted = len(records), True
+        return report
+
+    monkeypatch.setattr(DatasetRunner, "run", interrupted)
+    assert main(["benchmark", "general_qa"]) == 130
+    err = capsys.readouterr().err
+    assert "1 of 6 row(s)" in err
+    assert "Stopped early" not in err
+
+
+def test_benchmark_exits_1_when_rows_failed(capsys, monkeypatch):
+    import llm_judge.providers.mock_provider as mock_module
+    from llm_judge.exceptions import ProviderError
+
+    def down(self, messages):
+        raise ProviderError("down", retryable=False)
+
+    monkeypatch.setattr(mock_module.MockProvider, "complete_json", down)
+    assert main(["benchmark", "general_qa", "--limit", "2"]) == 1
+    captured = capsys.readouterr()
+    assert "0/2 succeeded, 2 failed" in captured.out
+    assert "--resume" not in captured.err
+
+
 @pytest.mark.parametrize("command,calls", [("batch", 2), ("validate", 4)])
 def test_max_calls_stops_a_run_that_resume_then_finishes(command, calls, tmp_path, capsys):
     data, out = _pairs(tmp_path, "a", "aa", "aaa"), tmp_path / "o.jsonl"

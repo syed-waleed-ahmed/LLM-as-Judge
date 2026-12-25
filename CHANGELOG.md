@@ -6,6 +6,25 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `llm-judge rag`, `rank` and `agent` read JSON files saved with a byte order mark. `rag` judged
+  such a contexts file as one single passage, without an error. The mark is also dropped from
+  text files such as `--output-file`, and from JSONL files read with `llm_judge.batch`.
+- `llm-judge rag` refuses a contexts file that is meant as JSON but is broken, instead of judging
+  the raw text. That covers every `.json` file, and other files that start like a list of
+  strings or objects. **Passages in plain text need a file name that doesn't end in `.json`.**
+- `llm-judge benchmark` says why it stopped early, for example because the provider's daily quota
+  is used up, and how many rows the results cover. It printed the scores of the rows judged so
+  far like those of a whole run. `batch` and `validate` with `--no-checkpoint` also name the
+  number of rows, instead of offering a `--resume` that can't work.
+- Token F1, exact match and the length checks work for Chinese, Japanese and Thai, which are
+  written without spaces between words. A whole sentence counted as one word, so token F1 was 0
+  for a correct answer with its words in another order, and a much longer winner got no
+  `possible_verbosity_bias` warning. Every character now counts as one word. **For these
+  languages, token F1 can't be compared with runs recorded by earlier versions.** Results for
+  text in other scripts stay the same.
+
 ## [2.6.1] - 2026-12-24
 
 ### Fixed

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 
+from .metrics import count_words
 from .models import EvaluationWarning, Winner
 
 # --- prompt injection ---------------------------------------------------------
@@ -102,7 +103,7 @@ def verbosity_warning(
     """
     if winner is Winner.TIE:
         return None
-    words_a, words_b = len(output_a.split()), len(output_b.split())
+    words_a, words_b = count_words(output_a), count_words(output_b)
     if words_a == words_b or min(words_a, words_b) == 0:
         return None
     longer = Winner.A if words_a > words_b else Winner.B

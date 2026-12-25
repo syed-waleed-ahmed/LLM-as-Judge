@@ -37,6 +37,7 @@ from pydantic import BaseModel, Field
 
 from .datasets import PairwiseRecord, RowOutcome
 from .exceptions import ValidationError
+from .metrics import count_words
 from .models import JudgeResult, Winner
 from .scoring import decide_winner
 
@@ -238,7 +239,7 @@ def measure_human_agreement(
 
 
 def _item(record: PairwiseRecord, result: JudgeResult) -> _Item:
-    words_a, words_b = len(record.output_a.split()), len(record.output_b.split())
+    words_a, words_b = count_words(record.output_a), count_words(record.output_b)
     runs = result.metadata.get("runs")
     orders = None
     if isinstance(runs, dict):

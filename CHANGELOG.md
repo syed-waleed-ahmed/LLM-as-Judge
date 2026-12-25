@@ -12,6 +12,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   criterion was empty, because it looked for the scores under the wrong names.
 - Markdown reports name the columns of the per-criterion table "Output A" and "Output B", as in
   the table above it, instead of "A" and "B".
+- Agent evaluation no longer reports `trace_truncated` for a complete trace whose own text says
+  "later step(s) omitted".
 
 ## [2.6.2] - 2026-12-25
 

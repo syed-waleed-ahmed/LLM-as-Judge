@@ -206,11 +206,17 @@ def render_trace(trace: AgentTrace, max_chars: int | None = None) -> str:
     text fits. The tools and the final answer are always kept, so the judge
     never grades a trajectory whose outcome was cut off.
     """
+    return _render_trace(trace, max_chars)[0]
+
+
+def _render_trace(trace: AgentTrace, max_chars: int | None) -> tuple[str, int]:
+    """The rendered trace, and how many later steps were left out of it."""
     head, steps, tail = _trace_sections(trace)
     if max_chars is None:
-        return "\n".join([*head, *steps, *tail])
+        return "\n".join([*head, *steps, *tail]), 0
     budget = max_chars - len("\n".join([*head, *tail])) - 120
     kept: list[str] = []
+    omitted = 0
     used = 0
     for line in steps:
         if used + len(line) + 1 > budget:
@@ -219,7 +225,7 @@ def render_trace(trace: AgentTrace, max_chars: int | None = None) -> str:
             break
         kept.append(line)
         used += len(line) + 1
-    return "\n".join([*head, *kept, *tail])
+    return "\n".join([*head, *kept, *tail]), omitted
 
 
 def _trace_sections(trace: AgentTrace) -> tuple[list[str], list[str], list[str]]:
@@ -263,8 +269,8 @@ def run_agent_evaluation(
     task = f"An AI agent was given this task:\n{trace.task}"
     if trace.max_steps:
         task += f"\n(Step budget: {trace.max_steps}.)"
-    rendered = render_trace(trace, max_chars=judge.settings.max_input_chars)
-    if "later step(s) omitted" in rendered:
+    rendered, omitted_steps = _render_trace(trace, judge.settings.max_input_chars)
+    if omitted_steps:
         checks.append(
             TraceCheck(
                 code="trace_truncated",

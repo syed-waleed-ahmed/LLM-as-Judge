@@ -218,6 +218,13 @@ def test_render_trace():
     assert "(no steps)" in render_trace(_trace(steps=[]))
 
 
+def test_a_trace_that_quotes_the_omission_marker_is_not_reported_as_truncated():
+    quoting = {"type": "message", "content": "The log says 3 later step(s) omitted."}
+    provider = FakeProvider(make_pointwise_payload(("Task Completion", 6)))
+    result = _judge(provider).evaluate_agent(_trace(steps=[quoting]), "Task Completion")
+    assert result.checks == []
+
+
 def test_evaluate_agent_combines_checks_and_a_judged_grade():
     payload = make_pointwise_payload(
         ("Task Completion", 9), ("Tool Selection", 8), ("Step Efficiency", 7)

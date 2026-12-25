@@ -21,7 +21,6 @@ Guarantees:
 
 from __future__ import annotations
 
-import csv
 import hashlib
 import json
 import logging
@@ -34,7 +33,7 @@ from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
 
 from ..criteria import DEFAULT_REFERENCE_CRITERIA
-from ..csv_safety import safe_rows
+from ..csv_safety import write_csv
 from ..models import Criterion, JudgeResult, PointwiseResult
 from ..prompts import PROMPT_VERSION
 from ..providers.base import judge_identity
@@ -489,14 +488,7 @@ def write_outcomes(outcomes: Sequence[RowOutcome], path: str | Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     suffix = path.suffix.lower()
     if suffix == ".csv":
-        rows = [flat_row(o) for o in outcomes]
-        fieldnames: list[str] = []
-        for row in rows:
-            fieldnames.extend(k for k in row if k not in fieldnames)
-        with path.open("w", encoding="utf-8", newline="") as fh:
-            writer = csv.DictWriter(fh, fieldnames=fieldnames)
-            writer.writeheader()
-            writer.writerows(safe_rows(rows))
+        write_csv(path, [flat_row(o) for o in outcomes])
     elif suffix in (".jsonl", ".ndjson"):
         with path.open("w", encoding="utf-8") as fh:
             for outcome in outcomes:

@@ -9,7 +9,9 @@ prefixed with a single quote. Numbers are left untouched.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+import csv
+from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 _TRIGGERS = ("=", "+", "-", "@", "\t", "\r")
@@ -25,3 +27,12 @@ def safe_cell(value: Any) -> Any:
 def safe_rows(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Apply :func:`safe_cell` to every value of every row."""
     return [{key: safe_cell(value) for key, value in row.items()} for row in rows]
+
+
+def write_csv(path: Path, rows: Sequence[Mapping[str, Any]]) -> None:
+    """Write :func:`safe_rows` as CSV. The header has every column that any row uses."""
+    columns = list(dict.fromkeys(column for row in rows for column in row))
+    with path.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=columns)
+        writer.writeheader()
+        writer.writerows(safe_rows(rows))

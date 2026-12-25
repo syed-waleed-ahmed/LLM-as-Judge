@@ -30,7 +30,7 @@ from .criteria import (
     REFERENCE_CRITERIA_PRESETS,
     resolve_criterion,
 )
-from .csv_safety import safe_rows
+from .csv_safety import write_csv
 from .exceptions import LLMJudgeError
 from .logging_config import configure_logging
 from .models import Criterion, EvaluationWarning, JudgeResult, PointwiseResult, RankingResult
@@ -985,15 +985,7 @@ def _cmd_experiments(args: argparse.Namespace) -> int:
             out = Path(args.output)
             out.parent.mkdir(parents=True, exist_ok=True)
             if out.suffix.lower() == ".csv":
-                import csv
-
-                fieldnames: list[str] = []
-                for row in rows:
-                    fieldnames.extend(k for k in row.flat if k not in fieldnames)
-                with out.open("w", encoding="utf-8", newline="") as fh:
-                    writer = csv.DictWriter(fh, fieldnames=fieldnames)
-                    writer.writeheader()
-                    writer.writerows(safe_rows(row.flat for row in rows))
+                write_csv(out, [row.flat for row in rows])
             else:
                 with out.open("w", encoding="utf-8") as fh:
                     for row in rows:

@@ -782,7 +782,14 @@ def _finish_run(report: RunReport, checkpoint: Path | None) -> int:
     if report.interrupted:
         if report.stop_reason:
             print(f"Stopped early: {report.stop_reason}", file=sys.stderr)
-        print(f"Interrupted. Resume with: --resume (checkpoint: {checkpoint})", file=sys.stderr)
+        if checkpoint:
+            print(f"Interrupted. Resume with: --resume (checkpoint: {checkpoint})", file=sys.stderr)
+        else:
+            print(
+                f"Interrupted after {len(report.outcomes)} of {report.total} row(s). The results "
+                "cover only those rows, and there is no checkpoint to resume from.",
+                file=sys.stderr,
+            )
         return 130
     if report.failed:
         if checkpoint:
@@ -1059,9 +1066,7 @@ def _cmd_benchmark(args: argparse.Namespace) -> int:
             print(f"\nPer-row results written to {args.output}")
     source = f"sample:{args.dataset}" if args.dataset in SAMPLE_DATASETS else str(args.dataset)
     _maybe_record(args, report, judge, source)
-    if report.interrupted:
-        return 130
-    return 0 if not report.failed else 1
+    return _finish_run(report, checkpoint=None)
 
 
 def _cmd_providers(args: argparse.Namespace) -> int:

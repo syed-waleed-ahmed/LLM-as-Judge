@@ -14,6 +14,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `llm-judge rag` refuses a contexts file that is meant as JSON but is broken, instead of judging
   the raw text. That covers every `.json` file, and other files that start like a list of
   strings or objects. **Passages in plain text need a file name that doesn't end in `.json`.**
+- `llm-judge benchmark` says why it stopped early, for example because the provider's daily quota
+  is used up, and how many rows the results cover. It printed the scores of the rows judged so
+  far like those of a whole run. `batch` and `validate` with `--no-checkpoint` also name the
+  number of rows, instead of offering a `--resume` that can't work.
 
 ## [2.6.1] - 2026-12-24
 

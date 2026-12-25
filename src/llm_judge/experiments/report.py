@@ -15,6 +15,7 @@ import json
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 
+from .. import __version__
 from .compare import RunComparison, compare_runs
 from .store import ExperimentStore, RunInfo
 
@@ -275,8 +276,6 @@ def run_report(
     ``run_id`` and ``baseline_id`` accept unique prefixes, as elsewhere in the
     store. ``max_rows`` caps the failed-row and regression listings.
     """
-    from .. import __version__
-
     run = store.require_run(run_id)
     when = (generated_at or datetime.now(UTC)).strftime("%Y-%m-%d %H:%M UTC")
     lines = [

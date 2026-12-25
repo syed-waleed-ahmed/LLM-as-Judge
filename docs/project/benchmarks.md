@@ -12,7 +12,7 @@ Three kinds of numbers live here, and they shouldn't be confused:
 
 Every number below was measured, and each table states how to reproduce it.
 
-## 1. Agreement with people (MT-Bench)
+## Agreement with people (MT-Bench)
 
 **This is a pilot on 30 pairs.** It shows that the judge does better than a coin
 flip when neither side calls a tie. The intervals are too wide to rank it
@@ -88,7 +88,7 @@ llm-judge validate --input .llm_judge/mtbench/labelled.jsonl \
 python scripts/mtbench_study.py publish .llm_judge/mtbench --verdicts verdicts.csv
 ```
 
-## 2. Framework performance
+## Framework performance
 
 Measured on 2026-12-23 with `scripts/perf_baseline.py` (llm-judge 2.5.2 plus the
 unreleased changes, Python 3.12.16, Windows, 12 logical CPUs), offline, with a
@@ -121,7 +121,7 @@ becomes the bottleneck. The theoretical single-worker rate is 20 rows/s.
 | sequential | 107 ms |
 | parallel (default) | 54 ms |
 
-## 3. Sample-benchmark runs
+## Sample-benchmark runs
 
 ### Instruction following: live judge vs. mock heuristic
 

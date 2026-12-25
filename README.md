@@ -26,6 +26,11 @@ labelled mock judge.
 [Changelog](CHANGELOG.md) ·
 [Contributing](CONTRIBUTING.md)
 
+[![Play the demo video: a pairwise verdict in the playground](docs/assets/screenshots/demo-video.jpg)](https://www.syedwaleedahmed.me/work/llm-as-judge/#demo)
+
+The playground as a [silent video of 41 seconds](https://www.syedwaleedahmed.me/work/llm-as-judge/#demo):
+two answers compared live, in both orders, with an added criterion.
+
 ---
 
 ## Contents
@@ -43,11 +48,11 @@ labelled mock judge.
 - [Architecture](#architecture)
 - [Technology stack](#technology-stack)
 - [Development](#development)
-- [Security](#security)
-- [Contributing](#contributing)
 - [Limitations](#limitations)
 - [Roadmap](#roadmap)
 - [Citing](#citing)
+- [Contributing](#contributing)
+- [Security](#security)
 - [License](#license)
 
 More documents: [Deployment](docs/project/deployment.md) ·
@@ -113,11 +118,6 @@ this project handles the parts that usually get skipped:
 ---
 
 ## Screenshots
-
-[![Play the demo video: a pairwise verdict in the playground](docs/assets/screenshots/demo-video.jpg)](https://www.syedwaleedahmed.me/work/llm-as-judge/#demo)
-
-The playground as a [silent video of 41 seconds](https://www.syedwaleedahmed.me/work/llm-as-judge/#demo):
-two answers compared live, in both orders, with an added criterion.
 
 The dashboard with the live Groq judge (`openai/gpt-oss-120b`), captured on the
 public demo on 2026-12-21. Try it in the
@@ -185,7 +185,7 @@ command works offline with `--provider mock`, a deterministic heuristic judge
 <!-- --8<-- [start:usage] -->
 ## Usage
 
-### 1. Web app (Streamlit)
+### Web app (Streamlit)
 
 ```bash
 streamlit run app.py
@@ -225,7 +225,7 @@ and daily live-call budgets and input caps, and keeps each visitor's data
 session-only. See the [deployment guide](docs/project/deployment.md) for free
 hosting on Streamlit Community Cloud.
 
-### 2. Command line
+### Command line
 
 ```bash
 # List built-in criteria (no API key required)
@@ -273,7 +273,7 @@ llm-judge rank --task "Write a tagline" --candidates-file candidates.json
 `candidates.json` is either `{"id": "text", ...}` or a list of
 `{"id": ..., "output": ..., "model": ...}` objects.
 
-### 3. Python library
+### Python library
 
 ```python
 from llm_judge import Criterion, Judge, resolve_criterion
@@ -380,7 +380,7 @@ Every pairwise evaluation returns a validated, versioned result:
 }
 ```
 
-### 4. REST API
+### REST API
 
 ```bash
 pip install -e ".[api]"              # from a clone; included in ".[all]"
@@ -536,7 +536,7 @@ labelled pairwise run.
 The default judge has been measured this way on public MT-Bench votes. In a
 30-pair pilot it agreed with 72% of the human votes (95% interval 54% to 85%),
 and with 82% of those where neither side said tie (64% to 92%). See
-the [benchmarks](docs/project/benchmarks.md#1-agreement-with-people-mt-bench)
+the [benchmarks](docs/project/benchmarks.md#agreement-with-people-mt-bench)
 for the method, the comparison with GPT-4 and the limits.
 
 ### Judge reliability
@@ -900,33 +900,6 @@ dashboard in a real browser (see its docstring).
 
 ---
 
-## Security
-
-- See [`SECURITY.md`](SECURITY.md) for the threat model: prompt injection, hostile
-  datasets, CSV injection, secret leakage, quota abuse and API abuse, each with a
-  tested mitigation. CI runs Bandit, `pip-audit` and CodeQL.
-- `.env` is git-ignored; **never commit real keys**.
-- If a key is exposed, rotate it immediately in the [Groq console](https://console.groq.com/keys).
-- The library never logs secret values.
-
-Found a vulnerability? Please report it
-[privately](https://github.com/syed-waleed-ahmed/LLM-as-Judge/security/advisories/new),
-not in a public issue. [`SECURITY.md`](SECURITY.md) has the full policy.
-
----
-
-## Contributing
-
-Contributions are welcome: bug reports, features, documentation, tests and new
-benchmark samples.
-
-- Open a [bug report or feature request](https://github.com/syed-waleed-ahmed/LLM-as-Judge/issues/new/choose).
-- Read [`CONTRIBUTING.md`](CONTRIBUTING.md) for the setup, the quality gate and
-  the pull request process.
-- Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
-
----
-
 <!-- --8<-- [start:limitations] -->
 ## Limitations
 
@@ -972,6 +945,33 @@ describes them, with the constraints that new work has to meet; the
 If you use LLM-as-Judge in research, please cite it. GitHub's "Cite this
 repository" button (from [`CITATION.cff`](CITATION.cff)) gives APA and BibTeX
 formats.
+
+---
+
+## Contributing
+
+Contributions are welcome: bug reports, features, documentation, tests and new
+benchmark samples.
+
+- Open a [bug report or feature request](https://github.com/syed-waleed-ahmed/LLM-as-Judge/issues/new/choose).
+- Read [`CONTRIBUTING.md`](CONTRIBUTING.md) for the setup, the quality gate and
+  the pull request process.
+- Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+---
+
+## Security
+
+- See [`SECURITY.md`](SECURITY.md) for the threat model: prompt injection, hostile
+  datasets, CSV injection, secret leakage, quota abuse and API abuse, each with a
+  tested mitigation. CI runs Bandit, `pip-audit` and CodeQL.
+- `.env` is git-ignored; **never commit real keys**.
+- If a key is exposed, rotate it immediately in the [Groq console](https://console.groq.com/keys).
+- The library never logs secret values.
+
+Found a vulnerability? Please report it
+[privately](https://github.com/syed-waleed-ahmed/LLM-as-Judge/security/advisories/new),
+not in a public issue. [`SECURITY.md`](SECURITY.md) has the full policy.
 
 ---
 

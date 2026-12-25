@@ -12,7 +12,7 @@ own machine for the REST API and local models. No step needs a credit card.
 | REST API (`llm-judge serve`) | Your machine / your server | Free | No always-free API host is assumed |
 | Local models | Ollama on your machine | Free | `JUDGE_PROVIDER=ollama` |
 
-## 1. Public dashboard on Streamlit Community Cloud
+## Public dashboard on Streamlit Community Cloud
 
 This project's demo runs at <https://llm-as-judge.streamlit.app/>, deployed exactly as described here.
 To run your own copy:
@@ -117,7 +117,7 @@ exception or browser console error. See the script's docstring for setup.
    compare the two runs. The verdict is usually "No significant change".
 5. **Settings** lists the demo limits that are in effect.
 
-## 2. Running the dashboard locally
+## Running the dashboard locally
 
 ```bash
 pip install -e ".[ui]"
@@ -158,7 +158,7 @@ To run the store's tests against your own database, set
 tests drop and recreate the store's tables, so use a database that holds
 nothing else.
 
-## 3. REST API (local or self-hosted)
+## REST API (local or self-hosted)
 
 ```bash
 pip install -e ".[api]"
@@ -174,7 +174,7 @@ Before exposing the API beyond localhost:
 This project doesn't claim a free public host for the API. Run it on
 infrastructure you control, and put it behind TLS.
 
-## 4. Documentation site (GitHub Pages)
+## Documentation site (GitHub Pages)
 
 `mkdocs.yml` builds a documentation site from the README and project documents.
 CI builds it strictly on every push, and the `Docs` workflow deploys it on every
@@ -188,7 +188,7 @@ push to `main`. This repository's site is live at
 
 Preview it locally with `pip install -e ".[docs]"` and then `mkdocs serve`.
 
-## 5. Releases (GitHub and PyPI)
+## Releases (GitHub and PyPI)
 
 Releases need no stored API token. PyPI uses trusted publishing, and the package
 is published as [`llm-as-judge-platform`](https://pypi.org/project/llm-as-judge-platform/).
@@ -215,7 +215,7 @@ CI's `package` job already builds the wheel on every push and smoke-tests it
 in a clean environment, so a release only runs steps that are already checked
 on every push.
 
-## 6. Local models with Ollama
+## Local models with Ollama
 
 ```bash
 ollama serve

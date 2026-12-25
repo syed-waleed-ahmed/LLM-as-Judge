@@ -18,6 +18,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   is used up, and how many rows the results cover. It printed the scores of the rows judged so
   far like those of a whole run. `batch` and `validate` with `--no-checkpoint` also name the
   number of rows, instead of offering a `--resume` that can't work.
+- Token F1, exact match and the length checks work for Chinese, Japanese and Thai, which are
+  written without spaces between words. A whole sentence counted as one word, so token F1 was 0
+  for a correct answer with its words in another order, and a much longer winner got no
+  `possible_verbosity_bias` warning. Every character now counts as one word. **For these
+  languages, token F1 can't be compared with runs recorded by earlier versions.** Results for
+  text in other scripts stay the same.
 
 ## [2.6.1] - 2026-12-24
 

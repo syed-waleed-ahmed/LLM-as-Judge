@@ -26,6 +26,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   regressed.
 - A results file that can't be written, for example because it is open in Excel, ends the CLI
   with an error and exit code 2 instead of a traceback.
+- On the Analytics page, the criterion chart of pairwise runs labels its bars with two decimals,
+  "0.47" instead of "0.466667".
 
 ## [2.6.3] - 2026-12-25
 

@@ -6,6 +6,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `llm_judge.batch.read_records` refuses a row with a missing value: a CSV row with too few
+  columns, or `null` in JSONL. The judge got the word "None" as the output.
+
 ## [2.6.3] - 2026-12-25
 
 ### Fixed

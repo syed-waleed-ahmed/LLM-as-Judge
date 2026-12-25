@@ -55,6 +55,20 @@ def test_read_records_missing_field_raises(tmp_path):
         read_records(csv_path)
 
 
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        ("short.csv", "task_description,output_a,output_b\nt,a\n"),
+        ("null.jsonl", '{"task_description": "t", "output_a": "a", "output_b": null}\n'),
+    ],
+)
+def test_a_missing_value_is_not_judged_as_the_text_none(tmp_path, name, content):
+    path = tmp_path / name
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises(ValueError, match=r"Row 0 is missing required field\(s\): \['output_b'\]"):
+        read_records(path)
+
+
 def test_read_records_unknown_format(tmp_path):
     path = tmp_path / "data.txt"
     path.write_text("nope", encoding="utf-8")

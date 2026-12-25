@@ -87,6 +87,11 @@ def test_reads_csv_jsonl_json_and_yaml(tmp_path):
         ("d.json", "[1]", "record 1 is not an object"),
         ("d.json", "{broken", "invalid JSON"),
         ("d.yaml", "a: [unclosed", "invalid YAML"),
+        # Well-formed, but Python can't hold the value.
+        ("d.jsonl", '{"id": %s}\n' % ("1" * 5000), "line 1: invalid JSON"),
+        ("d.json", '[{"id": %s}]' % ("1" * 5000), "invalid JSON"),
+        ("d.yaml", "- {id: %s}" % ("1" * 5000), "invalid YAML"),
+        ("d.yaml", "- {task_description: 2024-13-45}", "invalid YAML"),
         ("d.csv", "a,b\n1,2,3\n", "too many values"),
     ],
 )

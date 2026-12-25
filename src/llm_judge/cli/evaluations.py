@@ -189,7 +189,7 @@ def _load_candidates(path: str) -> tuple[dict[str, str], dict[str, str | None]]:
     """Read candidates (and optional models) from a JSON file."""
     try:
         data = json.loads(read_file(path))
-    except (json.JSONDecodeError, RecursionError) as exc:
+    except (ValueError, RecursionError) as exc:
         raise CliError(f"{path} is not valid JSON: {exc}") from None
     if isinstance(data, dict) and all(isinstance(v, str) for v in data.values()):
         return {str(k): v for k, v in data.items()}, {}
@@ -258,7 +258,7 @@ def _load_contexts(path: str) -> list[str]:
     text = read_file(path)
     try:
         data = json.loads(text)
-    except (json.JSONDecodeError, RecursionError) as exc:
+    except (ValueError, RecursionError) as exc:
         if Path(path).suffix.lower() == ".json" or _JSON_LIST_START_RE.match(text):
             raise CliError(f"{path} is not valid JSON: {exc}") from None
         data = None

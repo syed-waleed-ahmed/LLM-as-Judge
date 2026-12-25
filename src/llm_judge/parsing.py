@@ -67,7 +67,7 @@ def _json_objects(text: str) -> list[dict[str, Any]]:
         end = start + 1
         try:
             obj, end = decoder.raw_decode(text, start)
-        except (json.JSONDecodeError, RecursionError):
+        except (ValueError, RecursionError):
             pass
         else:
             found.append(obj)
@@ -88,7 +88,7 @@ def extract_json_object(raw: str, *, expect: str | None = None) -> dict[str, Any
     candidate = _strip_code_fences(raw)
     try:
         data: Any = json.loads(candidate)
-    except (json.JSONDecodeError, RecursionError):
+    except (ValueError, RecursionError):  # not only JSONDecodeError: a number can be too long
         found = _json_objects(_without_reasoning(candidate))
         if not found:
             raise ResponseParsingError(

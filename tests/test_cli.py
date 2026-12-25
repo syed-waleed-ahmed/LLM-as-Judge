@@ -314,7 +314,12 @@ def test_text_files_that_cannot_be_read_exit_with_an_error(tmp_path, capsys):
 
 @pytest.mark.parametrize(
     "content",
-    ["not json", json.dumps([1, 2]), json.dumps([{"id": "x"}, {"id": "x"}])],
+    [
+        "not json",
+        json.dumps([1, 2]),
+        json.dumps([{"id": "x"}, {"id": "x"}]),
+        pytest.param('{"x": %s}' % ("1" * 5000), id="number too long to read"),
+    ],
 )
 def test_rank_command_rejects_bad_candidate_files(real_judge_with, tmp_path, content):
     real_judge_with(FakeProvider("{}"))

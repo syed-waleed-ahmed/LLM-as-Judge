@@ -4,6 +4,9 @@ Rows are parsed one at a time where the format allows it (CSV, JSONL). Every
 read is bounded by a byte limit and a row limit, so a huge or hostile file
 fails fast with a clear error instead of exhausting memory. Nothing in a
 dataset is ever executed: YAML is read with ``safe_load``.
+
+The parsers raise a plain ``ValueError`` for well-formed values that Python can't
+hold, such as an integer with 5,000 digits or the date 2024-13-45.
 """
 
 from __future__ import annotations
@@ -88,7 +91,7 @@ def _rows(path: Path, suffix: str) -> Iterator[dict[str, Any]]:
                     continue
                 try:
                     obj = json.loads(line)
-                except (json.JSONDecodeError, RecursionError) as exc:
+                except (ValueError, RecursionError) as exc:
                     raise DatasetError(
                         f"{path.name} line {line_no}: invalid JSON ({exc})."
                     ) from None
@@ -118,7 +121,7 @@ def _document_rows(path: Path, suffix: str) -> Iterator[dict[str, Any]]:
     if suffix == ".json":
         try:
             data = json.loads(text)
-        except (json.JSONDecodeError, RecursionError) as exc:
+        except (ValueError, RecursionError) as exc:
             raise DatasetError(f"{path.name}: invalid JSON ({exc}).") from None
     else:
         try:
@@ -131,7 +134,7 @@ def _document_rows(path: Path, suffix: str) -> Iterator[dict[str, Any]]:
             # A SafeLoader that also forbids aliases: anchors and aliases let a tiny
             # file expand into gigabytes ("billion laughs").
             data = yaml.load(text, Loader=_no_alias_loader(yaml))  # nosec B506 - SafeLoader subclass
-        except (yaml.YAMLError, RecursionError) as exc:
+        except (yaml.YAMLError, ValueError, RecursionError) as exc:
             raise DatasetError(f"{path.name}: invalid YAML ({exc}).") from None
 
     if isinstance(data, dict) and isinstance(data.get("records"), list):

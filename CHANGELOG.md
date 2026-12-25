@@ -18,6 +18,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   brackets.
 - `--resume` continues after a crash that cut the last checkpoint line inside a character such as
   "é". It ended with a `UnicodeDecodeError`.
+- Values that Python can't hold, such as an integer with 5,000 digits in JSON or the date
+  2024-13-45 in YAML, give a `DatasetError` or a `ResponseParsingError` instead of a plain
+  `ValueError`. In a judge's reply, such a number now leads to the usual repair request.
 
 ## [2.6.3] - 2026-12-25
 

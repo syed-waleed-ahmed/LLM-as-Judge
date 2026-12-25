@@ -48,6 +48,11 @@ def test_raises_on_non_json():
         parse_judge_result("this is not json at all")
 
 
+def test_raises_on_a_number_too_long_to_read():
+    with pytest.raises(ResponseParsingError, match="valid JSON object"):
+        parse_judge_result('{"criteria": %s}' % ("9" * 5000))
+
+
 def test_raises_on_schema_mismatch():
     bad = json.dumps({"criteria": [], "overall_winner": "A"})
     with pytest.raises(ResponseParsingError) as exc:

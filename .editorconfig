@@ -1,4 +1,4 @@
-# https://editorconfig.org — consistent formatting across editors.
+# Editor settings for every contributor: https://editorconfig.org
 root = true
 
 [*]
@@ -7,16 +7,14 @@ end_of_line = lf
 insert_final_newline = true
 trim_trailing_whitespace = true
 indent_style = space
-
-[*.py]
-indent_size = 4
-max_line_length = 100
-
-[*.{yml,yaml,toml,json}]
 indent_size = 2
 
+[*.{py,pyi}]
+indent_size = 4
+
+# Two spaces at the end of a line are a line break in Markdown.
 [*.md]
-trim_trailing_whitespace = false  # preserve hard line breaks
+trim_trailing_whitespace = false
 
 [Makefile]
 indent_style = tab

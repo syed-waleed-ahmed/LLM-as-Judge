@@ -1,8 +1,9 @@
+# A question goes into a blank issue. GitHub adds the entry for private security reports itself.
 blank_issues_enabled: true
 contact_links:
-  - name: Report a security vulnerability
-    url: https://github.com/syed-waleed-ahmed/LLM-as-Judge/security/advisories/new
-    about: Please report vulnerabilities privately, not as a public issue.
   - name: Documentation
     url: https://syed-waleed-ahmed.github.io/LLM-as-Judge/
     about: Guides, configuration and the API reference.
+  - name: Live demo
+    url: https://llm-as-judge.streamlit.app/
+    about: Try the dashboard without installing anything.

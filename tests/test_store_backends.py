@@ -217,6 +217,14 @@ def test_backend_detection():
     assert not is_postgres_url(".llm_judge/experiments.db") and not is_postgres_url(":memory:")
 
 
+def test_an_unusable_sqlite_location_is_a_library_error(tmp_path):
+    not_a_database = tmp_path / "notes.txt"
+    not_a_database.write_text("These are notes, not a database. " * 40, encoding="utf-8")
+    for location in (not_a_database, tmp_path, not_a_database / "runs.db"):
+        with pytest.raises(ExperimentError, match="Could not open the experiment store"):
+            ExperimentStore(location)
+
+
 def test_an_unreachable_server_fails_without_leaking_the_password():
     pytest.importorskip("psycopg")
     url = "postgresql://user:topsecret@127.0.0.1:1/db?connect_timeout=2"

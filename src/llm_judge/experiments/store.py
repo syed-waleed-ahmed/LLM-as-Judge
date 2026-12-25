@@ -275,11 +275,24 @@ class _SqliteBackend:
     order_rows = "rowid"
 
     def __init__(self, path: str | Path) -> None:
-        if str(path) != ":memory:":
-            Path(path).parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(str(path), check_same_thread=False)
+        self._conn = self._connect(path)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
+
+    @staticmethod
+    def _connect(path: str | Path) -> sqlite3.Connection:
+        connection = None
+        try:
+            if str(path) != ":memory:":
+                Path(path).parent.mkdir(parents=True, exist_ok=True)
+            connection = sqlite3.connect(str(path), check_same_thread=False)
+            # SQLite reads the file on the first query, and only then notices another format.
+            connection.execute("PRAGMA schema_version")
+        except (OSError, sqlite3.Error) as exc:
+            if connection is not None:
+                connection.close()
+            raise ExperimentError(f"Could not open the experiment store at {path}: {exc}") from None
+        return connection
 
     def create_schema(self) -> None:
         self._conn.executescript(_SCHEMA)

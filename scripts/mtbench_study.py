@@ -124,7 +124,8 @@ def gpt4_verdicts(pairs: Iterable[Mapping[str, Any]]) -> dict[str, str]:
 
 def read_results(path: Path) -> list[dict[str, Any]]:
     """The judged rows of a ``validate`` JSONL results file."""
-    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+    # Not splitlines(): it also breaks at U+2028, which JSON doesn't escape.
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").split("\n") if line]
     judged = [row for row in rows if row["ok"]]
     if not judged:
         raise SystemExit(f"{path} has no judged row; run llm-judge validate first")

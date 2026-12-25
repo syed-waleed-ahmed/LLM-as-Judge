@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
+from typing import Any
 
 from .. import __version__
 from .compare import RunComparison, compare_runs
@@ -111,43 +112,11 @@ def _config_section(run: RunInfo) -> list[str]:
 
 
 def _results_section(run: RunInfo) -> list[str]:
-    s = run.summary
+    summary = run.summary
     lines = ["## Results", ""]
-    if run.kind == "pairwise":
-        decided = s.get("succeeded")
-        lines += _table(
-            ["Measure", "Output A", "Output B", "Ties"],
-            [
-                (
-                    "Wins",
-                    _pct(s.get("wins_a"), decided),
-                    _pct(s.get("wins_b"), decided),
-                    _pct(s.get("ties"), decided),
-                ),
-                (
-                    "Mean overall score (0-1)",
-                    s.get("mean_overall_score_a"),
-                    s.get("mean_overall_score_b"),
-                    None,
-                ),
-            ],
-        )
-    else:
-        rows: list[tuple[str, object]] = [("Mean overall score (0-1)", s.get("mean_overall_score"))]
-        if s.get("mean_token_f1") is not None:
-            rows.append(("Mean token F1 vs reference", s.get("mean_token_f1")))
-        if s.get("mean_semantic_similarity") is not None:
-            rows.append(("Mean semantic similarity", s.get("mean_semantic_similarity")))
-        if s.get("rows_with_unsupported_claims") is not None:
-            rows.append(
-                (
-                    "Rows with unsupported claims",
-                    _pct(s.get("rows_with_unsupported_claims"), s.get("succeeded")),
-                )
-            )
-        lines += _table(["Measure", "Value"], rows)
+    lines += _pairwise_table(summary) if run.kind == "pairwise" else _graded_table(summary)
 
-    means: dict[str, dict[str, float]] = s.get("criteria_means") or {}
+    means: dict[str, dict[str, float]] = summary.get("criteria_means") or {}
     if means:
         sides = sorted({side for values in means.values() for side in values})
         labels = {"A": "Output A", "B": "Output B", "score": "Mean score"}
@@ -156,32 +125,56 @@ def _results_section(run: RunInfo) -> list[str]:
             ["Criterion", *(labels.get(side, side) for side in sides)],
             [(name, *(values.get(side) for side in sides)) for name, values in means.items()],
         )
-
-    models = s.get("models") or []
+    models: list[dict[str, Any]] = summary.get("models") or []
     if models:
-        lines += ["", "### Per model", ""]
-        lines += _table(
-            ["Model", "Rows", "Wins", "Losses", "Ties", "Win rate", "Mean score"],
-            [
-                (
-                    m.get("model"),
-                    m.get("rows"),
-                    m.get("wins"),
-                    m.get("losses"),
-                    m.get("ties"),
-                    None if m.get("win_rate") is None else f"{m['win_rate']:.0%}",
-                    m.get("mean_overall_score"),
-                )
-                for m in models
-            ],
-        )
-
-    warnings: dict[str, int] = s.get("warning_counts") or {}
+        lines += ["", "### Per model", "", *_model_table(models)]
+    warnings: dict[str, int] = summary.get("warning_counts") or {}
     if warnings:
-        lines += ["", "### Reliability warnings", ""]
-        ordered: list[tuple[str, int]] = sorted(warnings.items(), key=lambda kv: (-kv[1], kv[0]))
-        lines += _table(["Warning", "Rows"], ordered)
+        ordered = sorted(warnings.items(), key=lambda item: (-item[1], item[0]))
+        lines += ["", "### Reliability warnings", "", *_table(["Warning", "Rows"], ordered)]
     return lines
+
+
+def _pairwise_table(summary: dict[str, Any]) -> list[str]:
+    judged = summary.get("succeeded")
+    wins = [_pct(summary.get(key), judged) for key in ("wins_a", "wins_b", "ties")]
+    means = [summary.get("mean_overall_score_a"), summary.get("mean_overall_score_b"), None]
+    return _table(
+        ["Measure", "Output A", "Output B", "Ties"],
+        [("Wins", *wins), ("Mean overall score (0-1)", *means)],
+    )
+
+
+def _graded_table(summary: dict[str, Any]) -> list[str]:
+    rows: list[tuple[str, object]] = [
+        ("Mean overall score (0-1)", summary.get("mean_overall_score"))
+    ]
+    if summary.get("mean_token_f1") is not None:
+        rows.append(("Mean token F1 vs reference", summary["mean_token_f1"]))
+    if summary.get("mean_semantic_similarity") is not None:
+        rows.append(("Mean semantic similarity", summary["mean_semantic_similarity"]))
+    unsupported = summary.get("rows_with_unsupported_claims")
+    if unsupported is not None:
+        rows.append(("Rows with unsupported claims", _pct(unsupported, summary.get("succeeded"))))
+    return _table(["Measure", "Value"], rows)
+
+
+def _model_table(models: Iterable[dict[str, Any]]) -> list[str]:
+    return _table(
+        ["Model", "Rows", "Wins", "Losses", "Ties", "Win rate", "Mean score"],
+        [
+            (
+                m.get("model"),
+                m.get("rows"),
+                m.get("wins"),
+                m.get("losses"),
+                m.get("ties"),
+                None if m.get("win_rate") is None else f"{m['win_rate']:.0%}",
+                m.get("mean_overall_score"),
+            )
+            for m in models
+        ],
+    )
 
 
 def _failures_section(store: ExperimentStore, run: RunInfo, max_rows: int) -> list[str]:

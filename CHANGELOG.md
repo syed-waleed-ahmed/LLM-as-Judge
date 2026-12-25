@@ -21,6 +21,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Values that Python can't hold, such as an integer with 5,000 digits in JSON or the date
   2024-13-45 in YAML, give a `DatasetError` or a `ResponseParsingError` instead of a plain
   `ValueError`. In a judge's reply, such a number now leads to the usual repair request.
+- Invalid settings, such as `JUDGE_TEMPERATURE=5`, end the CLI with a short error that names them
+  and exit code 2. It was a traceback and exit code 1, which means that rows failed or that a run
+  regressed.
 
 ## [2.6.3] - 2026-12-25
 

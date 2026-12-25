@@ -394,6 +394,19 @@ def test_unknown_provider_exits_with_an_error(keyless_settings, capsys):
     assert "Unknown provider" in capsys.readouterr().err
 
 
+def test_an_invalid_setting_exits_with_an_error_that_names_it(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)  # no developer .env
+    monkeypatch.setattr(config_module, "get_settings", Settings)
+    monkeypatch.setenv("JUDGE_TEMPERATURE", "5")
+    monkeypatch.setenv("JUDGE_MAX_RETRIES", "sk-secret")
+    assert main(["evaluate", "--task", "t", "--output-a", "a", "--output-b", "b"]) == 2
+    error = capsys.readouterr().err
+    assert error.startswith("error: invalid settings: ")
+    assert "JUDGE_TEMPERATURE: Input should be less than or equal to 2" in error
+    assert "JUDGE_MAX_RETRIES: " in error
+    assert "sk-secret" not in error  # the value could be a key put in the wrong place
+
+
 def test_version_command(capsys):
     assert main(["version"]) == 0
     assert __version__ in capsys.readouterr().out

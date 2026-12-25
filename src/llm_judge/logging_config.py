@@ -3,7 +3,7 @@
 Libraries should not configure the root logger on import, so we expose a helper
 that applications (the CLI, the Streamlit app) call explicitly. Library modules
 just use ``logging.getLogger(__name__)`` and emit records; if the host app never
-configures logging, those records are silently dropped as Python intends.
+configures logging, Python prints the warnings and errors and drops the rest.
 """
 
 from __future__ import annotations

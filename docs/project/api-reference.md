@@ -69,9 +69,10 @@ instructions.
 Every library error subclasses `LLMJudgeError`:
 
 - `ConfigurationError`
-- `ProviderError`, which has a `.retryable` flag
+- `ProviderError`, which has a `.retryable` flag, the parent of `QuotaExceededError`
 - `ResponseParsingError`, which carries `.raw_response`
 - `ValidationError`, the parent of `DatasetError`
+- `ExperimentError`, for experiments, runs and their database
 
 ## Command line
 

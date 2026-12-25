@@ -12,7 +12,6 @@ venv
 .ruff_cache
 .coverage
 htmlcov
-graphify-out
 tests
 docs
 *.checkpoint.jsonl

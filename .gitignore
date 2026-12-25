@@ -44,18 +44,9 @@ site/
 *.results.csv
 *.results.jsonl
 
-# Editors and assistants
-.idea/
-.vscode/
-.claude/settings.local.json
-.claude/worktrees/
+# Editors, operating systems and logs
 *.swp
-
-# Operating systems and logs
 .DS_Store
 Thumbs.db
 desktop.ini
 *.log
-
-# A local code-graph tool's output
-graphify-out/

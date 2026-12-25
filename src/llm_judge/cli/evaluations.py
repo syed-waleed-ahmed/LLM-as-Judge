@@ -200,7 +200,8 @@ def _load_candidates(path: str) -> tuple[dict[str, str], dict[str, str | None]]:
             cid = str(item.get("id") or i)
             if cid in texts:
                 raise CliError(f"duplicate candidate id '{cid}' in {path}")
-            texts[cid] = str(item.get("output", ""))
+            output = item.get("output")
+            texts[cid] = "" if output is None else str(output)  # the judge refuses an empty one
             models[cid] = item.get("model")
         return texts, models
     raise CliError(f'{path} must hold {{"id": "text"}} or a list of {{"id", "output"}} objects')

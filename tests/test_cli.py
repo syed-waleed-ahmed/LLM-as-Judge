@@ -268,6 +268,17 @@ def test_rank_command_accepts_a_mapping_and_json_output(real_judge_with, capsys,
     assert payload["leaderboard"][0]["candidate"] == "a"
 
 
+def test_rank_command_refuses_a_candidate_without_an_output(real_judge_with, capsys, tmp_path):
+    provider = SlotAwareProvider(by_quality)
+    real_judge_with(provider)
+    candidates = tmp_path / "c.json"
+    items = [{"id": "a", "output": "best"}, {"id": "b", "output": None}]
+    candidates.write_text(json.dumps(items), encoding="utf-8")
+    assert main(["rank", "--task", "t", "--candidates-file", str(candidates)]) == 2
+    assert "candidate 'b'" in capsys.readouterr().err
+    assert provider.calls == 0
+
+
 def test_rank_command_reads_candidates_saved_with_a_byte_order_mark(
     real_judge_with, capsys, tmp_path
 ):

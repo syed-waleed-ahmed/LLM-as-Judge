@@ -10,6 +10,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `llm_judge.batch.read_records` refuses a row with a missing value: a CSV row with too few
   columns, or `null` in JSONL. The judge got the word "None" as the output.
+- `llm-judge rank` refuses a candidate whose `output` is `null` in the candidates file. It was
+  ranked as if it had answered "None".
 
 ## [2.6.3] - 2026-12-25
 

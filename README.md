@@ -28,8 +28,8 @@ labelled mock judge.
 
 [![Play the demo video: a pairwise verdict in the playground](docs/assets/screenshots/demo-video.jpg)](https://www.syedwaleedahmed.me/work/llm-as-judge/#demo)
 
-The playground as a [silent video of 41 seconds](https://www.syedwaleedahmed.me/work/llm-as-judge/#demo):
-two answers compared live, in both orders, with an added criterion.
+The playground as a [silent video of 31 seconds](https://www.syedwaleedahmed.me/work/llm-as-judge/#demo):
+two answers compared live, in both orders, and the reasons for the verdict.
 
 ---
 

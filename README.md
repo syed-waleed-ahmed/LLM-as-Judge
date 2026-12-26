@@ -26,7 +26,7 @@ labelled mock judge.
 [Changelog](CHANGELOG.md) ·
 [Contributing](CONTRIBUTING.md)
 
-[![Play the demo video: a pairwise verdict in the playground](docs/assets/screenshots/demo-video.jpg)](https://www.syedwaleedahmed.me/work/llm-as-judge/#demo)
+[![Play the demo video of LLM-as-Judge](docs/assets/screenshots/demo-video.jpg)](https://www.syedwaleedahmed.me/work/llm-as-judge/#demo)
 
 The playground as a [silent video of 31 seconds](https://www.syedwaleedahmed.me/work/llm-as-judge/#demo):
 two answers compared live, in both orders, and the reasons for the verdict.

@@ -8,6 +8,7 @@ from typing import Any, TypeVar
 import streamlit as st
 
 from llm_judge.exceptions import ConfigurationError, LLMJudgeError
+from llm_judge.experiments import ExperimentError, RunInfo
 from llm_judge.providers import QuotaExceededError
 
 from .text import plain
@@ -33,6 +34,19 @@ def run_safely(action: Callable[[], T]) -> T | None:
         return None
     st.session_state.evaluations = int(st.session_state.get("evaluations", 0)) + 1
     return result
+
+
+def record_safely(record: Callable[[], RunInfo]) -> RunInfo | None:
+    """Record a finished run. If the store fails, say so and keep the results on the page."""
+    try:
+        return record()
+    except ExperimentError as exc:
+        st.error(
+            f"The run was not recorded. {plain(exc)} The results are still here: download them, "
+            "or record them again.",
+            icon=":material/cloud_off:",
+        )
+        return None
 
 
 def show_stop_reason(stop_reason: str | None) -> None:

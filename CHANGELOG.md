@@ -15,6 +15,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   copy shares the provider, the cache and any rate-limit pause in force.
 - `JUDGE_OLLAMA_NUM_CTX` sets the context window of a local model, in tokens.
 - `ReplyCutOffError`, a `ResponseParsingError` for a judge's reply that hit a length limit.
+- `StoreUnavailableError`, an `ExperimentError` for a database that can't be used right now. The
+  API answers it with 503 `store_unavailable` and a `Retry-After` header.
+- `ExperimentStore.get_rows` takes `limit` and `offset`, and `count_rows` counts a run's rows.
 
 ### Changed
 
@@ -32,6 +35,16 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   what was left.
 - A judge's reply that was cut off at a length limit is asked for again with shorter
   explanations. It was treated as badly formed JSON, so the second reply could be cut off too.
+- A PostgreSQL store reconnects after the server drops an idle connection, as a paused Supabase
+  project or a pooler does. Every request failed until a restart. Connecting gives up after
+  10 seconds unless the URL sets its own `connect_timeout`.
+- The Experiments page asks for a confirmation that names the run before it deletes one, and can
+  also delete the only run left.
+- The Benchmarks and Datasets pages keep the results of a run that could not be recorded, and
+  offer to record it again. The other pages explain a store that can't be reached.
+- An `Idempotency-Key` belongs to the API client that sent it. A client that used the same key as
+  another got the other's job.
+- `GET /api/v1/runs/{id}/rows` reads one page from the database instead of the whole run.
 - The Experiments page no longer shows a change of zero, or one that isn't significant, as a
   green improvement.
 - `self_preference_risk` looks at the models that judged. When a fallback had answered, it still

@@ -134,7 +134,9 @@ def _refuse(request: Request, state: AppState) -> JSONResponse | None:
     host = request.client.host if request.client else None
     key = presented_key(request.headers, "x-api-key")
     authenticated = bool(state.api_keys) and key_matches(key, state.api_keys)
-    wait = state.limiter.check(client_identity(key if authenticated else None, host))
+    client = client_identity(key if authenticated else None, host)
+    request.state.client = client
+    wait = state.limiter.check(client)
     if wait:
         return error_response(
             request,

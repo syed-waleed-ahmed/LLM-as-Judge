@@ -24,7 +24,7 @@ from llm_judge.cli import main
 from llm_judge.config import Settings
 from llm_judge.datasets import PairwiseRecord, RunReport
 from llm_judge.exceptions import ProviderError
-from llm_judge.experiments import ExperimentStore
+from llm_judge.experiments import ExperimentStore, StoreUnavailableError
 from llm_judge.judge import Judge
 from llm_judge.providers import CallBudget, MockProvider, QuotaProvider
 
@@ -444,6 +444,47 @@ def test_job_lifecycle_idempotency_and_experiment_recording(client):
     runs = client.get("/api/v1/runs", params={"experiment": "api-exp"}).json()
     assert runs["total"] == 1 and runs["rows"][0]["id"] == job["run_id"]
     assert client.get("/api/v1/jobs/missing").status_code == 404
+
+
+def test_an_idempotency_key_belongs_to_the_client_that_sent_it():
+    """Two clients may both count "job-1", "job-2": neither may get the other's job."""
+    client = _client(api_keys="alice-key,bob-key")
+    payload = {"rows": [{"id": "1", **PAIR}]}
+
+    def submit(api_key: str):
+        headers = {"X-API-Key": api_key, "Idempotency-Key": "job-1"}
+        return client.post("/api/v1/jobs", json=payload, headers=headers)
+
+    alice, bob = submit("alice-key"), submit("bob-key")
+    assert (alice.status_code, bob.status_code) == (202, 202)
+    assert alice.json()["id"] != bob.json()["id"]
+    assert submit("alice-key").json()["id"] == alice.json()["id"]
+
+
+def test_run_rows_are_paged_by_the_store(client, monkeypatch):
+    rows = [{"id": str(i), **PAIR} for i in range(4)]
+    created = client.post("/api/v1/jobs", json={"rows": rows, "experiment": "paged"})
+    run_id = _wait_for_job(client, created.json()["id"])["run_id"]
+    asked = []
+    real = ExperimentStore.get_rows
+    monkeypatch.setattr(
+        ExperimentStore,
+        "get_rows",
+        lambda self, run, **page: asked.append(page) or real(self, run, **page),
+    )
+    page = client.get(f"/api/v1/runs/{run_id}/rows", params={"offset": 1, "limit": 2}).json()
+    assert page["total"] == 4 and [r["row_id"] for r in page["rows"]] == ["1", "2"]
+    assert asked == [{"limit": 2, "offset": 1}]
+
+
+def test_an_unavailable_store_is_a_503_that_says_when_to_retry(monkeypatch):
+    def fail(self):
+        raise StoreUnavailableError("The PostgreSQL store at db can't be used.")
+
+    monkeypatch.setattr(ExperimentStore, "list_experiments", fail)
+    response = _client().get("/api/v1/experiments")
+    assert response.status_code == 503 and response.headers["Retry-After"] == "10"
+    assert response.json()["error"]["code"] == "store_unavailable"
 
 
 def test_benchmark_job(client):

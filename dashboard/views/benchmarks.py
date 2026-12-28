@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import streamlit as st
 
 from dashboard.render import render_summary
 from dashboard.results import (
     forget_results,
+    record_safely,
     run_safely,
     save_result,
     saved_result,
@@ -15,6 +18,7 @@ from dashboard.results import (
 from dashboard.session import current_judge, experiment_store, row_limit
 from llm_judge.datasets import SAMPLE_DATASETS, DatasetRunner, load_sample, summarize
 from llm_judge.experiments import record_dataset_run
+from llm_judge.providers.base import provider_name
 
 st.title("Benchmarks")
 st.caption(
@@ -34,6 +38,21 @@ st.markdown(f"{sample.description}  \nCriteria: {', '.join(sample.criteria)}")
 records = load_sample(name)[: row_limit()]
 st.caption(f"{len(records)} row(s). Each run is recorded in the 'benchmarks' experiment.")
 
+
+def record(saved: dict[str, Any]) -> None:
+    """Record a finished run of this benchmark; nothing is judged again."""
+    saved["info"] = record_safely(
+        lambda: record_dataset_run(
+            experiment_store(),
+            saved["run"],
+            saved["judge"],
+            experiment="benchmarks",
+            name=f"{name} · {provider_name(saved['judge'].provider)}",
+            dataset_source=f"sample:{name}",
+        )
+    )
+
+
 if st.button("Run benchmark", type="primary", key="bm:run"):
     forget_results("bm")
     judge = current_judge()
@@ -46,28 +65,25 @@ if st.button("Run benchmark", type="primary", key="bm:run"):
         lambda: DatasetRunner(judge, list(sample.criteria), progress=progress).run(records)
     )
     if run:
-        provider = getattr(judge.provider, "name", "judge")
-        info = None
+        result: dict[str, Any] = {"run": run, "judge": judge, "info": None}
+        save_result("bm", name, result)
         if run.succeeded:
-            info = record_dataset_run(
-                experiment_store(),
-                run,
-                judge,
-                experiment="benchmarks",
-                name=f"{name} · {provider}",
-                dataset_source=f"sample:{name}",
-            )
-        save_result("bm", name, (run, provider, info))
+            record(result)
 
 if saved := saved_result("bm", name):
-    run, provider, info = saved
+    run = saved["run"]
     show_stop_reason(run.stop_reason)
-    if info:
-        if provider == "mock":
+    if run.succeeded:
+        if provider_name(saved["judge"].provider) == "mock":
             st.warning(
                 "These scores come from the mock heuristic, not an LLM. Switch to the live "
                 "judge in the sidebar for real judgments.",
                 icon=":material/science:",
             )
         render_summary(summarize(run), key="bm")
-        st.caption(f"Recorded as run `{info.id}`. Compare runs on the Experiments page.")
+        if saved["info"]:
+            st.caption(
+                f"Recorded as run `{saved['info'].id}`. Compare runs on the Experiments page."
+            )
+        else:
+            st.button("Record this run", key="bm:record", on_click=record, args=(saved,))

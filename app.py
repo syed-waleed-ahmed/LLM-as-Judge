@@ -24,6 +24,8 @@ reload_if_stale(ROOT)  # before anything below imports the package
 from dashboard.inputs import keep_inputs  # noqa: E402
 from dashboard.layout import render_readable_accents, render_sidebar, render_sidebar_status  # noqa: E402
 from dashboard.session import package_version_mismatch  # noqa: E402
+from dashboard.text import plain  # noqa: E402
+from llm_judge.experiments import StoreUnavailableError  # noqa: E402
 
 st.set_page_config(page_title="LLM-as-Judge", page_icon=":material/balance:", layout="wide")
 
@@ -66,5 +68,13 @@ navigation = st.navigation(
 keep_inputs(navigation.url_path)
 render_readable_accents()
 render_sidebar()
-navigation.run()
+try:
+    navigation.run()
+except StoreUnavailableError as exc:
+    st.error(
+        f"{plain(exc)} Recorded runs can't be shown or saved until it is back. The Playground, "
+        "RAG and agent pages still work.",
+        icon=":material/cloud_off:",
+    )
+    st.button("Try again", icon=":material/refresh:")
 render_sidebar_status()  # after the page, so quota counts are current

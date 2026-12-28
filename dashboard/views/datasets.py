@@ -14,6 +14,7 @@ from dashboard.layout import chart_theme
 from dashboard.render import render_human_agreement, render_summary
 from dashboard.results import (
     forget_results,
+    record_safely,
     run_safely,
     save_result,
     saved_result,
@@ -115,12 +116,14 @@ if records:
     def record(saved: dict[str, Any]) -> None:
         """Record a finished run under the name typed above; nothing is judged again."""
         saved["experiment"] = str(st.session_state.get("ds:experiment") or "").strip()
-        saved["info"] = record_dataset_run(
-            experiment_store(),
-            saved["run"],
-            saved["judge"],
-            experiment=saved["experiment"],
-            dataset_source=upload_name or (report.source if report else "upload"),
+        saved["info"] = record_safely(
+            lambda: record_dataset_run(
+                experiment_store(),
+                saved["run"],
+                saved["judge"],
+                experiment=saved["experiment"],
+                dataset_source=upload_name or (report.source if report else "upload"),
+            )
         )
 
     clicked = st.button(f"Evaluate {len(records)} row(s)", type="primary", key="ds:run")

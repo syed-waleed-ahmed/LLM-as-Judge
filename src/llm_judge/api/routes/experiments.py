@@ -104,12 +104,14 @@ def get_run_report(
 def get_run_rows(run_id: str, state: State, offset: int = 0, limit: int = 50) -> RowsPage:
     run = _require_run(state, run_id)
     offset, limit = clamp_page(offset, limit)
-    rows = state.store().get_rows(run.id)
+    store = state.store()
     return RowsPage(
         offset=offset,
         limit=limit,
-        total=len(rows),
-        rows=[r.model_dump(mode="json") for r in rows[offset : offset + limit]],
+        total=store.count_rows(run.id),
+        rows=[
+            r.model_dump(mode="json") for r in store.get_rows(run.id, limit=limit, offset=offset)
+        ],
     )
 
 

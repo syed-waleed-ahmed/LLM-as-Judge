@@ -7,7 +7,8 @@ import streamlit as st
 from dashboard import charts
 from dashboard.layout import chart_theme, end_page
 from dashboard.session import app_settings, experiment_store
-from llm_judge.experiments import compare_runs, run_report
+from dashboard.text import plain
+from llm_judge.experiments import RunInfo, compare_runs, run_report
 
 settings = app_settings()
 store = experiment_store()
@@ -68,6 +69,31 @@ if report_id is not None:
         help="A shareable summary: how the run was judged, results, failures and "
         "reproducibility details.",
     )
+
+
+@st.dialog("Delete this run?")
+def confirm_delete(run: RunInfo) -> None:
+    """Name what would be lost, and delete it only on a second click."""
+    st.markdown(plain(run.name), help=f"Run {run.id}")
+    st.write(
+        f"Recorded {run.created_at}, {run.total} row(s) judged by {plain(run.judge_model)}. "
+        "Its scores and explanations will be deleted for good."
+    )
+    keep, delete = st.columns(2)
+    if keep.button("Keep the run", key="ex:keep", width="stretch"):
+        st.rerun()
+    if delete.button("Delete the run", key="ex:delete-now", type="primary", width="stretch"):
+        store.delete_run(run.id)
+        st.rerun()
+
+
+if not settings.demo_mode:
+    with st.expander("Delete a run"):
+        doomed = st.selectbox(
+            "Run", [r.id for r in runs], format_func=labels.__getitem__, key="ex:del"
+        )
+        if doomed is not None and st.button("Delete run...", key="ex:delete"):
+            confirm_delete(next(r for r in runs if r.id == doomed))
 
 st.markdown("#### Compare two runs")
 left, right = st.columns(2)
@@ -210,12 +236,3 @@ with st.expander("Run details"):
             },
             expanded=False,
         )
-
-if not settings.demo_mode:
-    with st.expander("Delete a run"):
-        doomed = st.selectbox(
-            "Run", [r.id for r in runs], format_func=labels.__getitem__, key="ex:del"
-        )
-        if doomed is not None and st.button("Delete run", key="ex:delete"):
-            store.delete_run(doomed)
-            st.rerun()

@@ -6,7 +6,7 @@ import threading
 from collections.abc import Callable, Sequence
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, Response
+from fastapi import APIRouter, Depends, Header, Request, Response
 
 from ...datasets import DatasetRunner, Record, RunReport, kind_of
 from ...experiments import record_dataset_run
@@ -18,8 +18,16 @@ from .common import clamp_page, to_criteria, to_records, to_row_result
 
 router = APIRouter()
 
+
+def _client_key(
+    request: Request, key: Annotated[str | None, Header(alias="Idempotency-Key")] = None
+) -> str | None:
+    """The caller's Idempotency-Key, kept apart from the same key sent by another client."""
+    return f"{request.state.client} {key}" if key else None
+
+
 #: Route parameter: a key that makes repeating a job request safe.
-IdempotencyKey = Annotated[str | None, Header(alias="Idempotency-Key")]
+IdempotencyKey = Annotated[str | None, Depends(_client_key)]
 
 
 def submit_job(

@@ -10,13 +10,15 @@ from __future__ import annotations
 import re
 import sqlite3
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any
 
 from ..exceptions import LLMJudgeError
 
 SCHEMA_VERSION = 1
+
+_CONNECT_TIMEOUT_SECONDS = 10
 
 _SQLITE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -124,6 +126,10 @@ class ExperimentError(LLMJudgeError):
     """An experiment, run or comparison request is invalid."""
 
 
+class StoreUnavailableError(ExperimentError):
+    """The store's database can't be used right now; the same request may work later."""
+
+
 def is_postgres_url(location: str | Path) -> bool:
     """True for ``postgresql://`` / ``postgres://`` connection URLs (e.g. Supabase)."""
     return str(location).startswith(("postgresql://", "postgres://"))
@@ -171,8 +177,11 @@ class SqliteBackend:
 
     @contextmanager
     def transaction(self) -> Iterator[SqliteBackend]:
-        with self._conn:
-            yield self
+        try:
+            with self._conn:
+                yield self
+        except sqlite3.OperationalError as exc:  # locked by another program, disk full, ...
+            raise StoreUnavailableError(f"The experiment store can't be used: {exc}.") from exc
 
     def execute(self, sql: str, params: Sequence[Any] = ()) -> list[dict[str, Any]]:
         return [dict(row) for row in self._conn.execute(sql, params).fetchall()]
@@ -198,15 +207,28 @@ class PostgresBackend:
             raise ExperimentError(
                 'A PostgreSQL store needs psycopg: pip install "llm-as-judge-platform[postgres]".'
             ) from exc
+        self._url = url
+        self._psycopg = psycopg
+        self._row_factory = dict_row
+        self._conn = self._connect()
+
+    def _connect(self) -> Any:
+        options: dict[str, Any] = {}
+        if "connect_timeout" not in self._url:  # else a dead server blocks every request
+            options["connect_timeout"] = _CONNECT_TIMEOUT_SECONDS
         try:
             # prepare_threshold=None: no server-side prepared statements, which
             # transaction poolers (Supabase's port 6543, PgBouncer) don't support.
-            self._conn = psycopg.connect(
-                url, autocommit=True, row_factory=dict_row, prepare_threshold=None
+            return self._psycopg.connect(
+                self._url,
+                autocommit=True,
+                row_factory=self._row_factory,
+                prepare_threshold=None,
+                **options,
             )
-        except psycopg.Error as exc:
-            raise ExperimentError(
-                f"Could not connect to the PostgreSQL store at {redact_url(url)}: "
+        except self._psycopg.Error as exc:
+            raise StoreUnavailableError(
+                f"Could not connect to the PostgreSQL store at {redact_url(self._url)}: "
                 f"{type(exc).__name__}"
             ) from None
 
@@ -220,8 +242,28 @@ class PostgresBackend:
 
     @contextmanager
     def transaction(self) -> Iterator[PostgresBackend]:
-        with self._conn.transaction():
-            yield self
+        """A transaction, on a new connection if the server dropped the old one.
+
+        Servers and poolers close idle connections, and a paused Supabase project closes all
+        of them. That shows when the transaction begins, before any statement ran, so
+        beginning once more is safe. A connection lost later on is reported instead: only the
+        caller knows whether to repeat its work.
+        """
+        lost = (self._psycopg.OperationalError, self._psycopg.InterfaceError)
+        try:
+            with ExitStack() as stack:
+                try:
+                    stack.enter_context(self._conn.transaction())
+                except lost:
+                    self._conn.close()
+                    self._conn = self._connect()
+                    stack.enter_context(self._conn.transaction())
+                yield self
+        except lost as exc:
+            raise StoreUnavailableError(
+                f"The PostgreSQL store at {redact_url(self._url)} can't be used: "
+                f"{type(exc).__name__}"
+            ) from exc
 
     def execute(self, sql: str, params: Sequence[Any] = ()) -> list[dict[str, Any]]:
         cursor = self._conn.execute(self._sql(sql), params)

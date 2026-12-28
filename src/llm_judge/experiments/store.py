@@ -377,14 +377,26 @@ class ExperimentStore:
             "runs_by_status": {r["status"]: int(r["n"]) for r in by_status},
         }
 
-    def get_rows(self, run_id: str) -> list[StoredRow]:
+    def count_rows(self, run_id: str) -> int:
+        """How many rows a run stored."""
         run = self.require_run(run_id)
         with self._tx() as db:
-            order = self._backend.order_rows  # a fixed backend constant, never input
-            rows = db.execute(
-                f"SELECT * FROM run_rows WHERE run_id = ? ORDER BY {order}",  # nosec B608
-                (run.id,),
-            )
+            rows = db.execute("SELECT COUNT(*) AS n FROM run_rows WHERE run_id = ?", (run.id,))
+        return int(rows[0]["n"])
+
+    def get_rows(
+        self, run_id: str, *, limit: int | None = None, offset: int = 0
+    ) -> list[StoredRow]:
+        """The rows of a run in the order they were judged: all of them, or one page."""
+        run = self.require_run(run_id)
+        order = self._backend.order_rows  # a fixed backend constant, never input
+        query = f"SELECT * FROM run_rows WHERE run_id = ? ORDER BY {order}"  # nosec B608
+        params: list[Any] = [run.id]
+        if limit is not None:
+            query += " LIMIT ? OFFSET ?"
+            params += [limit, offset]
+        with self._tx() as db:
+            rows = db.execute(query, params)
         out = []
         for data in rows:
             data.pop("run_id")

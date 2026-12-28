@@ -73,7 +73,8 @@ Every library error subclasses `LLMJudgeError`:
 - `ResponseParsingError`, which carries `.raw_response`, the parent of `ReplyCutOffError`
   (the judge's reply hit a length limit)
 - `ValidationError`, the parent of `DatasetError`
-- `ExperimentError`, for experiments, runs and their database
+- `ExperimentError`, for experiments, runs and their database, the parent of
+  `StoreUnavailableError` (the database can't be used right now)
 
 ## Command line
 
@@ -126,7 +127,7 @@ Errors use one envelope:
 | POST | `/api/v1/evaluate/agent` | Agent trajectory evaluation |
 | POST | `/api/v1/analysis/consistency` | Repeated-judgment consistency (at most 10 samples) |
 | POST | `/api/v1/evaluate/batch` | Small synchronous batch |
-| POST | `/api/v1/jobs` | Queue a dataset job (`Idempotency-Key` supported) |
+| POST | `/api/v1/jobs` | Queue a dataset job (`Idempotency-Key` supported, per API key or client address) |
 | GET | `/api/v1/jobs` | List all jobs (admin) |
 | GET | `/api/v1/jobs/{job_id}` | Job status and summary |
 | DELETE | `/api/v1/jobs/{job_id}` | Cancel a job |

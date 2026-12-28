@@ -23,7 +23,7 @@ from dashboard import charts
 from dashboard.text import plain
 from llm_judge import reliability
 from llm_judge.datasets import SAMPLE_DATASETS
-from llm_judge.experiments import ExperimentStore
+from llm_judge.experiments import ExperimentStore, StoreUnavailableError
 from llm_judge.providers import MockProvider, registry
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -135,6 +135,48 @@ def test_benchmark_runs_are_recorded_and_comparable(app):
     # A single-run report and a comparison report are offered as downloads.
     assert app.selectbox(key="ex:report").value
     assert len(app.get("download_button")) >= 2
+
+
+def test_a_run_is_deleted_only_after_a_confirmation(app):
+    """One click used to delete the run that happened to be selected."""
+    _open(app, "benchmarks")
+    app.button(key="bm:run").click().run()
+    with ExperimentStore("experiments.db") as store:
+        [run] = store.list_runs()
+    _open(app, "experiments")
+    app.button(key="ex:delete").click().run()
+    assert not app.exception
+    assert any(plain(run.name) in m.value for m in app.markdown)
+    with ExperimentStore("experiments.db") as store:
+        assert store.count_runs() == 1
+    # A dialog is a fragment, which AppTest can't rerun alone: both clicks go in one run.
+    app.button(key="ex:delete").click()
+    app.button(key="ex:delete-now").click().run()
+    with ExperimentStore("experiments.db") as store:
+        assert store.count_runs() == 0
+
+
+def _store_down(*_args, **_kwargs):
+    raise StoreUnavailableError("The PostgreSQL store at db can't be used: OperationalError")
+
+
+def test_results_survive_when_the_run_cannot_be_recorded(app, monkeypatch):
+    """Recording came first, so a database error threw away verdicts that cost live calls."""
+    _open(app, "benchmarks")
+    with monkeypatch.context() as down:
+        down.setattr(ExperimentStore, "record_run", _store_down)
+        app.button(key="bm:run").click().run()
+    assert not app.exception
+    assert any("not recorded" in e.value for e in app.error)
+    assert any(m.label == "Rows evaluated" for m in app.metric)
+    app.button(key="bm:record").click().run()
+    assert not app.error and any("Recorded as run" in c.value for c in app.caption)
+
+
+def test_an_unavailable_store_is_explained(app, monkeypatch):
+    monkeypatch.setattr(ExperimentStore, "list_runs", _store_down)
+    _open(app, "experiments")  # which also checks that no traceback is shown
+    assert any("can't be used" in e.value and "Playground" in e.value for e in app.error)
 
 
 def test_datasets_page_runs_a_sample(app):

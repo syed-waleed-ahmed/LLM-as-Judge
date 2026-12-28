@@ -9,6 +9,11 @@ a database used only for testing.
 from __future__ import annotations
 
 import os
+import sqlite3
+import sys
+import types
+from contextlib import contextmanager
+from types import SimpleNamespace
 
 import pytest
 
@@ -18,6 +23,7 @@ from llm_judge.exceptions import ProviderError
 from llm_judge.experiments import (
     ExperimentError,
     ExperimentStore,
+    StoreUnavailableError,
     compare_runs,
     record_dataset_run,
     run_report,
@@ -248,3 +254,127 @@ def test_an_unreachable_server_fails_without_leaking_the_password():
         ExperimentStore(url)
     message = str(info.value)
     assert "topsecret" not in message and "***" in message
+
+
+# --- a database that goes away ------------------------------------------------------------
+
+
+@pytest.fixture
+def fake_psycopg(monkeypatch):
+    """A psycopg whose server can drop its connections, so this needs no database."""
+
+    class OperationalError(Exception):
+        pass
+
+    class Connection:
+        def __init__(self):
+            self.dropped = False
+
+        def execute(self, sql, params=()):
+            if self.dropped:
+                raise OperationalError("the connection is lost")
+            server.statements.append(sql)
+            rows = [{"value": str(SCHEMA_VERSION), "n": 7}] if sql.startswith("SELECT") else []
+            return SimpleNamespace(fetchall=lambda: rows, description=sql.startswith("SELECT"))
+
+        @contextmanager
+        def transaction(self):
+            self.execute("BEGIN")
+            yield
+
+        def close(self):
+            self.dropped = True
+
+    def connect(url, **options):
+        server.options = options
+        if server.down:
+            raise OperationalError("connection refused")
+        server.connections.append(Connection())
+        return server.connections[-1]
+
+    server = SimpleNamespace(connections=[], statements=[], options={}, down=False)
+    module = types.ModuleType("psycopg")
+    module.Error = module.OperationalError = OperationalError
+    module.InterfaceError = type("InterfaceError", (Exception,), {})
+    module.connect = connect
+    rows = types.ModuleType("psycopg.rows")
+    rows.dict_row = object()
+    monkeypatch.setitem(sys.modules, "psycopg", module)
+    monkeypatch.setitem(sys.modules, "psycopg.rows", rows)
+    return server
+
+
+def test_a_connection_that_was_dropped_while_idle_is_replaced(fake_psycopg):
+    """Without this, one pause of the database broke every request until a restart."""
+    store = ExperimentStore("postgresql://u:secret@db/x")
+    assert fake_psycopg.options["connect_timeout"] == 10
+    fake_psycopg.connections[-1].dropped = True
+    assert store.count_runs() == 7
+    assert len(fake_psycopg.connections) == 2
+
+
+def test_a_connection_lost_halfway_is_reported_and_never_repeated(fake_psycopg):
+    store = ExperimentStore("postgresql://u:secret@db/x")
+    with pytest.raises(StoreUnavailableError), store._tx() as db:
+        db.execute("INSERT INTO first")
+        fake_psycopg.connections[-1].dropped = True
+        db.execute("INSERT INTO second")
+    assert fake_psycopg.statements.count("INSERT INTO first") == 1
+    assert store.count_runs() == 7  # and the next request works
+
+
+def test_a_database_that_is_down_is_unavailable_and_keeps_its_password(fake_psycopg):
+    store = ExperimentStore("postgresql://u:secret@db/x?connect_timeout=3")
+    assert "connect_timeout" not in fake_psycopg.options  # the URL's own value holds
+    fake_psycopg.connections[-1].dropped = True
+    fake_psycopg.down = True
+    with pytest.raises(StoreUnavailableError) as exc:
+        store.count_runs()
+    assert "secret" not in str(exc.value)
+    fake_psycopg.down = False
+    assert store.count_runs() == 7
+
+
+def test_a_locked_sqlite_file_is_unavailable(tmp_path):
+    path = tmp_path / "runs.db"
+    with ExperimentStore(path) as store:
+        store._backend._conn.execute("PRAGMA busy_timeout = 1")
+        other = sqlite3.connect(path)
+        other.execute("BEGIN EXCLUSIVE")
+        with pytest.raises(StoreUnavailableError, match="locked"):
+            store.count_runs()
+        other.rollback()
+        other.close()
+        assert store.count_runs() == 0
+
+
+@pytest.mark.skipif(not POSTGRES_URL, reason="needs JUDGE_TEST_POSTGRES_URL")
+def test_postgres_recovers_after_the_server_ends_the_session():
+    import psycopg
+
+    def end_session(store):
+        pid = store._backend.execute("SELECT pg_backend_pid() AS pid")[0]["pid"]
+        with psycopg.connect(POSTGRES_URL, autocommit=True) as admin:
+            admin.execute("SELECT pg_terminate_backend(%s)", (pid,))
+
+    _reset_postgres(POSTGRES_URL)
+    try:
+        with ExperimentStore(POSTGRES_URL) as store:
+            run = _record(store, "before")
+            end_session(store)
+            assert store.require_run(run.id).name == "before"
+            with pytest.raises(StoreUnavailableError), store._tx() as db:
+                db.execute("DELETE FROM run_rows")
+                end_session(store)
+                db.execute("DELETE FROM runs")
+            assert store.count_rows(run.id) == 3  # the half-finished delete was rolled back
+    finally:
+        _reset_postgres(POSTGRES_URL)
+
+
+def test_rows_are_read_a_page_at_a_time(store):
+    run = _record(store, "paged", _pairs(5))
+    assert store.count_rows(run.id) == 5
+    assert [r.row_id for r in store.get_rows(run.id, limit=2, offset=1)] == ["r1", "r2"]
+    assert [r.row_id for r in store.get_rows(run.id, limit=9, offset=4)] == ["r4"]
+    assert len(store.get_rows(run.id)) == 5

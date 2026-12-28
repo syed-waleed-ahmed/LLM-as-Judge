@@ -19,7 +19,7 @@ from ..exceptions import (
     ResponseParsingError,
     ValidationError,
 )
-from ..experiments import ExperimentError
+from ..experiments import ExperimentError, StoreUnavailableError
 
 logger = logging.getLogger("llm_judge.api")
 
@@ -78,6 +78,8 @@ def _map_library_error(exc: LLMJudgeError) -> tuple[int, str, dict[str, str] | N
         if exc.retryable:
             return 503, "provider_unavailable", {"Retry-After": "10"}
         return 502, "provider_error", None
+    if isinstance(exc, StoreUnavailableError):
+        return 503, "store_unavailable", {"Retry-After": "10"}
     if isinstance(exc, ExperimentError):
         return 400, "experiment_error", None
     return 400, "bad_request", None

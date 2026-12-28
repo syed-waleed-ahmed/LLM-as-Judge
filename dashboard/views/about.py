@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from dashboard.session import app_settings, experiment_store
+from dashboard.session import app_settings, experiment_store, stored_texts_note
 from llm_judge import __version__
 
 settings = app_settings()
@@ -39,8 +39,7 @@ if settings.demo_mode:
     )
 else:
     st.markdown(
-        f"Recorded runs are saved to `{experiment_store().location}`. Raw inputs are stored "
-        "only as hashes, although judge explanations can quote them."
+        f"Recorded runs are saved to `{experiment_store().location}`. {stored_texts_note()}"
     )
 
 st.markdown("#### Run it yourself")

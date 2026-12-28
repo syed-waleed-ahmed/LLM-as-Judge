@@ -846,3 +846,14 @@ def test_dashboard_charts_import_pandas_before_plotly():
         "assert m is not None and hasattr(m, 'Series'), 'pandas not loaded by dashboard.charts'"
     )
     subprocess.run([sys.executable, "-c", code], check=True, cwd=ROOT)
+
+
+@pytest.mark.parametrize("stored", [False, True])
+def test_the_app_says_what_is_stored_of_the_judged_texts(request, monkeypatch, stored):
+    monkeypatch.setenv("JUDGE_STORE_INPUTS", str(stored))
+    at = request.getfixturevalue("app")
+    for page in ("settings", "about"):
+        _open(at, page)
+        text = " ".join(m.value for m in at.markdown)
+        assert ("The judged texts are stored with each run" in text) is stored
+        assert ("stored only as hashes" in text) is not stored

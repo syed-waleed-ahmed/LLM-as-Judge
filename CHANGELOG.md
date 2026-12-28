@@ -32,6 +32,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `JUDGE_SEED` and `JUDGE_REASONING_EFFORT`, sent to the providers that know them and recorded
   with every run. Results also list the server's ids for its model build
   (`metadata.fingerprints`), which helps to explain a rerun that differs.
+- `JUDGE_STORE_INPUTS=true` stores the judged texts with each run, so that they can be read next
+  to the verdicts. It is off by default: only hashes are stored.
+- The experiment store keeps human reviews of judged rows and named judge profiles
+  (`save_review`, `list_reviews`, `save_profile`, `list_profiles`). The database is upgraded to
+  schema version 2 when it is opened, and a SQLite file is copied to `<file>.v1.bak` first.
+  **Older versions of the library refuse an upgraded database**, so update every machine that
+  shares one.
 
 ### Changed
 

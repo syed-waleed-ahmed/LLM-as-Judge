@@ -25,6 +25,8 @@ from .store import (
     Experiment,
     ExperimentError,
     ExperimentStore,
+    JudgeProfile,
+    Review,
     RunInfo,
     StoredRow,
 )
@@ -33,6 +35,8 @@ __all__ = [
     "Experiment",
     "ExperimentError",
     "ExperimentStore",
+    "JudgeProfile",
+    "Review",
     "RowDelta",
     "RunComparison",
     "RunInfo",

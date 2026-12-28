@@ -474,6 +474,7 @@ def test_run_rows_are_paged_by_the_store(client, monkeypatch):
     )
     page = client.get(f"/api/v1/runs/{run_id}/rows", params={"offset": 1, "limit": 2}).json()
     assert page["total"] == 4 and [r["row_id"] for r in page["rows"]] == ["1", "2"]
+    assert page["rows"][0]["inputs"] is None  # the texts are stored only on request
     assert asked == [{"limit": 2, "offset": 1}]
 
 

@@ -658,7 +658,12 @@ Each run stores its per-row results with
 reproducibility metadata: dataset fingerprint, judge provider and model,
 prompt version, criteria, relevant settings, and the library and Python
 versions. Raw task text, outputs and references are not stored, only their
-hashes. Judge explanations may still quote them.
+hashes. Judge explanations may still quote them. To keep the texts as well, and
+read them next to the verdicts, set `JUDGE_STORE_INPUTS=true` before a run.
+
+A newer version of the library upgrades the database when it opens it. A SQLite
+file is copied to `experiments.db.v1.bak` first. An older version of the library
+refuses an upgraded database, so update every machine that shares one.
 
 ```bash
 llm-judge batch --input qa_v1.jsonl --output v1.csv --experiment qa --run-name v1
@@ -747,6 +752,7 @@ All settings are read from the environment (or `.env`). See
 | `JUDGE_DEMO_SESSION_CALLS` / `JUDGE_DEMO_DAILY_CALLS` | `25` / `90` | Live judge calls per visitor session / per day. |
 | `JUDGE_DEMO_MAX_INPUT_CHARS` / `_MAX_ROWS` / `_MAX_CANDIDATES` | `4000` / `25` / `5` | Demo input caps. |
 | `JUDGE_DB_PATH` | `.llm_judge/experiments.db` | Experiment-tracking database: a SQLite file, or a `postgresql://` URL such as Supabase (needs the `postgres` extra). Passwords are redacted wherever it's shown. |
+| `JUDGE_STORE_INPUTS` | `false` | Also store the judged texts with each run. Off, only their hashes are kept. |
 | `JUDGE_MAX_DATASET_BYTES` | `50000000` | Larger dataset files are rejected before parsing. |
 | `JUDGE_MAX_DATASET_ROWS` | `100000` | Maximum rows per dataset. |
 | `JUDGE_BATCH_MAX_WORKERS` | `4` | Concurrency for batch mode (doubled when parallel bias runs are on). |

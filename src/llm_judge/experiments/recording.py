@@ -92,4 +92,5 @@ def record_dataset_run(
             dataset_report.fingerprint if dataset_report else dataset_fingerprint(records)
         ),
         notes=notes,
+        store_inputs=judge.settings.store_inputs,
     )

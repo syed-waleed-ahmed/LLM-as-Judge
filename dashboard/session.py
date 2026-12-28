@@ -124,6 +124,19 @@ def with_demo_caps(settings: Settings) -> Settings:
     )
 
 
+def stored_texts_note() -> str:
+    """What a recorded run keeps of the texts that were judged."""
+    if app_settings().store_inputs:
+        return (
+            "The judged texts are stored with each run, because `JUDGE_STORE_INPUTS` is on. "
+            "Everyone who can read the database, or has a key for its API, can read them."
+        )
+    return (
+        "Raw task text, outputs and references are stored only as hashes, although judge "
+        "explanations can quote them."
+    )
+
+
 def row_limit() -> int:
     """The most rows that one dataset run evaluates."""
     settings = app_settings()

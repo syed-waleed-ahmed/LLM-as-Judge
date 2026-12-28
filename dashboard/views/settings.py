@@ -13,6 +13,7 @@ from dashboard.session import (
     experiment_store,
     judge_mode,
     row_limit,
+    stored_texts_note,
     with_demo_caps,
 )
 from llm_judge.cache import shared_cache
@@ -198,7 +199,4 @@ if settings.demo_mode:
     ):
         st.success("Your session's runs and the text you entered were deleted.")
 else:
-    st.markdown(
-        "Raw task text, outputs and references are stored only as hashes, although judge "
-        "explanations can quote them. Delete individual runs on the Experiments page."
-    )
+    st.markdown(f"{stored_texts_note()} Delete individual runs on the Experiments page.")

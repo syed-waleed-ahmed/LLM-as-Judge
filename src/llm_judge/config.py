@@ -147,6 +147,10 @@ class Settings(BaseSettings):
     # Supabase connection string. Hidden from repr because a URL can contain a password.
     db_path: str = Field(default=".llm_judge/experiments.db", alias="JUDGE_DB_PATH", repr=False)
 
+    # Opt-in: also store the judged texts with each run, to read them next to the verdicts.
+    # Off, the store keeps only their hashes.
+    store_inputs: bool = Field(default=False, alias="JUDGE_STORE_INPUTS")
+
     # Dataset limits: files are rejected before parsing if they exceed these.
     max_dataset_bytes: int = Field(default=50_000_000, gt=0, alias="JUDGE_MAX_DATASET_BYTES")
     max_dataset_rows: int = Field(default=100_000, gt=0, alias="JUDGE_MAX_DATASET_ROWS")

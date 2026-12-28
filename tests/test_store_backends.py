@@ -2,23 +2,25 @@
 
 PostgreSQL tests run when ``JUDGE_TEST_POSTGRES_URL`` points at a server
 (CI starts one as a service container); otherwise they're skipped. They drop and
-recreate the store's tables (run_rows, runs, experiments, meta), so point them at
-a database used only for testing.
+recreate the store's tables, so point them at a database used only for testing.
 """
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sqlite3
 import sys
+import threading
 import types
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
 
 from llm_judge.config import Settings
-from llm_judge.datasets import DatasetRunner, PairwiseRecord, ReferenceRecord
+from llm_judge.datasets import DatasetRunner, PairwiseRecord, PointwiseRecord, ReferenceRecord
 from llm_judge.exceptions import ProviderError
 from llm_judge.experiments import (
     ExperimentError,
@@ -28,6 +30,7 @@ from llm_judge.experiments import (
     record_dataset_run,
     run_report,
 )
+from llm_judge.experiments.backends import MIGRATIONS
 from llm_judge.experiments.store import SCHEMA_VERSION, is_postgres_url, redact_url
 from llm_judge.judge import Judge
 from llm_judge.providers import MockProvider
@@ -41,7 +44,10 @@ def _reset_postgres(url: str) -> None:
     import psycopg
 
     with psycopg.connect(url, autocommit=True) as conn:
-        conn.execute("DROP TABLE IF EXISTS run_rows, runs, experiments, meta CASCADE")
+        conn.execute(
+            "DROP TABLE IF EXISTS "
+            "reviews, judge_profiles, run_rows, runs, experiments, meta CASCADE"
+        )
 
 
 @pytest.fixture(params=["sqlite", "postgres"])
@@ -61,8 +67,8 @@ def store(request, tmp_path):
         _reset_postgres(POSTGRES_URL)
 
 
-def _judge() -> Judge:
-    return Judge(MockProvider(), Settings(_env_file=None, provider="mock"))
+def _judge(**settings) -> Judge:
+    return Judge(MockProvider(), Settings(_env_file=None, provider="mock", **settings))
 
 
 def _pairs(n: int = 3, prefix: str = "r") -> list[PairwiseRecord]:
@@ -79,8 +85,8 @@ def _pairs(n: int = 3, prefix: str = "r") -> list[PairwiseRecord]:
     ]
 
 
-def _record(store, name, records=None, experiment="exp"):
-    judge = _judge()
+def _record(store, name, records=None, experiment="exp", **settings):
+    judge = _judge(**settings)
     report = DatasetRunner(judge, ["Helpfulness"]).run(records or _pairs())
     return record_dataset_run(store, report, judge, experiment=experiment, name=name)
 
@@ -197,6 +203,174 @@ def test_a_newer_schema_is_refused(store, tmp_path):
     store.close()
     with pytest.raises(ExperimentError, match="newer llm-judge"):
         ExperimentStore(location)
+
+
+# --- upgrading an older database -----------------------------------------------------------
+
+
+def _as_version_1(store) -> None:
+    """Turn a store's database into the one that version 2.6 of the package made."""
+    with store._tx() as db:
+        for statement in (
+            "DROP TABLE reviews",
+            "DROP TABLE judge_profiles",
+            "ALTER TABLE run_rows DROP COLUMN inputs",
+            "UPDATE meta SET value = '1' WHERE key = 'schema_version'",
+        ):
+            db.execute(statement)
+
+
+def _reopen(store, tmp_path) -> ExperimentStore:
+    store.close()
+    return ExperimentStore(POSTGRES_URL if store.backend == "postgresql" else tmp_path / "runs.db")
+
+
+def test_an_older_database_is_upgraded_with_its_data(store, tmp_path):
+    run = _record(store, "old")
+    before = (store.require_run(run.id), store.get_rows(run.id))
+    _as_version_1(store)
+    with _reopen(store, tmp_path) as upgraded:
+        assert (upgraded.require_run(run.id), upgraded.get_rows(run.id)) == before
+        assert {row.inputs for row in before[1]} == {None}
+        # What came with version 2 works on the old run and on new ones.
+        upgraded.save_review(run.id, "r0", verdict="A")
+        upgraded.save_profile("strict", {"tie_margin": 0.1})
+        assert upgraded.get_rows(_record(upgraded, "new", store_inputs=True).id)[0].inputs
+        with upgraded._tx() as db:
+            assert upgraded._schema_version(db) == SCHEMA_VERSION
+    copies = [f for f in tmp_path.iterdir() if ".bak" in f.name]
+    if store.backend == "postgresql":
+        assert not copies
+        return
+    # The SQLite file was copied first, as it was.
+    assert [c.name for c in copies] == ["runs.db.v1.bak"]
+    with contextlib.closing(sqlite3.connect(copies[0])) as old:
+        assert old.execute("SELECT value FROM meta").fetchone() == ("1",)
+        assert old.execute("SELECT COUNT(*) FROM run_rows").fetchone() == (3,)
+        assert not old.execute("SELECT * FROM sqlite_master WHERE name = 'reviews'").fetchall()
+
+
+def test_a_new_database_needs_no_copy(tmp_path):
+    for _ in range(2):
+        ExperimentStore(tmp_path / "runs.db").close()
+    ExperimentStore(":memory:").close()
+    assert not list(tmp_path.glob("*.bak"))
+
+
+def test_an_upgrade_that_fails_changes_nothing(store, tmp_path, monkeypatch):
+    run = _record(store, "old")
+    _as_version_1(store)
+    broken = {2: (*MIGRATIONS[2], "INSERT INTO no_such_table VALUES (1)")}
+    with monkeypatch.context() as patch:
+        patch.setattr("llm_judge.experiments.store.MIGRATIONS", broken)
+        with pytest.raises(Exception, match="no_such_table"):
+            _reopen(store, tmp_path)
+    with _reopen(store, tmp_path) as upgraded:  # from version 1 again, not from halfway
+        assert len(upgraded.get_rows(run.id)) == 3
+        upgraded.save_profile("p", {})
+
+
+def test_two_programs_can_upgrade_the_same_database(store, tmp_path):
+    run = _record(store, "old")
+    _as_version_1(store)
+    store.close()
+    location = POSTGRES_URL if store.backend == "postgresql" else tmp_path / "runs.db"
+    ready = threading.Barrier(4)
+
+    def open_it(_: int) -> int:
+        ready.wait()
+        with ExperimentStore(location) as opened:
+            return len(opened.get_rows(run.id))
+
+    with ThreadPoolExecutor(4) as pool:
+        assert list(pool.map(open_it, range(4))) == [3] * 4
+
+
+def test_an_upgrade_does_not_start_without_its_copy(tmp_path):
+    with ExperimentStore(tmp_path / "runs.db") as store:
+        run = _record(store, "old")
+        _as_version_1(store)
+    with pytest.MonkeyPatch.context() as patch:
+
+        def full(*_args, **_kwargs):
+            raise sqlite3.OperationalError("disk is full")
+
+        real = sqlite3.connect
+        patch.setattr(
+            "llm_judge.experiments.backends.sqlite3.connect",
+            lambda path, **kw: full() if str(path).endswith(".part") else real(path, **kw),
+        )
+        with pytest.raises(ExperimentError, match="Could not back up"):
+            ExperimentStore(tmp_path / "runs.db")
+    assert [f.name for f in tmp_path.iterdir()] == ["runs.db"]
+    with contextlib.closing(sqlite3.connect(tmp_path / "runs.db")) as untouched:
+        assert untouched.execute("SELECT value FROM meta").fetchone() == ("1",)
+    with ExperimentStore(tmp_path / "runs.db") as store:
+        assert store.require_run(run.id)
+
+
+# --- judged texts, reviews and profiles -------------------------------------------------------
+
+
+def test_the_judged_texts_are_stored_only_on_request(store):
+    without = store.get_rows(_record(store, "default").id)
+    assert {row.inputs for row in without} == {None}
+    row = store.get_rows(_record(store, "opted in", store_inputs=True).id)[1]
+    assert row.inputs == {
+        "task_description": "Explain topic 1",
+        "output_a": "A thorough, accurate explanation of topic 1.",
+        "output_b": "Short.",
+    }
+
+
+def test_reviews_are_stored_per_row_and_reviewer(store):
+    run = _record(store, "reviewed")
+    store.save_review(run.id[:15], "r0", verdict="B", source="flagged", reasons=["close_call"])
+    store.save_review(run.id, "r0", verdict="tie", reviewer=" Sam ", comment=" Both fine. ")
+    store.save_review(run.id, "r0", verdict="A", source="random")  # the same person again
+    mine, sams = store.list_reviews(run.id)
+    assert (mine.verdict, mine.source, mine.reasons, mine.reviewer) == ("A", "random", [], "")
+    assert (sams.verdict, sams.reviewer, sams.comment) == ("tie", "Sam", "Both fine.")
+    assert len(store.list_reviews()) == 2
+    store.delete_review(run.id, "r0", reviewer="Sam")
+    assert [r.reviewer for r in store.list_reviews()] == [""]
+    store.delete_run(run.id)
+    assert store.list_reviews() == []
+
+
+def test_a_review_has_to_fit_its_row(store):
+    run = _record(store, "pairs")
+    judge = Judge(
+        FnProvider(lambda _: make_pointwise_payload(("Helpfulness", 7))), _judge().settings
+    )
+    graded_rows = [PointwiseRecord(id="g", task_description="t", output="o")]
+    graded = record_dataset_run(
+        store, DatasetRunner(judge, ["Helpfulness"]).run(graded_rows), judge, name="graded"
+    )
+    assert store.save_review(graded.id, "g", score=0.5).score == 0.5
+    for run_id, row_id, answer, problem in (
+        (run.id, "r0", {"score": 0.5}, "verdict"),
+        (graded.id, "g", {"verdict": "A"}, "score"),
+        (graded.id, "g", {}, "either"),
+        (graded.id, "g", {"score": 7}, "less than or equal to 1"),
+        (run.id, "nope", {"verdict": "A"}, "no row 'nope'"),
+        ("nope", "r0", {"verdict": "A"}, "No run"),
+    ):
+        with pytest.raises(ExperimentError, match=problem):
+            store.save_review(run_id, row_id, **answer)
+
+
+def test_profiles_are_saved_replaced_and_deleted(store):
+    store.save_profile(" strict ", {"tie_margin": 0.1, "criteria": ["Accuracy"]})
+    store.save_profile("lenient", {})
+    store.save_profile("strict", {"tie_margin": 0.02})
+    lenient, strict = store.list_profiles()
+    assert (lenient.name, strict.name) == ("lenient", "strict")
+    assert strict.settings == {"tie_margin": 0.02} and strict.updated_at >= strict.created_at
+    store.delete_profile("strict")
+    assert [p.name for p in store.list_profiles()] == ["lenient"]
+    with pytest.raises(ExperimentError, match="non-empty"):
+        store.save_profile("  ", {})
 
 
 # --- connection URLs ---------------------------------------------------------------------

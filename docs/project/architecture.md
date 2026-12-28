@@ -125,6 +125,9 @@ sequenceDiagram
    later.
 9. **Additive schemas.** Results carry `schema_version` and the prompts carry
    `PROMPT_VERSION`, so stored runs remain interpretable as the system evolves.
+   The database goes from one version to the next in small steps that only add
+   (`MIGRATIONS` in `experiments/backends.py`), all in one transaction, and a
+   SQLite file is copied first.
 
 ## Data flow at scale
 

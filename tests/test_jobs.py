@@ -103,3 +103,22 @@ def test_the_queue_can_still_be_imported_from_the_api_package():
 
     assert former.JobManager is JobManager
     assert schemas.JobInfo is jobs.JobInfo
+
+
+def test_a_job_can_be_waited_for():
+    manager = JobManager()
+    release = threading.Event()
+
+    def run(records, stop, progress):
+        release.wait(10)
+        raise RuntimeError("broken")
+
+    job, _ = manager.submit([], "pairwise", run, payload=1)
+    waiting, _ = manager.submit([], "pairwise", run, payload=2)
+    assert job.active and not job.wait(0.01)
+    waiting.cancel()
+    assert waiting.wait(0) and not waiting.active  # it never started, so it has ended
+    release.set()
+    assert job.wait(10)
+    assert (job.status, job.error, job.active) == ("failed", "broken", False)
+    manager.shutdown(wait=False)

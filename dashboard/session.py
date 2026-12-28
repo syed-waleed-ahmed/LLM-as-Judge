@@ -165,6 +165,13 @@ def stored_texts_note() -> str:
     )
 
 
+#: What is kept of a dataset run besides its record (see dashboard/background.py).
+UNRECORDED_NOTE = (
+    "The verdicts of a dataset run that is unfinished or not recorded are kept next to the "
+    "database for up to 30 days, so that the run can continue."
+)
+
+
 def row_limit() -> int:
     """The most rows that one dataset run evaluates."""
     settings = app_settings()

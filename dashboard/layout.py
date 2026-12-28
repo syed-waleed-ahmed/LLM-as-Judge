@@ -7,6 +7,7 @@ from typing import NoReturn
 import streamlit as st
 
 from . import charts
+from .background import running_note
 from .session import app_settings, demo_budgets, judge_mode
 
 #: Where Streamlit writes small text in the primary color.
@@ -46,6 +47,7 @@ def render_sidebar_status() -> None:
     """Quota and demo notices, rendered after the page so the counts are current."""
     settings = app_settings()
     with st.sidebar:
+        running_note()
         if settings.demo_mode and judge_mode() == "live":
             session, daily = demo_budgets(settings)
             st.caption(

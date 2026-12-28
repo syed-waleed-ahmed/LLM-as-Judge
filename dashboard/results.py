@@ -42,12 +42,17 @@ def record_safely(record: Callable[[], RunInfo]) -> RunInfo | None:
     try:
         return record()
     except ExperimentError as exc:
-        st.error(
-            f"The run was not recorded. {plain(exc)} The results are still here: download them, "
-            "or record them again.",
-            icon=":material/cloud_off:",
-        )
+        show_not_recorded(exc)
         return None
+
+
+def show_not_recorded(reason: object) -> None:
+    """Say that the store failed, and that nothing is lost."""
+    st.error(
+        f"The run was not recorded. {plain(reason)} The results are still here: download them, "
+        "or record them again.",
+        icon=":material/cloud_off:",
+    )
 
 
 def show_stop_reason(stop_reason: str | None) -> None:
@@ -75,6 +80,12 @@ def saved_result(key: str, inputs: object) -> Any:
     if saved is None or saved[0] is not _LOADED or saved[1] != inputs:
         return None
     return saved[2]
+
+
+def last_result(key: str) -> Any:
+    """The saved result for ``key``, whatever it was judged from."""
+    saved = st.session_state.get(f"result:{key}")
+    return saved[2] if saved is not None and saved[0] is _LOADED else None
 
 
 def forget_results(key: str = "") -> None:

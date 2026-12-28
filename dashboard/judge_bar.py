@@ -103,7 +103,7 @@ def run_button(label: str, *, key: str, calls: int = 1, pairs: bool = False) -> 
     both = pairs and mitigates_bias()
     with st.container(horizontal=True, vertical_alignment="center"):
         clicked = st.button(label, type="primary", key=key)
-        if judge_mode() == "live":
+        if calls and judge_mode() == "live":
             total = calls * 2 if both else calls
             text = f"Takes {total:,} judge call{'' if total == 1 else 's'}"
             if both:

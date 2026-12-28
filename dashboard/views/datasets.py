@@ -3,29 +3,24 @@
 from __future__ import annotations
 
 import tempfile
+from functools import partial
 from pathlib import Path
-from typing import Any
 
 import streamlit as st
 
 from dashboard import charts
-from dashboard.inputs import criteria_picker
-from dashboard.judge_bar import judge_bar, run_button
+from dashboard.background import DatasetRun, dataset_run, record_controls
+from dashboard.inputs import criteria_picker, instructions_input, kept
+from dashboard.judge_bar import judge_bar
 from dashboard.layout import chart_theme
 from dashboard.render import render_human_agreement, render_summary
-from dashboard.results import (
-    forget_results,
-    record_safely,
-    run_safely,
-    save_result,
-    saved_result,
-    show_stop_reason,
-)
-from dashboard.session import app_settings, current_judge, experiment_store, row_limit
+from dashboard.session import app_settings, row_limit
 from dashboard.text import plain
 from llm_judge.datasets import (
     SAMPLE_DATASETS,
-    DatasetRunner,
+    DatasetReport,
+    Record,
+    RunReport,
     load_dataset,
     load_sample,
     sample_text,
@@ -33,8 +28,78 @@ from llm_judge.datasets import (
     write_outcomes,
 )
 from llm_judge.exceptions import LLMJudgeError
-from llm_judge.experiments import record_dataset_run
 from llm_judge.human_agreement import measure_human_agreement
+
+
+def _uploaded_file() -> tuple[str, str, list[Record], DatasetReport] | None:
+    """The uploaded dataset, read once: its id, its name, its rows and what was found in it.
+
+    Streamlit forgets a file when another page opens. This keeps it, because a run of its rows
+    can go on meanwhile and its results belong to them.
+    """
+    state = st.session_state
+    upload = st.file_uploader(
+        "Dataset file", type=["csv", "jsonl", "json", "yaml", "yml"], key="ds:upload"
+    )
+    if upload is None:
+        # Removed with its button, unless the page has only just opened.
+        if state.get("page_opened"):
+            state["ds:file-in-box"] = False
+        elif state.pop("ds:file-in-box", False):
+            state.pop("ds:file", None)
+        if kept_file := state.get("ds:file"):
+            st.caption(f"Still using {plain(kept_file[1])}. Upload another file to replace it.")
+        return kept_file
+    state["ds:file-in-box"] = True
+    file: tuple[str, str, list[Record], DatasetReport] | None = state.get("ds:file")
+    if file is None or file[0] != upload.file_id:
+        file = None
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / f"upload{Path(upload.name).suffix.lower()}"
+            path.write_bytes(upload.getvalue())
+            try:
+                file = (upload.file_id, upload.name, *load_dataset(path, settings=settings))
+            except LLMJudgeError as exc:
+                st.error(f"Can't read this file: {plain(str(exc).replace(path.name, upload.name))}")
+        state["ds:file"] = file
+    return file
+
+
+def _results(run: DatasetRun, report: RunReport, experiment: str) -> None:
+    """What the judge made of the rows, with the downloads."""
+    render_summary(summarize(report), key="ds")
+    if any(o.ok and getattr(o.record, "human_winner", None) for o in report.outcomes):
+        render_human_agreement(
+            measure_human_agreement(report.outcomes, tie_margin=run.judge.settings.tie_margin)
+        )
+    scores = [getattr(o.result, "overall_score", None) for o in report.outcomes if o.ok]
+    values = [score for score in scores if isinstance(score, float)]
+    if values:
+        st.markdown("#### Score distribution")
+        st.plotly_chart(
+            charts.score_histogram(values, theme=chart_theme(), x_title="Overall score (0-1)"),
+            key="ds:hist",
+            config=charts.CHART_CONFIG,
+        )
+    with st.container(horizontal=True, vertical_alignment="center"):
+        for suffix in ("csv", "jsonl"):
+            st.download_button(
+                f"Download {suffix.upper()}",
+                partial(_result_file, report, suffix),
+                f"results.{suffix}",
+                key=f"ds:{suffix}",
+                on_click="ignore",
+            )
+    record_controls("ds", run, experiment)
+
+
+def _result_file(report: RunReport, suffix: str) -> str:
+    """The rows as ``llm-judge batch`` writes them, made when somebody asks for the file."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / f"results.{suffix}"
+        write_outcomes(report.outcomes, path)
+        return path.read_text(encoding="utf-8")
+
 
 settings = app_settings()
 st.title("Datasets")
@@ -46,11 +111,14 @@ st.caption(
 )
 judge_bar()
 
-source = st.radio("Source", ["Bundled sample", "Upload a file"], horizontal=True, key="ds:source")
-records, report = [], None
-upload_id = upload_name = ""
+source = st.radio(
+    "Source", ["Bundled sample", "Upload a file"], horizontal=True, key=kept("ds:source")
+)
+records: list[Record] = []
+report: DatasetReport | None = None
+name = upload_id = ""
 if source == "Bundled sample":
-    name = st.selectbox("Sample", list(SAMPLE_DATASETS), key="ds:sample") or next(
+    name = st.selectbox("Sample", list(SAMPLE_DATASETS), key=kept("ds:sample")) or next(
         iter(SAMPLE_DATASETS)
     )
     st.caption(SAMPLE_DATASETS[name].description)
@@ -61,22 +129,9 @@ if source == "Bundled sample":
         key="ds:sample-dl",
         on_click="ignore",
     )
-    records = load_sample(name, settings=settings)
-    records, report = load_dataset(records, settings=settings)
-else:
-    upload = st.file_uploader(
-        "Dataset file", type=["csv", "jsonl", "json", "yaml", "yml"], key="ds:upload"
-    )
-    if upload is not None:
-        upload_id, upload_name = upload.file_id, upload.name
-        suffix = Path(upload.name).suffix.lower()
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / f"upload{suffix}"
-            path.write_bytes(upload.getvalue())
-            try:
-                records, report = load_dataset(path, settings=settings)
-            except LLMJudgeError as exc:  # not an evaluation: don't count it as one
-                st.error(f"Can't read this file: {plain(str(exc).replace(path.name, upload.name))}")
+    records, report = load_dataset(load_sample(name, settings=settings), settings=settings)
+elif upload := _uploaded_file():
+    upload_id, name, records, report = upload
 
 if report is not None:
     with st.expander(
@@ -112,89 +167,20 @@ if records:
     criteria = criteria_picker(
         picker_key, default=default, reference=report is not None and report.kind != "pairwise"
     )
-    record_as = st.text_input("Record as experiment (optional)", key="ds:experiment")
-    inputs = (picker_key, len(records), criteria)
-
-    def record(saved: dict[str, Any]) -> None:
-        """Record a finished run under the name typed above; nothing is judged again."""
-        saved["experiment"] = str(st.session_state.get("ds:experiment") or "").strip()
-        saved["info"] = record_safely(
-            lambda: record_dataset_run(
-                experiment_store(),
-                saved["run"],
-                saved["judge"],
-                experiment=saved["experiment"],
-                dataset_source=upload_name or (report.source if report else "upload"),
-            )
-        )
-
-    clicked = run_button(
-        f"Evaluate {len(records)} row(s)",
-        key="ds:run",
-        calls=len(records),
-        pairs=report is not None and report.kind == "pairwise",
+    guidance = instructions_input("ds")
+    experiment = st.text_input("Record as experiment (optional)", key=kept("ds:experiment"))
+    experiment = experiment.strip()
+    run = dataset_run(
+        "ds",
+        (picker_key, len(records), criteria, guidance),
+        records,
+        criteria,
+        instructions=guidance,
+        label=f"Evaluate {len(records)} row(s)",
+        name=Path(name).stem or "dataset",
+        source=name if source != "Bundled sample" else f"sample:{name}",
+        experiment=experiment,
+        problem="" if criteria else "Choose at least one criterion.",
     )
-    if clicked:
-        forget_results("ds")
-    if clicked and (criteria or st.error("Choose at least one criterion.")):
-        bar = st.progress(0.0, text="Starting...")
-        judge = current_judge()
-
-        def progress(done: int, total: int) -> None:
-            bar.progress(done / max(total, 1), text=f"{done}/{total} rows")
-
-        run = run_safely(lambda: DatasetRunner(judge, criteria, progress=progress).run(records))
-        if run:
-            result = {"run": run, "judge": judge, "info": None, "experiment": ""}
-            save_result("ds", inputs, result)
-            if record_as.strip() and run.succeeded:
-                record(result)
-
-    if saved := saved_result("ds", inputs):
-        run = saved["run"]
-        show_stop_reason(run.stop_reason)
-        render_summary(summarize(run), key="ds")
-        if any(o.ok and getattr(o.record, "human_winner", None) for o in run.outcomes):
-            render_human_agreement(
-                measure_human_agreement(run.outcomes, tie_margin=saved["judge"].settings.tie_margin)
-            )
-        scores = [
-            (o.result.overall_score if hasattr(o.result, "overall_score") else None)
-            for o in run.outcomes
-            if o.ok and o.result is not None
-        ]
-        values = [s for s in scores if isinstance(s, float)]
-        if values:
-            st.markdown("#### Score distribution")
-            st.plotly_chart(
-                charts.score_histogram(values, theme=chart_theme(), x_title="Overall score (0-1)"),
-                key="ds:hist",
-                config=charts.CHART_CONFIG,
-            )
-        with tempfile.TemporaryDirectory() as tmp:
-            csv_path = Path(tmp) / "results.csv"
-            jsonl_path = Path(tmp) / "results.jsonl"
-            write_outcomes(run.outcomes, csv_path)
-            write_outcomes(run.outcomes, jsonl_path)
-            csv_text = csv_path.read_text(encoding="utf-8")
-            jsonl_text = jsonl_path.read_text(encoding="utf-8")
-        left, right = st.columns(2)
-        left.download_button(
-            "Download CSV", csv_text, "results.csv", key="ds:csv", on_click="ignore"
-        )
-        right.download_button(
-            "Download JSONL", jsonl_text, "results.jsonl", key="ds:jsonl", on_click="ignore"
-        )
-        if saved["info"]:
-            st.success(
-                f"Recorded run `{saved['info'].id}` in experiment '{plain(saved['experiment'])}'."
-            )
-        elif run.succeeded:
-            st.button(
-                "Record this run",
-                key="ds:record",
-                on_click=record,
-                args=(saved,),
-                disabled=not record_as.strip(),
-                help="Name the experiment above, then record these results without judging again.",
-            )
+    if run is not None and run.report is not None:
+        _results(run, run.report, experiment)

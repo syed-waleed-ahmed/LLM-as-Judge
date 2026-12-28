@@ -41,6 +41,8 @@ from llm_judge.providers import CallBudget, MockProvider, QuotaProvider
 from .conftest import (
     FakeProvider,
     FnProvider,
+    make_entry,
+    make_payload,
     make_pointwise_payload,
     pairwise_records,
     single_output,
@@ -687,3 +689,55 @@ def test_a_checkpoint_from_before_the_input_limit_counted_still_resumes(
         DatasetRunner(judge)._config_key(judge.resolve_criteria("Helpfulness"))
         == "6605566d9272c891"
     )
+
+
+def test_a_stopped_run_does_not_begin_the_rows_that_waited_for_a_worker():
+    """They were judged although nobody wanted them any more, which cost up to a call each."""
+    stop = threading.Event()
+    judged: list[str] = []
+
+    def fn(messages):
+        judged.append(slots(messages)[0])
+        stop.set()
+        return make_payload(make_entry("Helpfulness", 8, 3))
+
+    judge = Judge(provider=FnProvider(fn), settings=_settings())
+    report = DatasetRunner(judge, max_workers=1, stop_event=stop).run(pairwise_records(6))
+    assert judged == ["a0"]
+    assert [o.id for o in report.outcomes] == ["r0"] and report.interrupted
+
+
+def test_a_fingerprint_names_the_rows_and_how_they_are_judged():
+    judge = Judge(provider=MockProvider(), settings=_settings())
+    rows = pairwise_records(3)
+    same = DatasetRunner(judge).fingerprint(rows)
+    assert same == DatasetRunner(judge, ["Helpfulness"], max_workers=3).fingerprint(list(rows))
+    labelled = [rows[0].model_copy(update={"human_winner": "A"}), *rows[1:]]
+    assert same == DatasetRunner(judge).fingerprint(labelled)  # the judge never sees a label
+    others = [
+        DatasetRunner(judge).fingerprint(rows[:2]),
+        DatasetRunner(judge).fingerprint([rows[0].model_copy(update={"id": "x"}), *rows[1:]]),
+        DatasetRunner(judge).fingerprint([rows[0].model_copy(update={"output_b": "c"}), *rows[1:]]),
+        DatasetRunner(judge, ["Safety"]).fingerprint(rows),
+        DatasetRunner(judge, instructions="Be strict.").fingerprint(rows),
+        DatasetRunner(judge.with_settings(tie_margin=0.3)).fingerprint(rows),
+    ]
+    assert len({same, *others}) == 7
+
+
+def test_a_run_that_outlives_its_program_ends_as_interrupted(tmp_path, monkeypatch):
+    """Python refuses new work while it shuts down, which ended the run with a traceback."""
+    from llm_judge.datasets import runner
+
+    class Ending(runner.ThreadPoolExecutor):
+        def submit(self, fn, record, *args):
+            if record.id == "r2":
+                raise RuntimeError("cannot schedule new futures after interpreter shutdown")
+            return super().submit(fn, record, *args)
+
+    monkeypatch.setattr(runner, "ThreadPoolExecutor", Ending)
+    judge = Judge(provider=MockProvider(), settings=_settings())
+    path = tmp_path / "run.checkpoint.jsonl"
+    report = DatasetRunner(judge, checkpoint=path).run(pairwise_records(5))
+    assert report.interrupted and report.stop_reason is None
+    assert set(read_checkpoint(path, "pairwise")) == {o.id for o in report.outcomes} <= {"r0", "r1"}

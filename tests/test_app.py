@@ -338,7 +338,7 @@ def test_results_survive_when_the_run_cannot_be_recorded(app, monkeypatch):
     assert any("not recorded" in e.value for e in app.error)
     assert any(m.label == "Rows evaluated" for m in app.metric)
     app.button(key="bm:record").click().run()
-    assert not app.error and any("Recorded as run" in c.value for c in app.caption)
+    assert not app.error and any("Recorded in the 'benchmarks'" in m.value for m in app.markdown)
 
 
 def test_an_unavailable_store_is_explained(app, monkeypatch):
@@ -762,7 +762,7 @@ def test_a_recorded_upload_keeps_its_file_name(app, tmp_path):
     app.file_uploader(key="ds:upload").set_value(("my pairs.csv", content, "text/csv")).run()
     app.text_input(key="ds:experiment").set_value("named").run()
     app.button(key="ds:run").click().run()
-    assert any("Recorded run" in s.value for s in app.success)
+    assert any("Recorded in the 'named'" in m.value for m in app.markdown)
     (run,) = ExperimentStore(str(tmp_path / "experiments.db")).list_runs()
     assert run.dataset_source == "my pairs.csv"
 
@@ -778,7 +778,7 @@ def test_a_dataset_result_survives_naming_the_experiment_and_can_then_be_recorde
     assert any(m.label == "Rows evaluated" for m in app.metric)
     app.button(key="ds:record").click().run()
     assert not app.exception
-    assert any("Recorded run" in s.value and "named later" in s.value for s in app.success)
+    assert any("Recorded in the 'named later'" in m.value for m in app.markdown)
     assert app.session_state["evaluations"] == 1  # recorded without judging again
     (run,) = ExperimentStore(str(tmp_path / "experiments.db")).list_runs()
     assert run.experiment == "named later"

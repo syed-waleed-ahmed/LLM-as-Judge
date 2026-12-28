@@ -92,7 +92,17 @@ class Job:
     run_id: str | None = None
     report: RunReport | None = None
     stop: threading.Event = field(default_factory=threading.Event)
+    _ended: threading.Event = field(default_factory=threading.Event, repr=False, compare=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
+
+    @property
+    def active(self) -> bool:
+        """Whether the job still waits or runs."""
+        return self.status in ("queued", "running")
+
+    def wait(self, timeout: float | None = None) -> bool:
+        """Wait until the job has ended. Returns False if ``timeout`` seconds pass first."""
+        return self._ended.wait(timeout)
 
     def info(self) -> JobInfo:
         """The response form of the job, never halfway through a change of status."""
@@ -126,6 +136,7 @@ class Job:
     def finish(self, status: JobStatus, error: str | None = None) -> None:
         with self._lock:
             self.status, self.error, self.finished_at = status, error, _now()
+        self._ended.set()
 
     def cancel(self) -> None:
         """Drop the job if it waits, or ask it to stop after the rows in flight if it runs."""
@@ -133,6 +144,7 @@ class Job:
             self.stop.set()
             if self.status == "queued":
                 self.status, self.finished_at = "cancelled", _now()
+                self._ended.set()
 
 
 class JobManager:
@@ -239,8 +251,11 @@ class JobManager:
             if job.idempotency_key:
                 self._by_key.pop(job.idempotency_key, None)
 
-    def shutdown(self) -> None:
-        """Stop accepting work, cancel queued jobs and stop running ones gracefully."""
+    def shutdown(self, *, wait: bool = True) -> None:
+        """Stop accepting work, cancel queued jobs and stop running ones gracefully.
+
+        ``wait`` returns only after the rows in flight are done.
+        """
         for job in self.list():
             job.cancel()
-        self._executor.shutdown(wait=True, cancel_futures=True)
+        self._executor.shutdown(wait=wait, cancel_futures=True)

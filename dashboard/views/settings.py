@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import streamlit as st
 
+from dashboard.background import forget_runs
 from dashboard.inputs import forget_inputs
 from dashboard.judge_bar import judge_bar
 from dashboard.results import forget_results
 from dashboard.session import (
     SESSION_SETTINGS,
+    UNRECORDED_NOTE,
     app_settings,
     demo_budgets,
     experiment_store,
@@ -185,6 +187,7 @@ if settings.demo_mode:
         """Runs before the page is drawn again, so the counts above are already right."""
         st.session_state.demo_store = ExperimentStore(":memory:")
         st.session_state.evaluations = 0
+        forget_runs()
         forget_results()
         forget_inputs()
 
@@ -196,4 +199,6 @@ if settings.demo_mode:
     ):
         st.success("Your session's runs and the text you entered were deleted.")
 else:
-    st.markdown(f"{stored_texts_note()} Delete individual runs on the Experiments page.")
+    st.markdown(
+        f"{stored_texts_note()} {UNRECORDED_NOTE} Delete individual runs on the Experiments page."
+    )

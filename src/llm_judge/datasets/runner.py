@@ -251,8 +251,22 @@ class DatasetRunner:
             payload["reasoning_effort"] = settings.reasoning_effort
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
 
+    def fingerprint(self, records: Sequence[Record]) -> str:
+        """Names these rows judged in this way, for example to name a checkpoint after them.
+
+        A checkpoint with this name can always be resumed: other rows, or another judge, get
+        another name. People's labels don't count, because the judge never sees them.
+        """
+        criteria = self.judge.resolve_criteria(self._criteria_for(ensure_single_kind(records)))
+        digest = hashlib.sha256(self._config_key(criteria).encode())
+        for record in records:
+            digest.update(json.dumps([record.id, record_fingerprint(record)]).encode())
+        return digest.hexdigest()[:24]
+
     def _evaluate(self, record: Record, kind: DatasetKind) -> RowOutcome | None:
-        """Judge one record, or return None when a spent quota refused it."""
+        """Judge one record, or return None when the run stopped before it."""
+        if self.stop_event.is_set():  # it waited for a free worker meanwhile
+            return None
         criteria = self._resolved
         guidance: dict[str, Any] = {"instructions": self.instructions} if self.instructions else {}
         try:
@@ -407,7 +421,10 @@ class DatasetRunner:
                     record = next(queue, None)
                     if record is None:
                         break
-                    inflight[pool.submit(self._evaluate, record, kind)] = record
+                    try:
+                        inflight[pool.submit(self._evaluate, record, kind)] = record
+                    except RuntimeError:  # the program is ending; keep what is judged
+                        self.stop_event.set()
                 if not inflight:
                     break
                 done, _ = wait(inflight, return_when=FIRST_COMPLETED)

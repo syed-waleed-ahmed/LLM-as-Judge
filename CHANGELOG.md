@@ -54,6 +54,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   self-preference. They never could, because the page didn't know.
 - The Playground saves a result to the history as a run of one row, without judging it again.
 - Each form in the dashboard says how many judge calls its button takes.
+- Dataset and benchmark runs in the dashboard go on in the background, with progress, an estimate
+  and a cancel button. What was judged is kept next to the database, so a run that was
+  cancelled, ran out of quota or met a restart of the server continues with the rows that are
+  left. The file is deleted once the complete run is recorded, or after 30 days. In the public
+  demo it lasts for the session.
+- Judge instructions on the Datasets page.
+- `DatasetRunner.fingerprint(records)`, `Job.wait()` and `Judge.pause_remaining()`.
 - Filters and search for recorded runs in `list_runs`, `count_runs` and `GET /api/v1/runs`, and
   `row_deltas` and `row_flags` in `llm_judge.experiments`.
 
@@ -72,6 +79,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Leaving the Datasets or Benchmarks page while it judged threw away what had been judged. An
+  uploaded dataset was forgotten too.
+- A stopped dataset run still judged up to one row per worker that had not begun yet.
 - Pages that read stored rows could fail with "Can't pickle StoredRow" after the code was updated
   while somebody had the dashboard open.
 - The per-row chart of a comparison also drew rows whose id means another task in the second run.

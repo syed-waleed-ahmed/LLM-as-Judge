@@ -439,6 +439,10 @@ class Judge:
             instructions=instructions,
         )
 
+    def pause_remaining(self) -> float:
+        """Seconds until the next call may start, after the provider asked for a pause."""
+        return self._cooldown.remaining()
+
     def rank(
         self,
         task_description: str,

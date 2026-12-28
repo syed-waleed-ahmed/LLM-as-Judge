@@ -68,7 +68,8 @@ instructions.
 
 | Module | Key entry points |
 |---|---|
-| `llm_judge.datasets` | `load_dataset`, `load_rows` (in-memory rows only, for untrusted input), `validate_dataset`, `DatasetRunner`, `write_outcomes`, `summarize`, `load_sample`, `sample_records`, `split_records` |
+| `llm_judge.jobs` | `JobManager` (a bounded background queue for dataset runs, with `submit`, `get`, `list`, `cancel` and `shutdown`) and `Job` (`info`, `wait`, `cancel`) |
+| `llm_judge.datasets` | `load_dataset`, `load_rows` (in-memory rows only, for untrusted input), `validate_dataset`, `DatasetRunner` (its `fingerprint(records)` names the rows and how they are judged, for example for a checkpoint), `write_outcomes`, `summarize`, `load_sample`, `sample_records`, `split_records` |
 | `llm_judge.experiments` | `ExperimentStore(location)` (a SQLite path, `:memory:` or a `postgresql://` URL; `.backend`, and `.location` with the password redacted; `save_review`, `list_reviews`, `save_profile`, `list_profiles`; `list_runs` and `count_runs` filter and search), `record_dataset_run`, `compare_runs`, `row_deltas`, `row_flags` (why a row deserves a look), `run_report`, `confidence_interval` |
 | `llm_judge.human_agreement` | `measure_human_agreement(outcomes)`, `human_agreement_markdown`, `human_agreement_rows`, `HumanAgreementReport` |
 | `llm_judge.reliability` | `measure_consistency`, `judge_agreement`, `cohen_kappa`, `spearman` |

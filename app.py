@@ -67,7 +67,8 @@ navigation = st.navigation(
             st.Page(f"{VIEWS}/settings.py", title="Settings", icon=":material/settings:"),
             st.Page(f"{VIEWS}/about.py", title="About", icon=":material/info:"),
         ],
-    }
+    },
+    expanded=True,  # else a note below the navigation can fold its last pages away
 )
 keep_inputs(navigation.url_path)
 keep_judge_choices()

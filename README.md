@@ -197,7 +197,7 @@ A multi-page dashboard over the same engine:
 |---|---|
 | **Overview** | Which judge is active, session and stored-run statistics, recent runs |
 | **Playground** | Compare two outputs, grade one, check against a reference, or rank candidates. Describe your own criteria, their scales and weights, name the models behind the outputs, and save a result to the history |
-| **Datasets** | Upload CSV/JSON/JSONL/YAML (or pick a sample), validate, evaluate, chart, download and record results; with a `human_winner` column, see how well the judge agrees with people |
+| **Datasets** | Upload CSV/JSON/JSONL/YAML (or pick a sample), validate, evaluate, chart, download and record results; with a `human_winner` column, see how well the judge agrees with people. A run goes on while you use other pages, can be cancelled, and continues with the rows that are left |
 | **Benchmarks** | Run a bundled sample and see per-system statistics |
 | **RAG evaluation** | Faithfulness, answer relevance, context precision and recall, with claim-level verdicts |
 | **Agent evaluation** | Paste or upload a trace: deterministic checks plus a judged grade |
@@ -664,6 +664,10 @@ prompt version, criteria, relevant settings, and the library and Python
 versions. Raw task text, outputs and references are not stored, only their
 hashes. Judge explanations may still quote them. To keep the texts as well, and
 read them next to the verdicts, set `JUDGE_STORE_INPUTS=true` before a run.
+
+The dashboard keeps the verdicts of a run that is unfinished or not recorded in
+`checkpoints/` next to the database, so that nothing is judged twice. It deletes a
+file when the complete run is recorded, or after 30 days.
 
 A newer version of the library upgrades the database when it opens it. A SQLite
 file is copied to `experiments.db.v1.bak` first. An older version of the library

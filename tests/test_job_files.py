@@ -194,7 +194,8 @@ def test_a_crash_during_a_cancellation_keeps_the_judged_rows(folder, store, tmp_
         shutil.copytree(folder, copy, ignore=shutil.ignore_patterns("*.lock*"))
     with Server(copy, ExperimentStore(":memory:")) as second:
         assert second.get(job_id)["status"] == "cancelled"
-        assert [row["id"] for row in second.get(job_id, "/rows")["rows"]] == ["r0", "r1"]
+        # Judged at the same time, and the crash left no note of the order they were asked in.
+        assert sorted(row["id"] for row in second.get(job_id, "/rows")["rows"]) == ["r0", "r1"]
 
 
 def test_a_file_that_cannot_be_deleted_goes_at_the_next_start(folder, store, monkeypatch):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import threading
 from collections.abc import Mapping
@@ -9,6 +10,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Protocol, TypedDict, runtime_checkable
+
+from ..exceptions import ReplyCutOffError
 
 #: HTTP status codes that indicate a transient, retryable server-side condition.
 RETRYABLE_STATUS = frozenset({408, 409, 425, 429, 500, 502, 503, 504})
@@ -71,6 +74,25 @@ def endpoint(provider: LLMProvider) -> str | None:
     """
     url = getattr(provider, "base_url", None)
     return url if isinstance(url, str) else None
+
+
+def check_finished(content: object, finish_reason: object, *, hint: str = "") -> None:
+    """Raise :class:`ReplyCutOffError` when a reply ended at a length limit, unfinished.
+
+    ``finish_reason`` is what the server reports ("length" at a limit). A reply that is whole
+    JSON all the same is fine. ``hint`` says what the user can change on this provider.
+    """
+    if finish_reason != "length":
+        return
+    text = content if isinstance(content, str) else ""
+    try:
+        json.loads(text)
+    except ValueError:
+        raise ReplyCutOffError(
+            "The judge's reply reached the model's length limit before its JSON was complete. "
+            + (hint or "Shorten the texts or judge fewer criteria at once."),
+            raw_response=text or None,
+        ) from None
 
 
 @dataclass(frozen=True)

@@ -4,10 +4,16 @@ Models run on your own hardware, at no cost and with no API key. Start the
 server with ``ollama serve`` and download a model with ``ollama pull <model>``.
 Small local models are noticeably weaker judges than large hosted ones, so
 expect more repair retries and noisier scores.
+
+By default Ollama drops part of a prompt that exceeds the model's context window,
+and on a small machine that window is only 4,096 tokens. The judge would then score
+texts it never saw in full, so this provider asks the server to refuse such a prompt
+instead.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import httpx
@@ -18,8 +24,15 @@ from .base import (
     ChatMessage,
     ProviderHealth,
     UsageTracker,
+    check_finished,
     retry_after_seconds,
     shorten,
+)
+
+_TOO_LONG = re.compile(r"context (length|size|window)", re.I)
+_LARGER_WINDOW = (
+    "Set JUDGE_OLLAMA_NUM_CTX to a larger window (for example 16384; it takes more memory), "
+    "or shorten the texts."
 )
 
 
@@ -43,6 +56,7 @@ class OllamaProvider:
         *,
         base_url: str = "http://localhost:11434",
         temperature: float = 0.0,
+        num_ctx: int = 0,
         timeout: float = 120.0,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
@@ -51,7 +65,10 @@ class OllamaProvider:
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.usage = UsageTracker()
-        self._temperature = temperature
+        self._options: dict[str, Any] = {"temperature": temperature}
+        self._num_ctx = num_ctx
+        if num_ctx:  # else the server picks a window for this machine
+            self._options["num_ctx"] = num_ctx
         self._client = httpx.Client(base_url=self.base_url, timeout=timeout, transport=transport)
 
     def complete_json(self, messages: list[ChatMessage]) -> str:
@@ -60,7 +77,11 @@ class OllamaProvider:
             "messages": messages,
             "stream": False,
             "format": "json",
-            "options": {"temperature": self._temperature},
+            "options": self._options,
+            # Refuse a prompt that doesn't fit, and end a reply at the limit, rather than
+            # dropping text to make room. Servers from before October 2025 ignore both.
+            "truncate": False,
+            "shift": False,
         }
         try:
             response = self._client.post("/api/chat", json=body)
@@ -81,6 +102,8 @@ class OllamaProvider:
                 f"Download it with `ollama pull {self.model}`.",
                 retryable=False,
             )
+        if response.status_code in (400, 413) and _TOO_LONG.search(response.text):
+            raise self._prompt_too_long()
         if response.status_code >= 400:
             retryable = response.status_code in RETRYABLE_STATUS
             raise ProviderError(
@@ -96,11 +119,21 @@ class OllamaProvider:
             content = data["message"]["content"]
         except (ValueError, KeyError, TypeError) as exc:
             raise ProviderError(f"Malformed Ollama response: {exc}") from exc
+        prompt_tokens = data.get("prompt_eval_count")
+        self.usage.record(prompt_tokens, data.get("eval_count"))
+        if self._num_ctx and isinstance(prompt_tokens, int) and prompt_tokens >= self._num_ctx:
+            raise self._prompt_too_long()  # an older server that cut the prompt all the same
+        check_finished(content, data.get("done_reason"), hint=_LARGER_WINDOW)
         if not isinstance(content, str) or not content.strip():
             raise ProviderError("Ollama returned an empty response.", retryable=True)
-
-        self.usage.record(data.get("prompt_eval_count"), data.get("eval_count"))
         return content.strip()
+
+    def _prompt_too_long(self) -> ProviderError:
+        window = f"{self._num_ctx:,}-token context window" if self._num_ctx else "context window"
+        return ProviderError(
+            f"The texts to judge don't fit in the {window} of '{self.model}'. {_LARGER_WINDOW}",
+            retryable=False,
+        )
 
     def health(self) -> ProviderHealth:
         """Check that Ollama is running and the model has been pulled."""

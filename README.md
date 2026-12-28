@@ -699,6 +699,7 @@ All settings are read from the environment (or `.env`). See
 | `GROQ_MODEL` | `openai/gpt-oss-120b` | Groq-hosted model to use. |
 | `JUDGE_OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama server. |
 | `JUDGE_OLLAMA_MODEL` | `llama3.2` | Local model to judge with. |
+| `JUDGE_OLLAMA_NUM_CTX` | `0` | Its context window in tokens. `0` leaves it to the server: 4,096 below 24 GiB of video memory. If the texts don't fit, the evaluation fails and says so. |
 | `JUDGE_OPENAI_BASE_URL` | — | Base URL of an OpenAI-compatible API (e.g. `.../v1`). |
 | `JUDGE_OPENAI_MODEL` | — | Model name on that endpoint. |
 | `JUDGE_OPENAI_API_KEY` | — | Optional bearer token for that endpoint. |

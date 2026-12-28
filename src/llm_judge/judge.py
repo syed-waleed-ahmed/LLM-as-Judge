@@ -50,7 +50,12 @@ from .diagnostics import (
     self_preference_warnings,
     verbosity_warning,
 )
-from .exceptions import ProviderError, ResponseParsingError, ValidationError
+from .exceptions import (
+    ProviderError,
+    ReplyCutOffError,
+    ResponseParsingError,
+    ValidationError,
+)
 from .models import (
     Criterion,
     CriterionScore,
@@ -64,6 +69,7 @@ from .parsing import parse_judge_result
 from .pointwise import run_pointwise
 from .prompts import (
     PROMPT_VERSION,
+    SHORTER_REPLY_PROMPT,
     build_repair_prompt,
     build_system_prompt,
     build_user_prompt,
@@ -591,7 +597,8 @@ class Judge:
         Provider errors are retried by :meth:`_call_with_retries`. Replies that
         ``parse`` rejects with :class:`ResponseParsingError` are retried up to
         ``max_parse_retries`` times. Each retry shows the judge its rejected
-        reply and the reason it was rejected.
+        reply and the reason it was rejected, or asks for shorter explanations
+        if the reply was cut off at a length limit.
         """
         conversation: list[ChatMessage] = list(messages)
         attempts = self.settings.max_parse_retries + 1
@@ -610,6 +617,14 @@ class Judge:
                     raise
                 logger.warning("Judge reply rejected (attempt %d/%d): %s", attempt, attempts, exc)
                 conversation = list(messages)
+                if isinstance(exc, ReplyCutOffError):
+                    # Echoing the reply would only leave less room for the next one.
+                    last = conversation[-1]
+                    conversation[-1] = {
+                        "role": last["role"],
+                        "content": f"{last['content']}\n\n{SHORTER_REPLY_PROMPT}",
+                    }
+                    continue
                 if rejected:
                     conversation.append(
                         {"role": "assistant", "content": rejected[:_MAX_ECHO_CHARS]}

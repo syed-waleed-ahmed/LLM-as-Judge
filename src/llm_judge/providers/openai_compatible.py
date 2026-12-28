@@ -20,6 +20,7 @@ from .base import (
     ChatMessage,
     ProviderHealth,
     UsageTracker,
+    check_finished,
     retry_after_seconds,
     shorten,
 )
@@ -92,14 +93,15 @@ class OpenAICompatibleProvider:
 
         try:
             data = response.json()
-            content = data["choices"][0]["message"]["content"]
+            choice = data["choices"][0]
+            content = choice["message"]["content"]
         except (ValueError, KeyError, IndexError, TypeError) as exc:
             raise ProviderError(f"Malformed response from {self.base_url}: {exc}") from exc
-        if not isinstance(content, str) or not content.strip():
-            raise ProviderError(f"{self.base_url} returned an empty response.", retryable=True)
-
         usage = data.get("usage") or {}
         self.usage.record(usage.get("prompt_tokens"), usage.get("completion_tokens"))
+        check_finished(content, choice.get("finish_reason"))
+        if not isinstance(content, str) or not content.strip():
+            raise ProviderError(f"{self.base_url} returned an empty response.", retryable=True)
         return content.strip()
 
     def health(self) -> ProviderHealth:

@@ -70,7 +70,8 @@ Every library error subclasses `LLMJudgeError`:
 
 - `ConfigurationError`
 - `ProviderError`, which has a `.retryable` flag, the parent of `QuotaExceededError`
-- `ResponseParsingError`, which carries `.raw_response`
+- `ResponseParsingError`, which carries `.raw_response`, the parent of `ReplyCutOffError`
+  (the judge's reply hit a length limit)
 - `ValidationError`, the parent of `DatasetError`
 - `ExperimentError`, for experiments, runs and their database
 

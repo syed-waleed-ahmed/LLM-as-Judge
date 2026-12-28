@@ -42,5 +42,9 @@ class ResponseParsingError(LLMJudgeError):
         self.raw_response = raw_response
 
 
+class ReplyCutOffError(ResponseParsingError):
+    """Raised when the judge's reply hit a length limit before its JSON was complete."""
+
+
 class ValidationError(LLMJudgeError):
     """Raised when user-supplied input fails validation before a request."""

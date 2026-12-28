@@ -13,6 +13,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Like every warning, they leave the scores alone.
 - `Judge.with_settings(tie_margin=0.1)` gives a copy of a judge with other judging settings. The
   copy shares the provider, the cache and any rate-limit pause in force.
+- `JUDGE_OLLAMA_NUM_CTX` sets the context window of a local model, in tokens.
+- `ReplyCutOffError`, a `ResponseParsingError` for a judge's reply that hit a length limit.
 
 ### Changed
 
@@ -25,6 +27,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   when a fallback judged rows in one of them. A run is stored under its configured judge even if
   the fallback answered every row, so the run summary, the report, the CLI and the dashboard now
   say how many rows a fallback judged (`fallback_rows`).
+- With Ollama, texts that don't fit in the model's context window give an error that names the
+  setting to change. Ollama dropped part of the prompt without saying so, and the judge scored
+  what was left.
+- A judge's reply that was cut off at a length limit is asked for again with shorter
+  explanations. It was treated as badly formed JSON, so the second reply could be cut off too.
 - The Experiments page no longer shows a change of zero, or one that isn't significant, as a
   green improvement.
 - `self_preference_risk` looks at the models that judged. When a fallback had answered, it still

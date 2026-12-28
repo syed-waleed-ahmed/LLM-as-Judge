@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     # Local inference with Ollama (https://ollama.com).
     ollama_base_url: str = Field(default="http://localhost:11434", alias="JUDGE_OLLAMA_BASE_URL")
     ollama_model: str = Field(default="llama3.2", alias="JUDGE_OLLAMA_MODEL")
+    # Context window in tokens; 0 leaves it to the server (4,096 below 24 GiB of VRAM).
+    ollama_num_ctx: int = Field(default=0, ge=0, alias="JUDGE_OLLAMA_NUM_CTX")
 
     # Any OpenAI-compatible endpoint. Deliberately prefixed, so a paid
     # OPENAI_API_KEY in the environment is never picked up by accident.

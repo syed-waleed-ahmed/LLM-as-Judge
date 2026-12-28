@@ -67,6 +67,7 @@ def _build_ollama(settings: Settings) -> LLMProvider:
         settings.ollama_model,
         base_url=settings.ollama_base_url,
         temperature=settings.temperature,
+        num_ctx=settings.ollama_num_ctx,
         timeout=max(settings.request_timeout, 120.0),
     )
 

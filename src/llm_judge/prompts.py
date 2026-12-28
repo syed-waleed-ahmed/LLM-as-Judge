@@ -147,6 +147,14 @@ def build_user_prompt(
     )
 
 
+#: Added to the request when the judge's last reply was cut off at a length limit.
+SHORTER_REPLY_PROMPT = (
+    "Your previous reply was cut off at the length limit, before the JSON object was complete. "
+    "Reply again with ONLY one complete JSON object that follows the required shape exactly. "
+    "Keep every text in it to one short sentence."
+)
+
+
 def build_repair_prompt(error: str) -> str:
     """Ask the judge to resend a reply that failed parsing or validation."""
     return (

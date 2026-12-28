@@ -32,6 +32,7 @@ from .exceptions import (
     ConfigurationError,
     LLMJudgeError,
     ProviderError,
+    ReplyCutOffError,
     ResponseParsingError,
     ValidationError,
 )
@@ -85,6 +86,7 @@ __all__ = [
     "LLMJudgeError",
     "ConfigurationError",
     "ProviderError",
+    "ReplyCutOffError",
     "ResponseParsingError",
     "ValidationError",
     "__version__",

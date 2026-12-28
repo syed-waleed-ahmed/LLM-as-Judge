@@ -10,11 +10,15 @@ from .base import (
     ChatMessage,
     ProviderHealth,
     UsageTracker,
+    check_finished,
     hide_account_ids,
     retry_after_seconds,
 )
 
 logger = logging.getLogger(__name__)
+
+#: What JSON mode reports in place of the rejected text when the reply ran out of tokens.
+_CUT_OFF = "max completion tokens reached"
 
 
 def _failed_generation(exc: Exception) -> str | None:
@@ -77,6 +81,8 @@ class GroqProvider:
             )
         except Exception as exc:  # normalised into ProviderError below
             if "json_validate_failed" in str(exc):
+                if _CUT_OFF in (_failed_generation(exc) or str(exc)):
+                    check_finished(None, "length")
                 # JSON mode rejected the model's output: a malformed reply, which the
                 # Judge answers with a repair retry rather than failing outright.
                 raise ResponseParsingError(
@@ -86,16 +92,18 @@ class GroqProvider:
             raise self._to_provider_error(exc) from exc
 
         try:
-            content = response.choices[0].message.content
+            choice = response.choices[0]
+            content = choice.message.content
         except (AttributeError, IndexError) as exc:
             raise ProviderError(f"Malformed Groq response: {exc}") from exc
 
-        if not content or not content.strip():
-            raise ProviderError("Groq returned an empty response.", retryable=True)
         usage = getattr(response, "usage", None)
         self.usage.record(
             getattr(usage, "prompt_tokens", None), getattr(usage, "completion_tokens", None)
         )
+        check_finished(content, getattr(choice, "finish_reason", None))
+        if not content or not content.strip():
+            raise ProviderError("Groq returned an empty response.", retryable=True)
         return content.strip()
 
     def health(self) -> ProviderHealth:

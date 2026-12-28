@@ -8,7 +8,7 @@ from typing import Any
 
 from pydantic import ValidationError as PydanticValidationError
 
-from .exceptions import ResponseParsingError
+from .exceptions import ResponseParsingError, describe_problems
 from .models import JudgeResult
 
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
@@ -124,6 +124,6 @@ def parse_judge_result(raw: str) -> JudgeResult:
         return JudgeResult.model_validate(payload)
     except PydanticValidationError as exc:
         raise ResponseParsingError(
-            f"Judge response did not match the expected schema: {exc}",
+            f"Judge response did not match the expected schema: {describe_problems(exc)}",
             raw_response=raw,
         ) from exc

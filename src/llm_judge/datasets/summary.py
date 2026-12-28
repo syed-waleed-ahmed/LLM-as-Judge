@@ -13,7 +13,8 @@ from statistics import fmean
 
 from pydantic import BaseModel, Field
 
-from ..models import JudgeResult, PointwiseResult, Winner
+from ..models import JudgeResult, PointwiseResult, Usage, Winner
+from ..providers.fallback import fallback_judges
 from .records import DatasetKind, PairwiseRecord, PointwiseRecord
 from .runner import RowOutcome, RunReport
 
@@ -55,6 +56,13 @@ class DatasetSummary(BaseModel):
     criteria_means: dict[str, dict[str, float]] = Field(default_factory=dict)
     models: list[ModelStats] = Field(default_factory=list)
     warning_counts: dict[str, int] = Field(default_factory=dict)
+    #: Rows that a fallback judged, wholly or partly, by ``"provider · model"``.
+    fallback_rows: dict[str, int] = Field(default_factory=dict)
+    #: Rows by the server's id for the model build that judged them, where servers report one.
+    fingerprints: dict[str, int] = Field(default_factory=dict)
+    #: The judge calls behind the rows that succeeded. None when a row doesn't say, as when a
+    #: run was resumed from a checkpoint of an older version.
+    usage: Usage | None = None
 
 
 def _mean(values: list[float]) -> float | None:
@@ -65,9 +73,18 @@ def summarize(report: RunReport) -> DatasetSummary:
     """Summarise a :class:`RunReport`."""
     ok = [o for o in report.outcomes if o.ok and o.result is not None]
     warnings: Counter[str] = Counter()
+    fallbacks: Counter[str] = Counter()
+    fingerprints: Counter[str] = Counter()
+    usage: list[Usage] = []
     for outcome in ok:
         assert outcome.result is not None
+        builds = outcome.result.metadata.get("fingerprints")
+        if isinstance(builds, list):
+            fingerprints.update(builds)
+        if "usage" in outcome.result.metadata:
+            usage.append(Usage.model_validate(outcome.result.metadata["usage"]))
         warnings.update({w.code for w in outcome.result.warnings})
+        fallbacks.update(set(fallback_judges({"metadata": outcome.result.metadata})))
 
     summary = DatasetSummary(
         kind=report.kind,
@@ -78,6 +95,9 @@ def summarize(report: RunReport) -> DatasetSummary:
         interrupted=report.interrupted,
         criteria=report.criteria,
         warning_counts=dict(sorted(warnings.items())),
+        fallback_rows=dict(sorted(fallbacks.items())),
+        fingerprints=dict(sorted(fingerprints.items())),
+        usage=Usage.total(usage) if ok and len(usage) == len(ok) else None,
     )
     if report.kind == "pairwise":
         _pairwise(summary, ok)

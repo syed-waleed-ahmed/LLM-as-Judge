@@ -4,10 +4,16 @@ Models run on your own hardware, at no cost and with no API key. Start the
 server with ``ollama serve`` and download a model with ``ollama pull <model>``.
 Small local models are noticeably weaker judges than large hosted ones, so
 expect more repair retries and noisier scores.
+
+By default Ollama drops part of a prompt that exceeds the model's context window,
+and on a small machine that window is only 4,096 tokens. The judge would then score
+texts it never saw in full, so this provider asks the server to refuse such a prompt
+instead.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import httpx
@@ -15,11 +21,20 @@ import httpx
 from ..exceptions import ConfigurationError, ProviderError
 from .base import (
     RETRYABLE_STATUS,
-    ChatMessage,
+    JudgeReply,
+    JudgeRequest,
     ProviderHealth,
+    SchemaProvider,
     UsageTracker,
+    read_reply,
     retry_after_seconds,
     shorten,
+)
+
+_TOO_LONG = re.compile(r"context (length|size|window)", re.I)
+_LARGER_WINDOW = (
+    "Set JUDGE_OLLAMA_NUM_CTX to a larger window (for example 16384; it takes more memory), "
+    "or shorten the texts."
 )
 
 
@@ -32,7 +47,7 @@ def _same_model(requested: str, available: str) -> bool:
     return norm(requested) == norm(available)
 
 
-class OllamaProvider:
+class OllamaProvider(SchemaProvider):
     """:class:`~llm_judge.providers.base.LLMProvider` for a local Ollama server."""
 
     name = "ollama"
@@ -43,25 +58,42 @@ class OllamaProvider:
         *,
         base_url: str = "http://localhost:11434",
         temperature: float = 0.0,
+        num_ctx: int = 0,
         timeout: float = 120.0,
+        strict_json: bool = True,
+        reasoning_effort: str = "",
         transport: httpx.BaseTransport | None = None,
     ) -> None:
+        super().__init__(strict_json=strict_json)
         if not model:
             raise ConfigurationError("OllamaProvider needs a model name, e.g. 'llama3.2'.")
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.usage = UsageTracker()
-        self._temperature = temperature
+        self._options: dict[str, Any] = {"temperature": temperature}
+        self._num_ctx = num_ctx
+        if num_ctx:  # else the server picks a window for this machine
+            self._options["num_ctx"] = num_ctx
+        #: Ollama's own switch: a level, or False for a reply without thinking first.
+        self._think: str | bool | None = reasoning_effort or None
+        if reasoning_effort == "none":
+            self._think = False
         self._client = httpx.Client(base_url=self.base_url, timeout=timeout, transport=transport)
 
-    def complete_json(self, messages: list[ChatMessage]) -> str:
+    def _send(self, request: JudgeRequest) -> JudgeReply:
         body: dict[str, Any] = {
             "model": self.model,
-            "messages": messages,
+            "messages": request.messages,
             "stream": False,
-            "format": "json",
-            "options": {"temperature": self._temperature},
+            "format": request.schema or "json",
+            "options": self._options | ({} if request.seed is None else {"seed": request.seed}),
+            # Refuse a prompt that doesn't fit, and end a reply at the limit, rather than
+            # dropping text to make room. Servers from before October 2025 ignore both.
+            "truncate": False,
+            "shift": False,
         }
+        if self._think is not None:
+            body["think"] = self._think
         try:
             response = self._client.post("/api/chat", json=body)
         except httpx.ConnectError as exc:
@@ -81,6 +113,8 @@ class OllamaProvider:
                 f"Download it with `ollama pull {self.model}`.",
                 retryable=False,
             )
+        if response.status_code in (400, 413) and _TOO_LONG.search(response.text):
+            raise self._prompt_too_long()
         if response.status_code >= 400:
             retryable = response.status_code in RETRYABLE_STATUS
             raise ProviderError(
@@ -89,6 +123,7 @@ class OllamaProvider:
                 retry_after=(
                     retry_after_seconds(response.headers, response.text) if retryable else None
                 ),
+                status=response.status_code,
             )
 
         try:
@@ -96,11 +131,26 @@ class OllamaProvider:
             content = data["message"]["content"]
         except (ValueError, KeyError, TypeError) as exc:
             raise ProviderError(f"Malformed Ollama response: {exc}") from exc
-        if not isinstance(content, str) or not content.strip():
-            raise ProviderError("Ollama returned an empty response.", retryable=True)
+        prompt_tokens, completion_tokens = data.get("prompt_eval_count"), data.get("eval_count")
+        self.usage.record(prompt_tokens, completion_tokens)
+        if self._num_ctx and isinstance(prompt_tokens, int) and prompt_tokens >= self._num_ctx:
+            raise self._prompt_too_long()  # an older server that cut the prompt all the same
+        return read_reply(
+            self,
+            content,
+            server="Ollama",
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            finish_reason=data.get("done_reason"),
+            hint=_LARGER_WINDOW,
+        )
 
-        self.usage.record(data.get("prompt_eval_count"), data.get("eval_count"))
-        return content.strip()
+    def _prompt_too_long(self) -> ProviderError:
+        window = f"{self._num_ctx:,}-token context window" if self._num_ctx else "context window"
+        return ProviderError(
+            f"The texts to judge don't fit in the {window} of '{self.model}'. {_LARGER_WINDOW}",
+            retryable=False,
+        )
 
     def health(self) -> ProviderHealth:
         """Check that Ollama is running and the model has been pulled."""

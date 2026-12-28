@@ -5,11 +5,17 @@ from __future__ import annotations
 import csv
 import importlib.util
 import json
+import re
 from pathlib import Path
 
 import pytest
 
-from llm_judge.datasets import load_rows
+from llm_judge import Judge, Settings
+from llm_judge.datasets import PairwiseRecord, load_rows
+from llm_judge.providers import CallBudget, QuotaProvider, RequestProvider
+from llm_judge.providers.base import JudgeReply, JudgeRequest
+
+from .conftest import make_entry, make_payload
 
 ROOT = Path(__file__).resolve().parent.parent
 _spec = importlib.util.spec_from_file_location("mtbench_study", ROOT / "scripts/mtbench_study.py")
@@ -174,3 +180,84 @@ def test_the_published_figures_follow_from_the_published_verdicts():
     assert f"| Two people | {cell(ceiling.human)} |" in text
     assert f"{judge.items} pairs, {judge.votes} human votes" in text
     assert f"changed the verdict on {flips} of {len(rows)} pairs" in text
+
+
+# --- explanation or score first ---------------------------------------------------------------
+
+
+def _labelled(n: int) -> list[PairwiseRecord]:
+    return [
+        PairwiseRecord(
+            id=f"q{i}", task_description="T", output_a=f"a{i}", output_b="b", human_winner="A"
+        )
+        for i in range(n)
+    ]
+
+
+class _Orderly(RequestProvider):
+    """Prefers A when it is asked to explain first, and else calls every second pair a tie."""
+
+    name, model = "lab", "orderly"
+
+    def __init__(self) -> None:
+        self.requests: list[JudgeRequest] = []
+
+    def complete_request(self, request: JudgeRequest) -> JudgeReply:
+        self.requests.append(request)
+        prompt, user = (m["content"] for m in request.messages)
+        explains = prompt.index('"output_a_explanation"') < prompt.index('"output_a_score"')
+        even = int(re.search(r"\na(\d+)\n", user)[1]) % 2 == 0
+        entry = make_entry("Helpfulness", 8, 4 if explains or even else 8)
+        return JudgeReply(json.dumps(make_payload(entry)), self.name, self.model)
+
+
+def test_the_two_replies_differ_in_nothing_but_their_order(tmp_path):
+    provider = _Orderly()
+    judge = Judge(provider=provider, settings=Settings(_env_file=None))
+    study.compare_orders(judge, _labelled(1), tmp_path)
+    usual, explained = provider.requests
+    token = re.compile(r"\b[0-9A-F]{12}\b")  # the boundary differs in every request
+    texts = [token.sub("", request.messages[0]["content"]) for request in (usual, explained)]
+    assert texts[0] != texts[1]
+    assert sorted(texts[0].splitlines()) == sorted(texts[1].splitlines())
+    fields = [
+        list(request.schema["properties"]["criteria"]["items"]["properties"])
+        for request in (usual, explained)
+    ]
+    assert fields[0][1:3] == ["output_a_score", "output_b_score"]
+    assert fields[1] == [
+        "criterion",
+        "output_a_explanation",
+        "output_b_explanation",
+        "output_a_score",
+        "output_b_score",
+        "winner",
+    ]
+
+
+def test_the_orders_are_compared_on_the_same_pairs(tmp_path):
+    judge = Judge(provider=_Orderly(), settings=Settings(_env_file=None))
+    both, stopped = study.compare_orders(judge, _labelled(40), tmp_path)
+    assert stopped is None and len(both) == 40
+    report = study.order_report(both)
+    assert "| Scores first (the default) | 50.0%" in report
+    assert "| Explanations first | 100.0%" in report
+    assert "changed 20 of 40 verdicts and the agreement by +50.0 points" in report
+    assert "excludes zero" in report
+    same = study.order_report([(first, first) for first, _ in both])
+    assert "+0.0 points" in same and "shows no difference" in same
+
+
+def test_a_comparison_that_ran_out_of_calls_goes_on(tmp_path):
+    provider = _Orderly()
+    settings = Settings(_env_file=None)
+    limited = Judge(
+        provider=QuotaProvider(provider, [CallBudget(25, name="budget")]), settings=settings
+    )
+    both, stopped = study.compare_orders(limited, _labelled(20), tmp_path)
+    assert stopped and len(both) == 10  # the first ten both ways, and five more one way
+    both, stopped = study.compare_orders(
+        Judge(provider=provider, settings=settings), _labelled(20), tmp_path
+    )
+    assert stopped is None and len(both) == 20
+    assert len(provider.requests) == 40  # none was judged twice

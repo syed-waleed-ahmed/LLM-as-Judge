@@ -12,6 +12,8 @@ Guarantees:
   retried by default). Resume refuses to continue if a row's content changed
   since it was checkpointed, so results from two dataset versions are never
   silently mixed.
+* **One run per checkpoint.** A second run that would write to it at the same
+  time is refused, because it would judge the same rows again.
 * **Failure isolation.** A failing row is recorded with its error; it never
   aborts the run.
 * **Spent quotas stop the run.** When a call budget or the provider's daily quota
@@ -24,19 +26,23 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
 
+from ..calls import in_context
 from ..criteria import DEFAULT_REFERENCE_CRITERIA
 from ..csv_safety import write_csv
+from ..file_lock import lock_file, unlock_file
 from ..models import Criterion, JudgeResult, PointwiseResult
 from ..prompts import PROMPT_VERSION
-from ..providers.base import judge_identity
+from ..providers.base import endpoint, judge_identity
 from ..providers.quota import QuotaExceededError
 from .io import DatasetError
 from .records import (
@@ -118,6 +124,13 @@ class CheckpointEntry:
     error: str | None
     config: str | None = None
 
+    def evaluation(self, kind: DatasetKind) -> EvaluationResult | None:
+        """The stored result as an object again."""
+        if self.result is None:
+            return None
+        model = JudgeResult if kind == "pairwise" else PointwiseResult
+        return model.model_validate(self.result)
+
 
 def _drop_torn_tail(path: Path) -> None:
     """Remove a partially written last line, so appended lines start on a fresh line."""
@@ -128,6 +141,32 @@ def _drop_torn_tail(path: Path) -> None:
         return
     with path.open("rb+") as fh:
         fh.truncate(data.rfind(b"\n") + 1)
+
+
+@contextmanager
+def _exclusive(path: Path | None) -> Iterator[None]:
+    """Keep other runs off a checkpoint. They would judge its rows a second time."""
+    if path is None:
+        yield
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("ab") as file:
+        if not lock_file(file):
+            raise DatasetError(
+                f"Another run is judging these rows and writes to checkpoint {path}. Wait until "
+                "it has ended."
+            )
+        try:
+            yield
+        finally:
+            unlock_file(file)
+
+
+def clear_checkpoint(path: Path) -> None:
+    """Forget the rows in a checkpoint, unless a run is writing to it."""
+    if path.exists():
+        with _exclusive(path):
+            os.truncate(path, 0)
 
 
 class _CheckpointWriter:
@@ -164,31 +203,34 @@ class _CheckpointWriter:
 
 def read_checkpoint(path: Path, kind: DatasetKind) -> dict[str, CheckpointEntry]:
     """Load a checkpoint. Later lines for the same id win (retries append)."""
+    return parse_checkpoint(path.read_bytes(), kind, path)
+
+
+def parse_checkpoint(data: bytes, kind: DatasetKind, path: Path) -> dict[str, CheckpointEntry]:
+    """The entries in the content of a checkpoint. ``path`` is for its name in messages."""
     entries: dict[str, CheckpointEntry] = {}
     # Bytes, because a crash can cut the last line inside a character. Not splitlines() on
     # text: it also breaks at separators such as U+2028, which a judge's explanation may
     # contain and JSON does not escape.
-    lines = path.read_bytes().rstrip(b"\n").split(b"\n")
+    lines = data.rstrip(b"\n").split(b"\n")
     for number, line in enumerate(lines, start=1):
         if not line.strip():
             continue
         try:
-            data = json.loads(line)
+            row = json.loads(line)
         except (ValueError, RecursionError):  # not JSON, or not UTF-8
             if number == len(lines):  # a write cut short by a crash; that row reruns
                 logger.warning("Ignoring incomplete last line of checkpoint %s", path)
                 continue
             raise DatasetError(f"Checkpoint {path} is corrupt at line {number}.") from None
-        if data.get("kind") != kind:
-            raise DatasetError(
-                f"Checkpoint {path} is for a {data.get('kind')} dataset, not {kind}."
-            )
-        entries[str(data["id"])] = CheckpointEntry(
-            fingerprint=data["fingerprint"],
-            ok=bool(data["ok"]),
-            result=data.get("result"),
-            error=data.get("error"),
-            config=data.get("config"),
+        if row.get("kind") != kind:
+            raise DatasetError(f"Checkpoint {path} is for a {row.get('kind')} dataset, not {kind}.")
+        entries[str(row["id"])] = CheckpointEntry(
+            fingerprint=row["fingerprint"],
+            ok=bool(row["ok"]),
+            result=row.get("result"),
+            error=row.get("error"),
+            config=row.get("config"),
         )
     return entries
 
@@ -229,8 +271,11 @@ class DatasetRunner:
             return self.criteria
         return list(DEFAULT_REFERENCE_CRITERIA) if kind == "reference" else ["Helpfulness"]
 
-    def _config_key(self, criteria: list[Criterion]) -> str:
-        """Fingerprint of everything that changes how rows are judged."""
+    def _config_key(self, criteria: list[Criterion], *, with_server: bool = True) -> str:
+        """Fingerprint of everything that changes how rows are judged.
+
+        Checkpoints from before 2.7 don't say which server judged, so theirs lacks it.
+        """
         settings = self.judge.settings
         payload: dict[str, Any] = {
             **judge_identity(self.judge.provider),
@@ -240,13 +285,35 @@ class DatasetRunner:
             "prompt_version": PROMPT_VERSION,
             "instructions": self.instructions,
         }
+        if with_server and (server := endpoint(self.judge.provider)):
+            payload["server"] = server  # two servers may call different models the same
         if settings.temperature:
             # Left out at the default of 0, so that existing checkpoints stay valid.
             payload["temperature"] = settings.temperature
+        if settings.max_input_chars != type(settings).model_fields["max_input_chars"].default:
+            payload["max_input_chars"] = settings.max_input_chars
+        if settings.seed is not None:
+            payload["seed"] = settings.seed
+        if settings.reasoning_effort:
+            payload["reasoning_effort"] = settings.reasoning_effort
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
 
+    def fingerprint(self, records: Sequence[Record]) -> str:
+        """Names these rows judged in this way, for example to name a checkpoint after them.
+
+        A checkpoint with this name can always be resumed: other rows, or another judge, get
+        another name. People's labels don't count, because the judge never sees them.
+        """
+        criteria = self.judge.resolve_criteria(self._criteria_for(ensure_single_kind(records)))
+        digest = hashlib.sha256(self._config_key(criteria).encode())
+        for record in records:
+            digest.update(json.dumps([record.id, record_fingerprint(record)]).encode())
+        return digest.hexdigest()[:24]
+
     def _evaluate(self, record: Record, kind: DatasetKind) -> RowOutcome | None:
-        """Judge one record, or return None when a spent quota refused it."""
+        """Judge one record, or return None when the run stopped before it."""
+        if self.stop_event.is_set():  # it waited for a free worker meanwhile
+            return None
         criteria = self._resolved
         guidance: dict[str, Any] = {"instructions": self.instructions} if self.instructions else {}
         try:
@@ -289,29 +356,27 @@ class DatasetRunner:
             return RowOutcome(record.id, kind, ok=False, record=record, error=str(exc))
         return RowOutcome(record.id, kind, ok=True, record=record, result=result)
 
-    def _read_own_checkpoint(self, kind: DatasetKind, config: str) -> dict[str, CheckpointEntry]:
+    def _read_own_checkpoint(
+        self, kind: DatasetKind, configs: Collection[str]
+    ) -> dict[str, CheckpointEntry]:
         """The rows of an earlier run, after checking that this run may continue it."""
-        if not self.checkpoint or not self.checkpoint.exists():
+        if not self.checkpoint:
             return {}
-        if not self.resume:
-            raise DatasetError(
-                f"Checkpoint {self.checkpoint} already exists. Resume it (--resume) "
-                "or delete it to start over."
-            )
         entries = read_checkpoint(self.checkpoint, kind)
-        if any(e.config not in (None, config) for e in entries.values()):
+        if any(e.config is not None and e.config not in configs for e in entries.values()):
             raise DatasetError(
                 f"Checkpoint {self.checkpoint} was written with a different judge "
-                "configuration (provider, model, criteria, temperature or bias settings). "
+                "configuration (provider, server, model, criteria, instructions, temperature, "
+                "seed, reasoning effort, input limit or bias settings). "
                 "Resume with the original settings, or delete the checkpoint to start over."
             )
         return entries
 
     def _restore_outcomes(
-        self, records: Sequence[Record], kind: DatasetKind, config: str
+        self, records: Sequence[Record], kind: DatasetKind, configs: Collection[str]
     ) -> dict[str, RowOutcome]:
         """The checkpointed outcomes that don't have to be evaluated again."""
-        entries = self._read_own_checkpoint(kind, config)
+        entries = self._read_own_checkpoint(kind, configs)
         outcomes: dict[str, RowOutcome] = {}
         for record in records:
             entry = entries.get(record.id)
@@ -324,10 +389,7 @@ class DatasetRunner:
                 )
             if not entry.ok and self.retry_failed:
                 continue
-            result: EvaluationResult | None = None
-            if entry.result is not None:
-                model = JudgeResult if kind == "pairwise" else PointwiseResult
-                result = model.model_validate(entry.result)
+            result = entry.evaluation(kind)
             outcomes[record.id] = RowOutcome(
                 record.id, kind, entry.ok, record, result=result, error=entry.error, resumed=True
             )
@@ -342,19 +404,26 @@ class DatasetRunner:
 
         self._resolved = self.judge.resolve_criteria(self._criteria_for(kind))
         config = self._config_key(self._resolved)
-        outcomes = self._restore_outcomes(records, kind, config)
-        pending = [r for r in records if r.id not in outcomes]
-
-        started = time.perf_counter()
+        older = self._config_key(self._resolved, with_server=False)
+        if self.checkpoint and self.checkpoint.exists() and not self.resume:
+            raise DatasetError(
+                f"Checkpoint {self.checkpoint} already exists. Resume it (--resume) "
+                "or delete it to start over."
+            )
         total = len(records)
-        self._report_progress(len(outcomes), total)
-        interrupted = self._execute(pending, kind, outcomes, total, config)
+        with _exclusive(self.checkpoint):
+            outcomes = self._restore_outcomes(records, kind, {config, older})
+            pending = [r for r in records if r.id not in outcomes]
+            started = time.perf_counter()
+            self._report_progress(len(outcomes), total)
+            self._execute(pending, kind, outcomes, total, config)
 
         return RunReport(
             kind=kind,
             outcomes=[outcomes[i] for i in ids if i in outcomes],
             total=total,
-            interrupted=interrupted or len(outcomes) < total,
+            # Told to stop while its last rows were judged, a run still has them all.
+            interrupted=len(outcomes) < total,
             duration_seconds=round(time.perf_counter() - started, 3),
             checkpoint=str(self.checkpoint) if self.checkpoint else None,
             criteria=[c.name for c in self._resolved],
@@ -374,13 +443,12 @@ class DatasetRunner:
         outcomes: dict[str, RowOutcome],
         total: int,
         config: str,
-    ) -> bool:
-        """Run ``pending`` with a bounded window. Returns True if interrupted."""
+    ) -> None:
+        """Run ``pending`` with a bounded window, until it is done or told to stop."""
         writer = _CheckpointWriter(self.checkpoint, config) if self.checkpoint else None
         window = self.max_workers * 2
         queue = iter(pending)
         inflight: dict[Future[RowOutcome | None], Record] = {}
-        interrupted = False
         pool = ThreadPoolExecutor(max_workers=self.max_workers, thread_name_prefix="llm-judge-ds")
 
         def collect(done: set[Future[RowOutcome | None]]) -> None:
@@ -400,13 +468,15 @@ class DatasetRunner:
                     record = next(queue, None)
                     if record is None:
                         break
-                    inflight[pool.submit(self._evaluate, record, kind)] = record
+                    try:
+                        inflight[pool.submit(in_context(self._evaluate), record, kind)] = record
+                    except RuntimeError:  # the program is ending; keep what is judged
+                        self.stop_event.set()
                 if not inflight:
                     break
                 done, _ = wait(inflight, return_when=FIRST_COMPLETED)
                 collect(done)
         except KeyboardInterrupt:
-            interrupted = True
             self.stop_event.set()
             logger.warning("Interrupted; finishing %d in-flight row(s)...", len(inflight))
             if inflight:
@@ -416,7 +486,6 @@ class DatasetRunner:
             pool.shutdown(wait=True, cancel_futures=True)
             if writer:
                 writer.close()
-        return interrupted or self.stop_event.is_set()
 
 
 # --- result files -------------------------------------------------------------------------
@@ -472,6 +541,8 @@ def _flat_graded_row(outcome: RowOutcome, record: PointwiseRecord) -> dict[str, 
         row["exact_match"] = metrics.exact_match if metrics else ""
         row["missing_information"] = " | ".join(result.missing_information) if result else ""
         row["unsupported_claims"] = " | ".join(result.unsupported_claims) if result else ""
+    if record.human_score:
+        row["human_score"] = record.human_score
     return row
 
 

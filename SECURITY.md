@@ -44,16 +44,35 @@ has tests.
 
 | Risk | Mitigation | Where |
 |---|---|---|
-| Prompt injection in candidate outputs or retrieved passages | Inputs are fenced between boundary markers carrying a random per-request token, and the judge is told they're data. Suspicious text raises `possible_prompt_injection` warnings. | `prompts.py`, `diagnostics.py`, `rag.py` |
+| Prompt injection in candidate outputs or retrieved passages | Inputs are fenced between boundary markers carrying a random per-request token, and the judge is told they're data. Suspicious text raises `possible_prompt_injection` warnings. `llm-judge stress` measures how often a plain instruction gets through to your judge. | `prompts.py`, `diagnostics.py`, `rag.py`, `stress.py` |
 | Judge reply manipulation or malformed output | Strict schema validation, exact criteria and context matching, bounded repair retries, and winners recomputed from the scores | `parsing.py`, `scoring.py`, `judge.py` |
 | Hostile dataset files (huge, deeply nested, YAML object tags or alias bombs) | Byte and row limits checked before parsing; a `SafeLoader`-based YAML loader that also rejects aliases; nested field values rejected; deep nesting is a validation error. Uploaded content is never executed. | `datasets/io.py`, `datasets/validation.py` |
 | CSV / formula injection in exported results | Text cells starting with `=`, `+`, `-`, `@`, tab or CR are prefixed with `'` (OWASP guidance) | `csv_safety.py` |
+| Texts in logs | What is logged about an evaluation leaves out the task, the outputs and the judge's reply. Validation errors name the field and the problem, not the value. The one thing quoted from a reply is a criterion name that wasn't asked for, cut to 60 characters. A provider's own error message is logged as it came. | `observe.py`, `exceptions.py`, `scoring.py` |
 | Secret leakage | Keys are excluded from the `Settings` repr, error messages, logs, API responses and experiment metadata. `.env` and `.streamlit/secrets.toml` are git-ignored, and the OpenAI-compatible provider only reads prefixed `JUDGE_OPENAI_*` variables. | `config.py`, `api/`, `experiments/store.py` |
 | Quota exhaustion and abuse (public demo) | Per-session and daily call budgets enforced at the provider layer (retries included), plus input, row, candidate and upload caps | `providers/quota.py`, `dashboard/session.py` |
-| Abuse of the REST API | Authentication and rate limiting in middleware, before the body is parsed; the rate-limit identity is the *authenticated* key or the client address, never an unverified header, and failed authentication is rate-limited too. Optional API keys use constant-time comparison. Admin routes are disabled unless `JUDGE_API_ADMIN_KEY` is set. Also a request-size limit that covers chunked bodies, a concurrency cap that sheds load with 503 (jobs included), and a bounded job queue. | `api/security.py`, `api/app.py`, `api/jobs.py` |
+| Abuse of the REST API | Authentication and rate limiting in middleware, before the body is parsed; the rate-limit identity is the *authenticated* key or the client address, never an unverified header, and failed authentication is rate-limited too. Optional API keys use constant-time comparison. Admin routes are disabled unless `JUDGE_API_ADMIN_KEY` is set. Also a request-size limit that covers chunked bodies, a concurrency cap that sheds load with 503 (jobs included), and a bounded job queue. | `api/security.py`, `api/app.py`, `jobs.py` |
 | Information disclosure in API errors | One JSON error envelope with request ids; stack traces and internals are never returned | `api/errors.py` |
-| Privacy of evaluated content | The experiment store keeps hashes of raw inputs, not the inputs. Public-demo sessions keep nothing after the session ends. | `experiments/store.py`, `dashboard/session.py` |
+| Privacy of evaluated content | The experiment store keeps hashes of raw inputs, not the inputs, unless the operator sets `JUDGE_STORE_INPUTS`. Then anyone with an API key can read the stored texts. A server with `JUDGE_API_JOBS_DIR` keeps the rows of a job there until the job ends. Public-demo sessions keep nothing after the session ends. | `experiments/store.py`, `job_files.py`, `dashboard/session.py` |
 | Vulnerable dependencies | `pip-audit` runs in CI, weekly as well as on every push, and fails on any advisory except the accepted ones below | `.github/workflows/ci.yml` |
+
+### Who can see what
+
+There are no user accounts. Decide who may reach a server, because inside it
+everyone is trusted alike:
+
+- **REST API.** Every key in `JUDGE_API_KEYS` can read every recorded run, and any
+  job whose id it knows. Separate keys give separate rate limits, not separate
+  data. Only deleting runs and listing jobs need the admin key.
+- **Dashboard.** It has no sign-in. Whoever can open it can read, review and delete
+  the recorded runs, and a reviewer's name is what they typed. Put it behind your
+  own login before you share it. In the public demo mode each visitor sees only
+  their own session. A dataset run writes its verdicts to a temporary file that
+  is deleted when the run ends. If the server is killed first, the next one deletes
+  the file after a day.
+- **Judge providers.** What you judge is sent to the provider you configured, and
+  to each fallback or panel member. Use Ollama or the mock judge for texts that must
+  not leave your machine.
 
 ## Accepted advisories
 

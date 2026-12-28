@@ -7,9 +7,10 @@ from pathlib import Path
 
 from fastapi import APIRouter, Response
 
-from ...datasets import SAMPLE_DATASETS, DatasetReport, load_dataset, load_rows, load_sample
+from ...datasets import SAMPLE_DATASETS, DatasetReport, load_dataset, load_rows
+from ...jobs import JobInfo
 from ..errors import ApiError
-from ..schemas import BenchmarkJobRequest, JobInfo, SampleOut, ValidateRequest
+from ..schemas import BenchmarkJobRequest, SampleOut, ValidateRequest
 from ..state import State
 from .jobs import IdempotencyKey, submit_job
 
@@ -56,16 +57,7 @@ def run_benchmark(
     response: Response,
     idempotency_key: IdempotencyKey = None,
 ) -> JobInfo:
-    sample = SAMPLE_DATASETS.get(name)
-    if sample is None:
+    if name not in SAMPLE_DATASETS:
         raise ApiError(404, "not_found", f"No benchmark named '{name}'.")
-    return submit_job(
-        state,
-        response,
-        load_sample(name, settings=state.settings),
-        body,
-        criteria=body.criteria or sample.criteria,
-        source=f"sample:{name}",
-        payload={"benchmark": name, **body.model_dump(mode="json")},
-        idempotency_key=idempotency_key,
-    )
+    payload = {"benchmark": name, **body.model_dump(mode="json")}
+    return submit_job(state, response, payload, idempotency_key)

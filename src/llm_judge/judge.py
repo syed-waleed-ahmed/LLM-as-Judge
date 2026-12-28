@@ -26,7 +26,6 @@ reuses identical temperature-0 judgments; see :mod:`llm_judge.cache`.
 from __future__ import annotations
 
 import asyncio
-import contextvars
 import copy
 import functools
 import logging
@@ -42,10 +41,21 @@ from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponen
 from . import __version__
 from .agents import AgentResult, AgentTrace, run_agent_evaluation
 from .cache import ResultCache, cache_key, shared_cache
+from .calls import in_context, record_reply, track_calls, usage_entry
 from .config import Settings, get_settings
 from .criteria import DEFAULT_REFERENCE_CRITERIA, CriteriaInput, resolve_criterion
-from .diagnostics import injection_warnings, self_preference_warnings, verbosity_warning
-from .exceptions import ProviderError, ResponseParsingError, ValidationError
+from .diagnostics import (
+    identical_outputs_warning,
+    injection_warnings,
+    self_preference_warnings,
+    verbosity_warning,
+)
+from .exceptions import (
+    ProviderError,
+    ReplyCutOffError,
+    ResponseParsingError,
+    ValidationError,
+)
 from .models import (
     Criterion,
     CriterionScore,
@@ -53,29 +63,63 @@ from .models import (
     JudgeResult,
     PointwiseResult,
     RankingResult,
+    Usage,
     Winner,
 )
+from .observe import Activity, ActivityCounter, observed
+from .panel import Orders, ask_members, merge_pairwise, named_warnings, verdict_summary
 from .parsing import parse_judge_result
 from .pointwise import run_pointwise
 from .prompts import (
     PROMPT_VERSION,
+    SHORTER_REPLY_PROMPT,
     build_repair_prompt,
     build_system_prompt,
     build_user_prompt,
     new_boundary,
 )
 from .providers import registry
-from .providers.base import ChatMessage, LLMProvider, judge_identity, provider_name
+from .providers.base import (
+    ChatMessage,
+    JudgeRequest,
+    LLMProvider,
+    complete,
+    endpoint,
+    judge_identity,
+    provider_name,
+)
 from .providers.embeddings import EmbeddingProvider, build_embedder
-from .providers.fallback import fallback_warnings, track_fallbacks
+from .providers.panel import member_label, panel_members
 from .providers.quota import QuotaExceededError
 from .rag import RagResult, run_rag
 from .ranking import Strategy, run_ranking
+from .reply_schemas import pairwise_schema
 from .scoring import criterion_key, decide_winner, match_criteria, weighted_mean
 
 logger = logging.getLogger(__name__)
 
+#: Settings that a judge reads when it judges. The others were used to build its provider,
+#: cache or embedder, so changing them on an existing judge would have no effect.
+_JUDGING_SETTINGS = frozenset(
+    {
+        "max_retries",
+        "max_parse_retries",
+        "mitigate_position_bias",
+        "parallel_bias_runs",
+        "tie_margin",
+        "verbosity_ratio_threshold",
+        "max_criteria",
+        "max_candidates",
+        "batch_max_workers",
+        "max_input_chars",
+        "max_instructions_chars",
+        "seed",
+    }
+)
+
 _T = TypeVar("_T")
+_Result = TypeVar("_Result", JudgeResult, PointwiseResult)
+_Observed = TypeVar("_Observed", JudgeResult, PointwiseResult, RagResult)
 _P = ParamSpec("_P")
 _R = TypeVar("_R")
 
@@ -189,11 +233,34 @@ class Judge:
         # When the provider asks for a pause (a rate-limit retry-after hint), every
         # worker using this judge waits it out, so they don't keep re-triggering it.
         self._cooldown = _Cooldown()
+        self._pauses: dict[str, _Cooldown] = {}  # of the members of a panel, by their label
+        self._activity = ActivityCounter()
+
+    def activity(self) -> Activity:
+        """The evaluations, failures and tokens since this judge was built, with its copies."""
+        return self._activity.snapshot()
 
     def without_cache(self) -> Judge:
         """A copy of this judge that never reads or writes the result cache."""
         clone = copy.copy(self)
         clone.cache = None
+        return clone
+
+    def with_settings(self, **changes: object) -> Judge:
+        """A copy of this judge with other judging settings, such as ``tie_margin=0.1``.
+
+        The copy shares the provider, the cache, the embedder and any rate-limit pause in
+        force. Settings that the provider was built with, such as ``temperature``, can't be
+        changed this way: build a new :class:`Judge` for those.
+        """
+        fixed = sorted(set(changes) - _JUDGING_SETTINGS)
+        if fixed:
+            raise ValueError(f"Can't change {', '.join(fixed)} on an existing judge.")
+        settings = self.settings.model_copy()
+        for name, value in changes.items():
+            type(settings).__pydantic_validator__.validate_assignment(settings, name, value)
+        clone = copy.copy(self)
+        clone.settings = settings
         return clone
 
     @staticmethod
@@ -237,6 +304,7 @@ class Judge:
         )
         return self._cached(
             key,
+            "pairwise",
             lambda: self._evaluate_pairwise(
                 task_description,
                 output_a,
@@ -268,21 +336,22 @@ class Judge:
         instructions = self.validate_instructions(instructions, warnings)
 
         started = time.perf_counter()
-        runs: dict[str, object] = {}
-        with track_fallbacks() as fallbacks:
-            if self.settings.mitigate_position_bias:
-                original, swapped_raw = self._run_both_orders(
-                    task_description, output_a, output_b, resolved, instructions
+        asked = (task_description, output_a, output_b, resolved, instructions)
+        details: dict[str, object] = {}
+        with track_calls() as calls:
+            if members := self.panel():
+                votes = ask_members(members, lambda member: member._verdict(*asked))
+                for vote in votes:
+                    warnings.extend(named_warnings(vote, vote.answer[0].warnings))
+                result, details = merge_pairwise(
+                    votes, resolved, self.settings.tie_margin, warnings
                 )
-                swapped = swapped_raw.swapped()
-                result = self._merge(resolved, original, swapped, warnings)
-                runs = {"original": _run_summary(original), "swapped": _run_summary(swapped)}
             else:
-                result = self._evaluate_once(
-                    task_description, output_a, output_b, resolved, instructions
-                )
+                result, runs = self._verdict(*asked)
+                if runs:
+                    details["runs"] = runs
         latency = round(time.perf_counter() - started, 3)
-        warnings.extend(fallback_warnings(fallbacks))
+        warnings.extend(calls.warnings())
         warnings.extend(result.warnings)
 
         verbosity = verbosity_warning(
@@ -290,9 +359,12 @@ class Judge:
         )
         if verbosity:
             warnings.append(verbosity)
+        identical = identical_outputs_warning(output_a, output_b, result.overall_winner)
+        if identical:
+            warnings.append(identical)
         warnings.extend(
             self_preference_warnings(
-                self.provider.model, {"A": candidate_a_model, "B": candidate_b_model}
+                calls.judges(), {"A": candidate_a_model, "B": candidate_b_model}
             )
         )
 
@@ -305,12 +377,10 @@ class Judge:
             "position_bias_mitigated": self.settings.mitigate_position_bias,
             "latency_seconds": latency,
         }
-        if runs:
-            metadata["runs"] = runs
+        metadata.update(details)
         if instructions:
             metadata["instructions"] = instructions
-        if fallbacks:
-            metadata["fallback"] = [event.as_dict() for event in fallbacks]
+        metadata.update(calls.metadata(self.settings))
         return result.model_copy(update={"warnings": warnings, "metadata": metadata})
 
     def evaluate_pointwise(
@@ -343,6 +413,7 @@ class Judge:
         )
         return self._cached(
             key,
+            "pointwise" if reference is None else "reference",
             lambda: run_pointwise(
                 self,
                 task_description,
@@ -379,6 +450,21 @@ class Judge:
             candidate_model=candidate_model,
             instructions=instructions,
         )
+
+    def pause_remaining(self) -> float:
+        """Seconds until the next call may start, after the provider asked for a pause."""
+        return max(pause.remaining() for pause in (self._cooldown, *self._pauses.values()))
+
+    def panel(self) -> list[Judge]:
+        """The members of the panel as judges of their own, or an empty list without a panel."""
+        members = []
+        for provider in panel_members(self.provider):
+            member = copy.copy(self)
+            member.provider, member.cache = provider, None
+            # Each model has a rate limit of its own, so a pause holds up one member only.
+            member._cooldown = self._pauses.setdefault(member_label(provider), _Cooldown())
+            members.append(member)
+        return members
 
     def rank(
         self,
@@ -420,8 +506,14 @@ class Judge:
 
         ``contexts`` are the retrieved passages in rank order. With ``reference``,
         context recall is computed too. See :mod:`llm_judge.rag`.
+
+        Its verdicts are per claim and per passage, which can't be averaged, so of a panel only
+        the first member judges. The result names that judge.
         """
-        return run_rag(self, question, contexts, answer, reference=reference)
+        judge = next(iter(self.panel()), self)
+        return judge._observe(
+            "rag", lambda: run_rag(judge, question, contexts, answer, reference=reference)
+        )
 
     def evaluate_agent(
         self,
@@ -462,7 +554,11 @@ class Judge:
             {
                 **inputs,
                 "criteria": [c.model_dump() for c in self.resolve_criteria(criteria)],
-                "judge": [provider_name(self.provider), self.provider.model],
+                "judge": [
+                    provider_name(self.provider),
+                    self.provider.model,
+                    endpoint(self.provider),
+                ],
                 "embedder": getattr(self.embedder, "model", None),
                 "prompt_version": PROMPT_VERSION,
                 "version": __version__,
@@ -472,20 +568,34 @@ class Judge:
                     s.verbosity_ratio_threshold,
                     s.max_input_chars,
                     s.max_instructions_chars,
+                    s.seed,
+                    s.reasoning_effort,
                 ],
             },
         )
 
-    def _cached(self, key: str | None, compute: Callable[[], _T]) -> _T:
+    def _observe(self, mode: str, compute: Callable[[], _Observed]) -> _Observed:
+        """Run one evaluation, count and log it, and put its id in the result."""
+        with observed(mode, self.provider, self.settings, self._activity) as evaluation_id:
+            result = compute()
+        result.metadata["evaluation_id"] = evaluation_id
+        return result
+
+    def _cached(self, key: str | None, mode: str, compute: Callable[[], _Result]) -> _Result:
         """Return a cached result for ``key``, or compute (and cache) a fresh one."""
         if key is None or self.cache is None:
-            return compute()
+            return self._observe(mode, compute)
         hit = self.cache.get(key)
         if hit is not None:
-            return hit.model_copy(update={"metadata": {**hit.metadata, "cache_hit": True}})
-        result = compute()
-        if not getattr(result, "metadata", {}).get("fallback"):
-            self.cache.put(key, result)
+            # Deep copies on the way in and out: a result is mutable, and what one caller
+            # does to it must not reach the next.
+            copied = hit.model_copy(deep=True)
+            copied.metadata["cache_hit"] = True
+            copied.metadata["usage"] = usage_entry(Usage())  # this time, nothing was called
+            return copied
+        result = self._observe(mode, compute)
+        if not result.metadata.get("fallback"):
+            self.cache.put(key, result.model_copy(deep=True))
         return result
 
     # -- shared helpers (also used by other evaluators) -----------------------
@@ -532,13 +642,22 @@ class Judge:
         limit = self.settings.max_instructions_chars
         return _truncate("instructions", instructions, limit, warnings)
 
-    def complete_and_parse(self, messages: list[ChatMessage], parse: Callable[[str], _T]) -> _T:
+    def complete_and_parse(
+        self,
+        messages: list[ChatMessage],
+        parse: Callable[[str], _T],
+        *,
+        schema: dict[str, Any] | None = None,
+    ) -> _T:
         """Call the provider and parse the reply, with repair retries.
+
+        ``schema`` is the JSON Schema of the reply, for providers that can enforce it.
 
         Provider errors are retried by :meth:`_call_with_retries`. Replies that
         ``parse`` rejects with :class:`ResponseParsingError` are retried up to
         ``max_parse_retries`` times. Each retry shows the judge its rejected
-        reply and the reason it was rejected.
+        reply and the reason it was rejected, or asks for shorter explanations
+        if the reply was cut off at a length limit.
         """
         conversation: list[ChatMessage] = list(messages)
         attempts = self.settings.max_parse_retries + 1
@@ -547,7 +666,9 @@ class Judge:
             try:
                 # A provider may itself reject invalid JSON (e.g. Groq's JSON mode);
                 # that is handled exactly like a reply that fails our own parsing.
-                raw = self._call_with_retries(conversation)
+                raw = self._call_with_retries(
+                    JudgeRequest(conversation, schema, self.settings.seed)
+                )
                 return parse(raw)
             except ResponseParsingError as exc:
                 rejected = raw if raw is not None else exc.raw_response
@@ -557,6 +678,16 @@ class Judge:
                     raise
                 logger.warning("Judge reply rejected (attempt %d/%d): %s", attempt, attempts, exc)
                 conversation = list(messages)
+                if isinstance(exc, ReplyCutOffError):
+                    # Echoing the reply would only leave less room for the next one.
+                    last = conversation[-1]
+                    conversation[-1] = {
+                        "role": last["role"],
+                        "content": f"{last['content']}\n\n{SHORTER_REPLY_PROMPT}",
+                    }
+                    continue
+                if raw is None:  # the schema itself may be what this model can't get right
+                    schema = None
                 if rejected:
                     conversation.append(
                         {"role": "assistant", "content": rejected[:_MAX_ECHO_CHARS]}
@@ -565,6 +696,24 @@ class Judge:
         raise AssertionError("unreachable")  # pragma: no cover
 
     # -- internals ----------------------------------------------------------
+
+    def _verdict(
+        self,
+        task: str,
+        output_a: str,
+        output_b: str,
+        criteria: list[Criterion],
+        instructions: str | None,
+    ) -> tuple[JudgeResult, Orders]:
+        """One judge's verdict, and what each order gave if it judged both."""
+        if not self.settings.mitigate_position_bias:
+            return self._evaluate_once(task, output_a, output_b, criteria, instructions), {}
+        original, swapped = self._run_both_orders(task, output_a, output_b, criteria, instructions)
+        swapped = swapped.swapped()
+        warnings: list[EvaluationWarning] = []
+        result = self._merge(criteria, original, swapped, warnings)
+        result.warnings = warnings
+        return result, {"original": verdict_summary(original), "swapped": verdict_summary(swapped)}
 
     def _run_both_orders(
         self,
@@ -583,11 +732,9 @@ class Judge:
         )
         if not self.settings.parallel_bias_runs:
             return original(), swapped()
-        # Each worker runs in a copy of this context, so per-evaluation state
-        # (such as the fallback log) is shared with the calling thread.
         with ThreadPoolExecutor(max_workers=2, thread_name_prefix="llm-judge-swap") as pool:
-            first = pool.submit(contextvars.copy_context().run, original)
-            second = pool.submit(contextvars.copy_context().run, swapped)
+            first = pool.submit(in_context(original))
+            second = pool.submit(in_context(swapped))
             return first.result(), second.result()
 
     def _evaluate_once(
@@ -610,10 +757,12 @@ class Judge:
             },
         ]
         return self.complete_and_parse(
-            messages, lambda raw: self._normalise(criteria, parse_judge_result(raw))
+            messages,
+            lambda raw: self._normalise(criteria, parse_judge_result(raw)),
+            schema=pairwise_schema(criteria),
         )
 
-    def _call_with_retries(self, messages: list[ChatMessage]) -> str:
+    def _call_with_retries(self, request: JudgeRequest) -> str:
         """Call the provider, retrying only on retryable :class:`ProviderError`s."""
         call = retry(
             reraise=True,
@@ -628,13 +777,17 @@ class Judge:
                 state.outcome.exception() if state.outcome else "unknown",
             ),
         )(self._call_provider)
-        return call(messages)
+        return call(request)
 
-    def _call_provider(self, messages: list[ChatMessage]) -> str:
+    def _call_provider(self, request: JudgeRequest) -> str:
         """Call the provider once, honouring and recording its requests to wait."""
         self._cooldown.wait()
         try:
-            return self.provider.complete_json(messages)
+            reply = complete(self.provider, request)
+        except ResponseParsingError as exc:
+            if exc.reply is not None:
+                record_reply(exc.reply)
+            raise
         except ProviderError as exc:
             if exc.retryable and exc.retry_after:
                 if exc.retry_after > MAX_RETRY_WAIT_SECONDS * max(1, self.settings.max_retries):
@@ -647,6 +800,8 @@ class Judge:
                     ) from exc
                 self._cooldown.extend(exc.retry_after)
             raise
+        record_reply(reply)
+        return reply.text
 
     def _winner(self, norm_a: float, norm_b: float) -> Winner:
         return decide_winner(norm_a, norm_b, self.settings.tie_margin)
@@ -783,14 +938,6 @@ def _truncate(field: str, value: str, limit: int, warnings: list[EvaluationWarni
         )
     )
     return value[:limit]
-
-
-def _run_summary(result: JudgeResult) -> dict[str, object]:
-    return {
-        "overall_winner": result.overall_winner.value,
-        "overall_score_a": result.overall_score_a,
-        "overall_score_b": result.overall_score_b,
-    }
 
 
 def _labelled(original: str, swapped: str) -> str:

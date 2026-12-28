@@ -1,0 +1,284 @@
+"""Jobs that outlive the server: they continue after a restart, and their texts go when they end."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import threading
+import warnings
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+pytest.importorskip("fastapi")
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    from fastapi.testclient import TestClient
+
+from llm_judge.api import create_app
+from llm_judge.config import Settings
+from llm_judge.exceptions import ConfigurationError
+from llm_judge.experiments import ExperimentStore
+from llm_judge.job_files import KEEP_DAYS, JobFolder
+from llm_judge.judge import Judge
+
+from .conftest import FnProvider, make_entry, make_payload, slots
+
+TEXT = "a text that must not stay on the disk"
+ROWS = [
+    {"id": f"r{n}", "task_description": f"{TEXT} {n}", "output_a": f"a{n}", "output_b": f"b{n}"}
+    for n in range(4)
+]
+
+
+class Server:
+    """A server on ``folder``. ``hold_after`` rows, its judge waits until ``release`` is set."""
+
+    def __init__(self, folder, store, *, hold_after=None, model="fn-model", **settings):
+        self.judged: list[str] = []
+        self.holding, self.release = threading.Event(), threading.Event()
+        self._hold_after = hold_after
+        self.settings = Settings(
+            _env_file=None,
+            provider="mock",
+            api_rate_limit_per_minute=0,
+            batch_max_workers=1,
+            api_jobs_dir=str(folder),
+            **settings,
+        )
+        provider = FnProvider(self._judge)
+        provider.model = model
+        judge = Judge(provider, self.settings)
+        self.app = create_app(self.settings, judge=judge, store=store)
+        self.client = TestClient(self.app)
+
+    def _judge(self, messages):
+        if self._hold_after is not None and len(self.judged) >= self._hold_after:
+            self.holding.set()
+            assert self.release.wait(20)
+        self.judged.append(slots(messages)[0])
+        return make_payload(make_entry("Helpfulness", 8, 5))
+
+    def __enter__(self):
+        self.client.__enter__()
+        return self
+
+    def __exit__(self, *exc):
+        self.release.set()
+        self.client.__exit__(*exc)
+
+    def submit(self, key="k", **body):
+        payload = {"rows": ROWS, "experiment": "kept", **body}
+        headers = {"Idempotency-Key": key}
+        return self.client.post("/api/v1/jobs", json=payload, headers=headers).json()["id"]
+
+    def get(self, job_id, path=""):
+        return self.client.get(f"/api/v1/jobs/{job_id}{path}").json()
+
+    def ended(self, job_id):
+        assert self.app.state.llm_judge.jobs.get(job_id).wait(20)
+        return self.get(job_id)
+
+    def stop_now(self):
+        """Stop the server while the held row is still in progress."""
+        self.app.state.llm_judge.jobs._closing = True
+        for job in self.app.state.llm_judge.jobs.list():
+            job.stop.set()
+
+
+@pytest.fixture
+def store():
+    return ExperimentStore(":memory:")
+
+
+@pytest.fixture
+def folder(tmp_path):
+    return tmp_path / "jobs"
+
+
+def _texts_in(folder):
+    """The files with something that a client sent to be judged."""
+    files = [*folder.glob("*.json"), *folder.glob("*.jsonl")]
+    return sorted(path.name for path in files if TEXT in path.read_text("utf-8"))
+
+
+def test_a_restarted_server_judges_only_the_rows_that_are_left(folder, store):
+    with Server(folder, store, hold_after=2) as first:
+        job_id = first.submit()
+        waiting = first.submit("second", run_name="waited")
+        assert first.holding.wait(20)
+        first.stop_now()
+    assert len(first.judged) == 3  # the row in progress was finished and kept
+    assert store.count_runs() == 0  # a part of the run isn't recorded: it goes on
+    assert _texts_in(folder) == sorted([f"{job_id}.json", f"{waiting}.json"])
+
+    with Server(folder, store) as second:
+        job, other = second.ended(job_id), second.ended(waiting)
+        assert (job["status"], job["done"], job["error"]) == ("completed", 4, None)
+        assert job["summary"]["succeeded"] == 4
+        assert [row["id"] for row in second.get(job_id, "/rows")["rows"]] == [r["id"] for r in ROWS]
+        assert other["status"] == "completed"
+        assert second.submit() == job_id  # the same key still gives the same job
+    assert second.judged == ["a3", "a0", "a1", "a2", "a3"]
+    assert store.count_runs() == 2
+    assert _texts_in(folder) == []
+
+
+def test_a_job_continues_after_a_crash(folder, store, tmp_path):
+    copy = tmp_path / "after-the-crash"
+    with Server(folder, store, hold_after=2) as first:
+        job_id = first.submit()
+        assert first.holding.wait(20)
+        # What is on the disk at this moment is what a killed server leaves behind.
+        shutil.copytree(folder, copy, ignore=shutil.ignore_patterns("*.lock*"))
+    with Server(copy, ExperimentStore(":memory:")) as second:
+        assert second.ended(job_id)["status"] == "completed"
+    assert second.judged == ["a2", "a3"]
+
+
+def test_an_ended_job_is_still_known_after_a_restart(folder, store):
+    with Server(folder, store) as first:
+        job_id = first.submit()
+        before = first.ended(job_id)
+        rows = first.get(job_id, "/rows")
+    with Server(folder, store) as second:
+        assert second.get(job_id) == before
+        assert second.get(job_id, "/rows") == rows
+        assert second.client.get(f"/api/v1/jobs/{job_id}/rows?offset=3").json()["rows"] == [
+            rows["rows"][3]
+        ]
+    assert second.judged == []
+
+
+def test_a_benchmark_job_continues_too(folder, store):
+    with Server(folder, store, hold_after=1) as first:
+        body = {"experiment": "b", "criteria": ["Helpfulness"]}
+        reply = first.client.post("/api/v1/benchmarks/code_generation/jobs", json=body)
+        job_id = reply.json()["id"]
+        assert first.holding.wait(20)
+        first.stop_now()
+    with Server(folder, store) as second:
+        job = second.ended(job_id)
+        run = store.get_run(job["run_id"])
+    assert job["status"] == "completed" and run.dataset_source == "sample:code_generation"
+    assert len(first.judged) + len(second.judged) == job["total"]
+
+
+@pytest.mark.parametrize("server_stops_first", [False, True])
+def test_a_cancelled_job_does_not_come_back(folder, store, server_stops_first):
+    with Server(folder, store, hold_after=1) as first:
+        job_id, waiting = first.submit(), first.submit("second")
+        assert first.holding.wait(20)
+        assert first.client.delete(f"/api/v1/jobs/{waiting}").json()["status"] == "cancelled"
+        first.client.delete(f"/api/v1/jobs/{job_id}")
+        # Already before the row in progress is done, in case the server dies meanwhile.
+        assert _texts_in(folder) == []
+        if server_stops_first:
+            first.stop_now()
+        else:
+            first.release.set()
+            first.ended(job_id)
+    with Server(folder, store) as second:
+        assert second.get(waiting)["status"] == "cancelled"
+        job = second.get(job_id)
+        assert (job["status"], second.get(job_id, "/rows")["total"]) == ("cancelled", 2)
+    assert second.judged == []
+
+
+def test_a_crash_during_a_cancellation_keeps_the_judged_rows(folder, store, tmp_path):
+    copy = tmp_path / "after-the-crash"
+    with Server(folder, store, hold_after=2) as first:
+        job_id = first.submit()
+        assert first.holding.wait(20)
+        first.client.delete(f"/api/v1/jobs/{job_id}")
+        shutil.copytree(folder, copy, ignore=shutil.ignore_patterns("*.lock*"))
+    with Server(copy, ExperimentStore(":memory:")) as second:
+        assert second.get(job_id)["status"] == "cancelled"
+        assert [row["id"] for row in second.get(job_id, "/rows")["rows"]] == ["r0", "r1"]
+
+
+def test_a_file_that_cannot_be_deleted_goes_at_the_next_start(folder, store, monkeypatch):
+    """Windows refuses to delete a file that is being read."""
+    with Server(folder, store) as first:
+        job_id = first.submit()
+        first.ended(job_id)
+        jobs = first.app.state.llm_judge.jobs
+        jobs.max_retained = 1
+        real = type(folder).unlink
+
+        def busy(path, missing_ok=False):
+            if path.suffix == ".jsonl":
+                raise PermissionError("in use")
+            real(path, missing_ok=missing_ok)
+
+        monkeypatch.setattr(type(folder), "unlink", busy)
+        assert first.ended(first.submit("second"))["status"] == "completed"
+        monkeypatch.undo()
+        assert (folder / f"{job_id}.jsonl").exists()
+    with Server(folder, store):
+        assert not (folder / f"{job_id}.jsonl").exists()
+
+
+def test_a_job_is_not_continued_by_another_judge(folder, store):
+    with Server(folder, store, hold_after=1) as first:
+        started, untouched = first.submit(), first.submit("second")
+        assert first.holding.wait(20)
+        first.stop_now()
+    with Server(folder, store, model="another-model") as second:
+        job = second.ended(started)
+        assert job["status"] == "failed" and "Submit the job again" in job["error"]
+        assert str(folder) not in job["error"]
+        assert second.ended(untouched)["status"] == "completed"  # no row was judged yet
+
+
+def test_a_server_that_cannot_judge_leaves_the_job_for_the_next_start(folder, store):
+    with Server(folder, store, hold_after=1) as first:
+        job_id = first.submit()
+        assert first.holding.wait(20)
+        first.stop_now()
+    broken = Settings(_env_file=None, provider="groq", api_jobs_dir=str(folder))
+    with TestClient(create_app(broken, store=store)) as client:
+        job = client.get(f"/api/v1/jobs/{job_id}").json()
+        assert job["status"] == "failed" and "GROQ_API_KEY" in job["error"]
+    with Server(folder, store) as second:
+        assert second.ended(job_id)["status"] == "completed"
+
+
+def test_two_servers_cannot_share_a_folder(folder, store):
+    with Server(folder, store):
+        with pytest.raises(ConfigurationError, match="JUDGE_API_JOBS_DIR"):
+            JobFolder(folder)
+    JobFolder(folder).close()  # free again
+
+
+def test_old_and_unreadable_files(folder, store):
+    with Server(folder, store) as first:
+        old, kept = first.submit(), first.submit("second")
+        first.ended(old), first.ended(kept)
+    path = folder / f"{old}.json"
+    data = json.loads(path.read_text("utf-8"))
+    data["info"]["created_at"] = (datetime.now(UTC) - timedelta(days=KEEP_DAYS + 1)).isoformat()
+    path.write_text(json.dumps(data), "utf-8")
+    (folder / "broken.json").write_text("{", "utf-8")
+    with Server(folder, store) as second:
+        assert second.client.get(f"/api/v1/jobs/{old}").status_code == 404
+        assert second.get(kept)["status"] == "completed"
+    assert not list(folder.glob(f"{old}.*"))
+    assert (folder / "broken.json").exists()  # it may be from a newer version
+
+
+def test_a_forgotten_job_leaves_no_files(folder, store):
+    with Server(folder, store) as server:
+        server.app.state.llm_judge.jobs.max_retained = 1
+        gone = server.submit()
+        server.ended(gone)
+        server.submit("second")
+        assert server.client.get(f"/api/v1/jobs/{gone}").status_code == 404
+        assert not list(folder.glob(f"{gone}.*"))
+
+
+def test_without_a_folder_nothing_is_written(tmp_path, store, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    with Server("", store) as server:
+        assert server.ended(server.submit())["status"] == "completed"
+    assert list(tmp_path.iterdir()) == []

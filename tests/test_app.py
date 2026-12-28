@@ -21,10 +21,19 @@ from streamlit.testing.v1 import AppTest
 
 from dashboard import charts
 from dashboard.text import plain
-from llm_judge import reliability
-from llm_judge.datasets import SAMPLE_DATASETS
-from llm_judge.experiments import ExperimentStore
+from llm_judge import Judge, reliability
+from llm_judge.config import Settings
+from llm_judge.datasets import SAMPLE_DATASETS, DatasetRunner, PairwiseRecord, load_sample
+from llm_judge.exceptions import ProviderError
+from llm_judge.experiments import (
+    ExperimentStore,
+    RunInfo,
+    StoreUnavailableError,
+    record_dataset_run,
+)
 from llm_judge.providers import MockProvider, registry
+
+from .conftest import FnProvider, make_entry, make_payload
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = str(ROOT / "app.py")
@@ -36,8 +45,12 @@ PAGES = [
     "rag",
     "agents",
     "experiments",
+    "run",
+    "compare",
+    "review",
     "analytics",
     "reliability",
+    "profiles",
     "settings",
     "about",
 ]
@@ -48,6 +61,7 @@ def app(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)  # no developer .env, so no live judge
     monkeypatch.setenv("JUDGE_PROVIDER", "mock")
     monkeypatch.setenv("JUDGE_DB_PATH", str(tmp_path / "experiments.db"))
+    monkeypatch.setattr("dashboard.results._DOUBLE_CLICK_SECONDS", 0)  # tests click faster
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
     assert not at.exception
@@ -72,7 +86,7 @@ def test_every_page_renders(app, page):
 def test_overview_explains_the_mock_judge(app):
     assert app.title[0].value == "LLM-as-Judge"
     assert any("offline mock judge" in i.value for i in app.info)
-    assert app.radio(key="judge_mode").value == "mock"
+    assert app.session_state["judge_mode"] == "mock"
 
 
 def test_playground_compares_two_outputs(app):
@@ -86,7 +100,6 @@ def test_playground_compares_two_outputs(app):
     app.button(key="pw:run").click().run()
     assert not app.exception
     assert any("preferred overall" in s.value or "tie" in s.value for s in app.subheader)
-    assert app.session_state["evaluations"] == 1
 
 
 def test_playground_applies_judge_instructions(app):
@@ -126,15 +139,220 @@ def test_benchmark_runs_are_recorded_and_comparable(app):
     _open(app, "benchmarks")
     app.button(key="bm:run").click().run()
     assert not app.exception
-    assert any("mock heuristic" in w.value for w in app.warning)
+    assert any("not an LLM" in c.value for c in app.caption)
+    # The first benchmark grades outputs on their own, so there is nothing to win.
+    assert list(app.dataframe[0].value.columns) == ["Model", "Rows", "Mean overall score"]
     app.button(key="bm:run").click().run()  # a second run to compare against
 
-    _open(app, "experiments")
-    assert app.selectbox(key="ex:base").value and app.selectbox(key="ex:cand").value
+    _open(app, "compare")
+    newest, before = _runs()
+    assert app.selectbox(key="cmp:base").value == before.id
+    assert app.selectbox(key="cmp:cand").value == newest.id
     assert any("No significant change" in i.value for i in app.info)
-    # A single-run report and a comparison report are offered as downloads.
-    assert app.selectbox(key="ex:report").value
-    assert len(app.get("download_button")) >= 2
+    assert app.get("download_button")
+
+
+def _runs() -> list[RunInfo]:
+    """The runs in the app's database, newest first."""
+    with ExperimentStore("experiments.db") as store:
+        return store.list_runs()
+
+
+def _select(at: AppTest, table: str, *rows: int) -> AppTest:
+    """Tick rows of a table, as the visitor's browser reports it."""
+    at.session_state[table] = {"selection": {"rows": list(rows), "columns": [], "cells": []}}
+    at.run()
+    assert not at.exception, at.exception
+    return at
+
+
+def _record_benchmarks(at: AppTest, *names: str) -> list[RunInfo]:
+    _open(at, "benchmarks")
+    for name in names:
+        at.selectbox(key="bm:name").select(name).run()
+        at.button(key="bm:run").click().run()
+    return _runs()
+
+
+def test_the_selection_decides_what_can_be_done_with_runs(app):
+    _record_benchmarks(app, "safety", "general_qa", "safety")
+    _open(app, "experiments")
+
+    def enabled() -> list[str]:
+        keys = ("ex:open", "ex:compare", "ex:delete")
+        return [key for key in keys if not app.button(key=key).disabled]
+
+    assert enabled() == []
+    _select(app, "ex:runs", 0)
+    assert enabled() == ["ex:open", "ex:delete"]
+    _select(app, "ex:runs", 0, 1)  # of two kinds
+    assert enabled() == ["ex:delete"]
+    _select(app, "ex:runs", 2, 0)
+    assert enabled() == ["ex:compare", "ex:delete"]
+    app.button(key="ex:compare").click().run()
+    newest, _, oldest = _runs()
+    assert app.title[0].value == "Compare runs"
+    assert app.selectbox(key="cmp:base").value == oldest.id  # whichever was ticked first
+    assert app.selectbox(key="cmp:cand").value == newest.id
+    app.button(key="cmp:swap").click().run()
+    assert app.selectbox(key="cmp:base").value == newest.id
+
+
+def test_a_selection_follows_the_run_when_a_filter_moves_it(app):
+    """Streamlit keeps row numbers, so a filter would have moved the tick to another run."""
+    _record_benchmarks(app, "safety", "general_qa", "summarization")
+    _open(app, "experiments")
+    _select(app, "ex:runs", 2)
+    app.text_input(key="ex:search").set_value("SAFETY").run()
+    assert list(app.dataframe[0].value["run"]) == ["safety · mock"]
+    assert app.session_state["ex:runs"]["selection"]["rows"] == [0]
+    app.button(key="ex:clear").click().run()
+    assert app.session_state["ex:runs"]["selection"]["rows"] == [2]
+    app.selectbox(key="ex:kind").select("reference").run()  # hides the selected run
+    assert app.session_state["ex:runs"]["selection"]["rows"] == []
+    assert app.button(key="ex:delete").disabled
+    app.text_input(key="ex:search").set_value("no such run").run()
+    assert any("No run matches" in i.value for i in app.info)
+
+
+def test_a_run_page_shows_the_reasoning_of_each_row(app):
+    [run] = _record_benchmarks(app, "safety")
+    _open(app, "experiments")
+    _select(app, "ex:runs", 0)
+    app.button(key="ex:open").click().run()
+    assert not app.exception
+    assert app.title[0].value == plain(run.name)
+    rows = list(app.dataframe[0].value["row"])
+    assert app.query_params["row"] == rows[0]  # the first row is open from the start
+    table = f"run:rows:{run.id}"
+    _select(app, table, 2)
+    assert any(m.value == f"#### Row {plain(rows[2])}" for m in app.markdown)
+    assert any("preferred overall" in s.value or "tie" in s.value for s in app.subheader)
+    app.button(key="run:next").click().run()
+    assert app.query_params["row"] == rows[3]
+    app.button(key="run:previous").click().run()
+    assert app.session_state[table]["selection"]["rows"] == [2]
+    task = {r.id: r.task_description for r in load_sample("safety")}[rows[2]]
+    assert any(m.value == plain(task) for m in app.markdown)  # a bundled sample is no secret
+
+
+def test_a_run_page_can_be_linked_down_to_the_row(app):
+    [run] = _record_benchmarks(app, "safety")
+    with ExperimentStore("experiments.db") as store:
+        rows = [r.row_id for r in store.get_rows(run.id)]
+    app.query_params["id"] = run.id
+    app.query_params["row"] = rows[3]
+    _open(app, "run")
+    assert any(m.value == f"#### Row {plain(rows[3])}" for m in app.markdown)
+    app.query_params["id"] = "gone"
+    _open(app, "run")
+    assert any("no run 'gone'" in i.value for i in app.info)
+
+
+@pytest.mark.parametrize("stored", [False, True])
+def test_a_run_page_shows_the_texts_only_if_they_were_stored(app, stored):
+    judge = Judge(
+        FnProvider(lambda _: make_payload(make_entry("Helpfulness", 9, 2))),
+        Settings(_env_file=None, store_inputs=stored),
+    )
+    secret = PairwiseRecord(id="1", task_description="A private task", output_a="a", output_b="b")
+    with ExperimentStore("experiments.db") as store:
+        run = record_dataset_run(store, DatasetRunner(judge).run([secret]), judge)
+    app.query_params["id"] = run.id
+    _open(app, "run")
+    assert any(m.value == "A private task" for m in app.markdown) is stored
+    assert any("only hashes" in c.value for c in app.caption) is not stored
+
+
+def test_rows_of_a_run_are_grouped_by_what_needs_attention(app):
+    def reply(messages):
+        if "broken" in messages[-1]["content"]:
+            raise ProviderError("no answer", retryable=False)
+        return make_payload(make_entry("Helpfulness", 9, 2))
+
+    judge = Judge(FnProvider(reply), Settings(_env_file=None))
+    records = [
+        PairwiseRecord(id="fine", task_description="Explain DNS", output_a="a", output_b="b"),
+        PairwiseRecord(id="lost", task_description="broken", output_a="a", output_b="b"),
+    ]
+    with ExperimentStore("experiments.db") as store:
+        run = record_dataset_run(store, DatasetRunner(judge).run(records), judge, name="mixed")
+    app.query_params["id"] = run.id
+    _open(app, "run")
+    app.segmented_control(key="run:view").set_value("failed").run()
+    assert list(app.dataframe[0].value["row"]) == ["lost"]
+    assert any("was not judged" in e.value for e in app.error)
+    app.segmented_control(key="run:view").set_value("flagged").run()
+    assert any("No row of this run" in i.value for i in app.info)
+
+
+def test_a_comparison_opens_the_row_that_changed(app):
+    record = PairwiseRecord(
+        id="one", task_description="Explain DNS", output_a="Names to addresses.", output_b="No."
+    )
+    judge = Judge(MockProvider(), Settings(_env_file=None, provider="mock"))
+    with ExperimentStore("experiments.db") as store:
+        full = "DNS turns the names people type, such as example.com, into IP addresses."
+        for name, output in (("before", full), ("after", "Names to addresses.")):
+            changed = record.model_copy(update={"output_a": output})
+            report = DatasetRunner(judge).run(
+                [
+                    changed,
+                    record.model_copy(update={"id": "two"}),
+                    record.model_copy(update={"id": "three"}),
+                ]
+            )
+            record_dataset_run(store, report, judge, name=name)
+    _open(app, "compare")
+    assert len(app.dataframe[0].value) == 3
+    app.toggle(key="cmp:changed").set_value(True).run()
+    assert list(app.dataframe[0].value["row"]) == ["one"]
+    _select(app, "cmp:rows", 0)
+    texts = [m.value for m in app.markdown]
+    assert "**Baseline: before**" in texts and "**Candidate: after**" in texts
+
+
+def test_a_run_is_deleted_only_after_a_confirmation(app):
+    """One click used to delete the run that happened to be selected."""
+    _open(app, "benchmarks")
+    app.button(key="bm:run").click().run()
+    with ExperimentStore("experiments.db") as store:
+        [run] = store.list_runs()
+    _open(app, "experiments")
+    _select(app, "ex:runs", 0)
+    app.button(key="ex:delete").click().run()
+    assert not app.exception
+    assert any(plain(run.name) in m.value for m in app.markdown)
+    with ExperimentStore("experiments.db") as store:
+        assert store.count_runs() == 1
+    # A dialog is a fragment, which AppTest can't rerun alone: both clicks go in one run.
+    app.button(key="ex:delete").click()
+    app.button(key="runs:delete-now").click().run()
+    with ExperimentStore("experiments.db") as store:
+        assert store.count_runs() == 0
+
+
+def _store_down(*_args, **_kwargs):
+    raise StoreUnavailableError("The PostgreSQL store at db can't be used: OperationalError")
+
+
+def test_results_survive_when_the_run_cannot_be_recorded(app, monkeypatch):
+    """Recording came first, so a database error threw away verdicts that cost live calls."""
+    _open(app, "benchmarks")
+    with monkeypatch.context() as down:
+        down.setattr(ExperimentStore, "record_run", _store_down)
+        app.button(key="bm:run").click().run()
+    assert not app.exception
+    assert any("not recorded" in e.value for e in app.error)
+    assert any(m.label == "Rows evaluated" for m in app.metric)
+    app.button(key="bm:record").click().run()
+    assert not app.error and any("Recorded in the 'benchmarks'" in m.value for m in app.markdown)
+
+
+def test_an_unavailable_store_is_explained(app, monkeypatch):
+    monkeypatch.setattr(ExperimentStore, "count_runs", _store_down)
+    _open(app, "experiments")  # which also checks that no traceback is shown
+    assert any("can't be used" in e.value and "Playground" in e.value for e in app.error)
 
 
 def test_datasets_page_runs_a_sample(app):
@@ -161,6 +379,38 @@ def test_a_labelled_upload_is_scored_against_the_human_votes(app, labelled):
     shown = any("Agreement with human labels" in m.value for m in app.markdown)
     assert shown is labelled
     assert any("not an LLM" in c.value and "numbers" in c.value for c in app.caption) is labelled
+
+
+@pytest.mark.skipif(
+    not hasattr(AppTest, "file_uploader"), reason="this Streamlit can't simulate uploads"
+)
+def test_human_scores_on_another_scale_are_used_once_it_is_named(app):
+    rows = "".join(
+        f"Explain DNS,{'DNS maps the names of hosts to IPs ' * i},{1 + i % 5}\n"
+        for i in range(1, 7)
+    )
+    content = f"task_description,output,human_score\n{rows}".encode()
+    _open(app, "datasets")
+    app.radio(key="ds:source").set_value("Upload a file").run()
+    app.file_uploader(key="ds:upload").set_value(("graded.csv", content, "text/csv")).run()
+    assert any("lowest and highest score" in w.value for w in app.warning)
+    for box, value in zip([n for n in app.number_input if "human" in n.label], (1, 5), strict=True):
+        box.set_value(value)
+    app.run()
+    assert not any("human score" in w.value for w in app.warning)
+
+    app.button(key="ds:run").click().run()
+    assert not app.exception, app.exception
+    assert any("6 row(s) with 6 human score(s)" in c.value for c in app.caption)
+
+    def measures() -> set[str]:
+        return {m for d in app.dataframe if "Measure" in d.value for m in d.value["Measure"]}
+
+    assert "Rank correlation with people" in measures()
+    assert "Passes what people pass" not in measures()
+    app.number_input(key="ds:pass").set_value(0.5).run()
+    assert not app.exception, app.exception
+    assert "Passes what people pass" in measures()
 
 
 def test_demo_mode_is_labelled(tmp_path, monkeypatch):
@@ -229,10 +479,14 @@ def test_analytics_charts_recorded_runs(app):
     _open(app, "analytics")
     assert not app.exception
     assert app.selectbox(key="an:scope").value == "All runs"
-    assert app.selectbox(key="an:dist").value and app.selectbox(key="an:crit").value
-    charts = app.get("plotly_chart")
-    assert len(charts) >= 4  # trend, distribution, criteria and bias charts
-    assert any(m.label == "Rows" for m in app.metric)
+    assert len(app.get("plotly_chart")) == 1  # the trend: only the open tab is worked out
+    for tab, chooser in (("Scores", "an:dist"), ("Criteria", "an:crit"), ("Warnings", None)):
+        app.session_state["an:tab"] = tab
+        app.run()
+        assert not app.exception
+        assert len(app.get("plotly_chart")) == 1, tab
+        assert chooser is None or app.selectbox(key=chooser).value
+        assert any(m.label == "Rows" for m in app.metric) == (tab == "Scores")
 
 
 def test_analytics_draws_the_criterion_means_of_both_outputs(app):
@@ -240,6 +494,8 @@ def test_analytics_draws_the_criterion_means_of_both_outputs(app):
     app.selectbox(key="bm:name").select("summarization").run()
     app.button(key="bm:run").click().run()
     _open(app, "analytics")
+    app.session_state["an:tab"] = "Criteria"
+    app.run()
     figures = [json.loads(chart.proto.spec) for chart in app.get("plotly_chart")]
     figure = next(f for f in figures if f["layout"].get("barmode") == "group")
     # The mock judge scores every sample above the bottom of its scale.
@@ -271,6 +527,36 @@ def test_session_settings_reach_the_judge(tmp_path, monkeypatch):
     at.run()
     assert not at.exception
     assert at.markdown[0].value == "t=0.7 m=0.15 explicit=0.2"
+
+
+def test_judges_share_a_client_until_its_settings_change(tmp_path, monkeypatch):
+    """The client was kept by Groq's settings alone, whichever provider was in use."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("JUDGE_PROVIDER", "ollama")
+    monkeypatch.setenv("JUDGE_OLLAMA_BASE_URL", "http://one:11434")
+
+    def script():
+        import os
+
+        import streamlit as st
+
+        from dashboard.session import current_judge
+
+        st.session_state["judge_mode"] = "live"
+        first, both_orders = current_judge(), current_judge(mitigate=True)
+        first._cooldown.extend(30)
+        os.environ["JUDGE_OLLAMA_BASE_URL"] = "http://two:11434"
+        moved = current_judge()
+        st.write(
+            f"same={first.provider is both_orders.provider} "
+            f"waits={both_orders._cooldown.remaining() > 0} "
+            f"moved={moved.provider.base_url} moved_waits={moved._cooldown.remaining() > 0}"
+        )
+
+    at = AppTest.from_function(script, default_timeout=60)
+    at.run()
+    assert not at.exception
+    assert at.markdown[0].value == ("same=True waits=True moved=http://two:11434 moved_waits=False")
 
 
 def test_settings_health_check_and_reset(app, monkeypatch):
@@ -320,6 +606,12 @@ def _fill_comparison(at: AppTest) -> None:
     at.text_area(key="pw:b").set_value("An interface.")
 
 
+def _pick(at: AppTest, form: str, *names: str) -> AppTest:
+    """Choose criteria, which may be new ones, without running the page yet."""
+    at.multiselect(key=f"{form}:criteria").set_value(list(names))
+    return at
+
+
 uploads = pytest.mark.skipif(
     not hasattr(AppTest, "file_uploader"), reason="this Streamlit can't simulate uploads"
 )
@@ -350,9 +642,9 @@ def test_settings_page_opens_with_every_value_the_server_accepts(tmp_path, monke
 def test_a_custom_criterion_that_names_a_preset_counts_once(app):
     _open(app, "playground")
     _fill_comparison(app)
-    app.text_input(key="pw:custom").set_value("helpfulness, Politeness, POLITENESS").run()
-    weights = [s.label for s in app.slider if (s.key or "").startswith("pw:w:")]
-    assert weights == ["Helpfulness", "Politeness"]
+    _pick(app, "pw", "helpfulness", "Politeness", "POLITENESS").run()
+    weights = [n.key for n in app.number_input if (n.key or "").startswith("pw:weight:")]
+    assert weights == ["pw:weight:Helpfulness", "pw:weight:Politeness"]
     app.button(key="pw:run").click().run()
     assert not app.exception and not app.error
 
@@ -360,7 +652,7 @@ def test_a_custom_criterion_that_names_a_preset_counts_once(app):
 def test_an_unusable_custom_criterion_is_explained_and_left_out(app):
     _open(app, "playground")
     _fill_comparison(app)
-    app.text_input(key="pw:custom").set_value("long " * 30).run()
+    _pick(app, "pw", "Helpfulness", "long " * 30).run()
     assert not app.exception
     assert any("at most 120 characters" in e.value for e in app.error)
     app.button(key="pw:run").click().run()
@@ -516,7 +808,7 @@ def test_a_recorded_upload_keeps_its_file_name(app, tmp_path):
     app.file_uploader(key="ds:upload").set_value(("my pairs.csv", content, "text/csv")).run()
     app.text_input(key="ds:experiment").set_value("named").run()
     app.button(key="ds:run").click().run()
-    assert any("Recorded run" in s.value for s in app.success)
+    assert any("Recorded in the 'named'" in m.value for m in app.markdown)
     (run,) = ExperimentStore(str(tmp_path / "experiments.db")).list_runs()
     assert run.dataset_source == "my pairs.csv"
 
@@ -527,13 +819,11 @@ def test_a_recorded_upload_keeps_its_file_name(app, tmp_path):
 def test_a_dataset_result_survives_naming_the_experiment_and_can_then_be_recorded(app, tmp_path):
     _open(app, "datasets")
     app.button(key="ds:run").click().run()
-    assert app.session_state["evaluations"] == 1
     app.text_input(key="ds:experiment").set_value("named later").run()
     assert any(m.label == "Rows evaluated" for m in app.metric)
     app.button(key="ds:record").click().run()
     assert not app.exception
-    assert any("Recorded run" in s.value and "named later" in s.value for s in app.success)
-    assert app.session_state["evaluations"] == 1  # recorded without judging again
+    assert any("Recorded in the 'named later'" in m.value for m in app.markdown)
     (run,) = ExperimentStore(str(tmp_path / "experiments.db")).list_runs()
     assert run.experiment == "named later"
 
@@ -544,7 +834,7 @@ def test_a_comparison_stays_until_its_inputs_change(app):
     app.button(key="pw:run").click().run()
     verdict = [s.value for s in app.subheader]
     assert verdict
-    app.sidebar.toggle(key="mitigate_bias").set_value(True).run()
+    app.toggle(key="mitigate_bias").set_value(True).run()
     assert [s.value for s in app.subheader] == verdict
     app.text_area(key="pw:b").set_value("Something else entirely.").run()
     assert not app.subheader  # a verdict about other text would mislead
@@ -559,20 +849,25 @@ def test_a_comparison_stays_until_its_inputs_change(app):
         ("reliability", "rel:run"),
     ],
 )
-def test_other_results_stay_when_the_sidebar_is_used(app, page, button):
+def test_other_results_stay_when_the_judge_is_changed(app, page, button):
     _open(app, page)
     app.button(key=button).click().run()
     metrics = [(m.label, m.value) for m in app.metric]
     assert metrics
-    app.sidebar.toggle(key="mitigate_bias").set_value(True).run()
+    app.session_state["mitigate_bias"] = True
+    app.run()
     assert not app.exception
     assert [(m.label, m.value) for m in app.metric] == metrics
 
 
-def test_demo_rows_never_enter_the_cache_all_visitors_share(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("page", "tab"), [("overview", None), ("analytics", "Scores"), ("analytics", "Time and tokens")]
+)
+def test_demo_rows_never_enter_the_cache_all_visitors_share(tmp_path, monkeypatch, page, tab):
     at = _demo_app(tmp_path, monkeypatch)
     _open(at, "benchmarks")
     at.button(key="bm:run").click().run()
+    at.button(key="bm:run").click().run()  # two runs, so the overview compares them
     reads: list[str] = []
     original = ExperimentStore.get_rows
 
@@ -581,7 +876,12 @@ def test_demo_rows_never_enter_the_cache_all_visitors_share(tmp_path, monkeypatc
         return original(self, run_id, *args, **kwargs)
 
     monkeypatch.setattr(ExperimentStore, "get_rows", get_rows)
-    _open(at, "analytics")
+    _open(at, page)
+    if tab:
+        at.session_state["an:tab"] = tab
+        at.run()
+    reads.clear()
+    at.run()
     first = len(reads)
     assert first
     at.run()
@@ -708,23 +1008,30 @@ def test_text_is_drawn_again_when_a_click_reopens_the_same_page(app):
 def test_criteria_weights_and_the_verdict_survive_a_visit_to_another_page(app):
     _open(app, "playground")
     _fill_comparison(app)
-    app.multiselect(key="pw:criteria").set_value(["Safety"])
-    app.text_input(key="pw:custom").set_value("Politeness").run()
-    app.slider(key="pw:w:Politeness").set_value(3.0).run()
+    _pick(app, "pw", "Safety", "Politeness").run()
+    app.text_area(key="pw:description:Politeness").set_value("No insults.")
+    app.number_input(key="pw:weight:Politeness").set_value(3.0).run()
     app.button(key="pw:run").click().run()
     verdict = [s.value for s in app.subheader]
     assert verdict
     _visit_another_page(app, "playground")
-    assert app.multiselect(key="pw:criteria").value == ["Safety"]
-    assert app.text_input(key="pw:custom").value == "Politeness"
-    assert app.slider(key="pw:w:Politeness").value == 3.0
+    assert app.multiselect(key="pw:criteria").value == ["Safety", "Politeness"]
+    assert app.text_area(key="pw:description:Politeness").value == "No insults."
+    assert app.number_input(key="pw:weight:Politeness").value == 3.0
     assert [s.value for s in app.subheader] == verdict
 
 
 @pytest.mark.parametrize(
     ("page", "edited", "after"),
     [
-        ("playground", [{"id": "one", "output": "First."}, {"id": None, "output": "Second."}], 2),
+        (
+            "playground",
+            [
+                {"id": "one", "output": "First.", "model": "qwen3-32b"},
+                {"id": None, "output": "Second.", "model": None},
+            ],
+            2,
+        ),
         ("rag", [{"passage": "Only passage."}], 1),
         ("rag", [], 1),  # every row deleted: a blank row keeps the table's columns
     ],
@@ -774,3 +1081,36 @@ def test_dashboard_charts_import_pandas_before_plotly():
         "assert m is not None and hasattr(m, 'Series'), 'pandas not loaded by dashboard.charts'"
     )
     subprocess.run([sys.executable, "-c", code], check=True, cwd=ROOT)
+
+
+@pytest.mark.parametrize("stored", [False, True])
+def test_the_app_says_what_is_stored_of_the_judged_texts(request, monkeypatch, stored):
+    monkeypatch.setenv("JUDGE_STORE_INPUTS", str(stored))
+    at = request.getfixturevalue("app")
+    for page in ("settings", "about"):
+        _open(at, page)
+        text = " ".join(m.value for m in at.markdown)
+        assert ("The judged texts are stored with each run" in text) is stored
+        assert ("stored only as hashes" in text) is not stored
+
+
+def test_long_names_leave_room_for_the_bars():
+    names = ["A criterion whose name is a whole sentence, as people do write them", "Short"]
+    figure = charts.ranked_bars(names, [0.5, 0.6], theme=charts.LIGHT, x_title="x")
+    assert figure.layout.margin.l < 300
+    axis = figure.layout.yaxis
+    assert list(axis.ticktext) == ["A criterion whose name is a who…", "Short"]
+    assert list(axis.tickvals) == list(figure.data[0].y)  # hovering still gives the full name
+
+
+def test_a_run_that_somebody_deleted_can_be_deleted(app, tmp_path):
+    from dashboard.runs import delete_runs
+
+    for _ in range(2):
+        _open(app, "benchmarks")
+        app.button(key="bm:run").click().run()
+    runs = _runs()
+    with ExperimentStore("experiments.db") as store:
+        store.delete_run(runs[0].id)
+    delete_runs(runs)
+    assert _runs() == []

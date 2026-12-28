@@ -22,8 +22,10 @@ ROOT = Path(__file__).resolve().parent
 reload_if_stale(ROOT)  # before anything below imports the package
 
 from dashboard.inputs import keep_inputs  # noqa: E402
-from dashboard.layout import render_readable_accents, render_sidebar, render_sidebar_status  # noqa: E402
-from dashboard.session import package_version_mismatch  # noqa: E402
+from dashboard.layout import render_accessible_styles, render_sidebar_status  # noqa: E402
+from dashboard.session import keep_judge_choices, package_version_mismatch  # noqa: E402
+from dashboard.text import plain  # noqa: E402
+from llm_judge.experiments import StoreUnavailableError  # noqa: E402
 
 st.set_page_config(page_title="LLM-as-Judge", page_icon=":material/balance:", layout="wide")
 
@@ -54,17 +56,31 @@ navigation = st.navigation(
         ],
         "Analyze": [
             st.Page(f"{VIEWS}/experiments.py", title="Experiments", icon=":material/history:"),
+            st.Page(f"{VIEWS}/compare.py", title="Compare runs", icon=":material/compare_arrows:"),
+            st.Page(f"{VIEWS}/review.py", title="Review", icon=":material/rate_review:"),
             st.Page(f"{VIEWS}/analytics.py", title="Analytics", icon=":material/insights:"),
             st.Page(f"{VIEWS}/reliability.py", title="Reliability", icon=":material/verified:"),
+            # Opened from a run in a table, so it has no link of its own.
+            st.Page(f"{VIEWS}/run.py", title="Run", visibility="hidden"),
         ],
         "App": [
+            st.Page(f"{VIEWS}/profiles.py", title="Judge profiles", icon=":material/tune:"),
             st.Page(f"{VIEWS}/settings.py", title="Settings", icon=":material/settings:"),
             st.Page(f"{VIEWS}/about.py", title="About", icon=":material/info:"),
         ],
-    }
+    },
+    expanded=True,  # else a note below the navigation can fold its last pages away
 )
 keep_inputs(navigation.url_path)
-render_readable_accents()
-render_sidebar()
-navigation.run()
+keep_judge_choices()
+render_accessible_styles()
+try:
+    navigation.run()
+except StoreUnavailableError as exc:
+    st.error(
+        f"{plain(exc)} Recorded runs can't be shown or saved until it is back. The Playground, "
+        "RAG and agent pages still work.",
+        icon=":material/cloud_off:",
+    )
+    st.button("Try again", icon=":material/refresh:")
 render_sidebar_status()  # after the page, so quota counts are current

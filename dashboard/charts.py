@@ -79,6 +79,8 @@ DARK = Theme(
 )
 
 _ROW_PX = 34  # with bargap 0.35 this keeps single bars near 22px thick
+#: Longer names of criteria, candidates and rows are cut at the axis.
+_LABEL_CHARS = 32
 # The dashboard serves Public Sans itself (see .streamlit/config.toml), so charts
 # use the same face as the text around them.
 _FONT = "Public Sans, system-ui, sans-serif"
@@ -111,7 +113,7 @@ def _layout(
         # Reserve room for the longest category label: Plotly's automargin underestimates
         # some fonts and clips the first characters otherwise.
         margin={
-            "l": 16 + 8 * max((len(str(x)) for x in labels), default=0),
+            "l": 16 + 8 * max((len(_short(x)) for x in labels), default=0),
             "r": 48,
             "t": 36 if legend else 8,
             "b": 40,
@@ -145,9 +147,19 @@ def _layout(
     fig.update_yaxes(**{**axis, "showgrid": False}, automargin=False, ticksuffix="  ")
 
 
-def _categorical_y(fig: go.Figure) -> None:
+def _short(label: object) -> str:
+    """A label that leaves room for the bars. The full one shows on hovering over its bar."""
+    text = str(label)
+    return text if len(text) <= _LABEL_CHARS else f"{text[: _LABEL_CHARS - 1].rstrip()}…"
+
+
+def _categorical_y(fig: go.Figure, labels: Sequence[str]) -> None:
     """Keep category order even for ids like "1", "2" (Plotly would make them numbers)."""
     fig.update_yaxes(type="category")
+    if any(_short(label) != label for label in labels):
+        fig.update_yaxes(
+            tickmode="array", tickvals=list(labels), ticktext=[_short(label) for label in labels]
+        )
 
 
 def criterion_comparison(
@@ -191,7 +203,7 @@ def criterion_comparison(
         legend=True,
         labels=names,
     )
-    _categorical_y(fig)
+    _categorical_y(fig, names)
     fig.update_layout(legend_traceorder="reversed")
     low, high = scale if scale is not None else (0.0, 1.0)
     fig.update_xaxes(range=[low, high + (high - low) * 0.08])
@@ -237,7 +249,7 @@ def ranked_bars(
         legend=False,
         labels=names,
     )
-    _categorical_y(fig)
+    _categorical_y(fig, names)
     low, high = value_range
     fig.update_xaxes(range=[low, high + (high - low) * 0.1])
     return fig
@@ -288,7 +300,7 @@ def delta_bars(
         legend=True,
         labels=[p[0] for p in pairs],
     )
-    _categorical_y(fig)
+    _categorical_y(fig, [p[0] for p in pairs])
     fig.update_yaxes(categoryorder="array", categoryarray=[p[0] for p in pairs])
     fig.add_vline(x=0, line_width=1, line_color=theme.text_secondary)
     return fig
@@ -318,6 +330,21 @@ def score_histogram(values: Sequence[float], *, theme: Theme, x_title: str) -> g
     return fig
 
 
+def _run_axis(fig: go.Figure, count: int) -> None:
+    """Runs along the x axis, by their number in the table. Hovering tells the name.
+
+    Names don't fit: the runs of one experiment often share everything but the last word.
+    """
+    fig.update_xaxes(
+        showgrid=False,
+        title_text="Run number, as in the table",
+        range=[0.5, count + 0.5],
+        dtick=max(1, math.ceil(count / 12)),
+        tick0=1,
+        tickformat="d",
+    )
+
+
 def trend_lines(
     x_labels: Sequence[str],
     series: Sequence[tuple[str, Sequence[float | None]]],
@@ -338,18 +365,19 @@ def trend_lines(
     for (name, values), color in zip(series, colors, strict=False):
         fig.add_trace(
             go.Scatter(
-                x=list(x_labels),
+                x=list(range(1, len(x_labels) + 1)),
                 y=list(values),
+                customdata=list(x_labels),
                 name=name,
                 mode="lines+markers",
                 line={"color": color, "width": 2},
                 marker={"color": color, "size": 8, "line": {"color": theme.hover_bg, "width": 2}},
                 connectgaps=False,
-                hovertemplate=f"{name}<br>%{{x}}: %{{y:.3f}}<extra></extra>",
+                hovertemplate=f"{name}<br>%{{customdata}}: %{{y:.3f}}<extra></extra>",
             )
         )
     _layout(fig, theme, height=280, legend=len(series) > 1)
-    fig.update_xaxes(type="category", showgrid=False, title_text="")
+    _run_axis(fig, len(x_labels))
     low, high = value_range
     fig.update_yaxes(
         range=[low, high],
@@ -362,13 +390,95 @@ def trend_lines(
     return fig
 
 
+def interval_trend(
+    x_labels: Sequence[str],
+    points: Sequence[tuple[float, float, float]],
+    *,
+    theme: Theme,
+    name: str,
+    y_title: str,
+    number: str,
+    reference: tuple[str, Sequence[float]] | None = None,
+    value_range: tuple[float, float] | None = None,
+) -> go.Figure:
+    """One figure per run with a bar from its low to its high end: ``(value, low, high)``.
+
+    The marks are the judge's own, so they wear its ink. ``reference`` is what each value
+    should be read against, as a short neutral line. ``number`` is a d3 format such as ".0%".
+    """
+    x = list(range(1, len(x_labels) + 1))
+    fig = go.Figure()
+    if reference is not None:
+        label, values = reference
+        fig.add_trace(
+            go.Scatter(
+                x=x,
+                y=list(values),
+                name=label,
+                mode="markers",
+                marker={
+                    "symbol": "line-ew",
+                    "size": 26,
+                    "line": {"color": theme.neutral, "width": 2},
+                },
+                customdata=list(x_labels),
+                hovertemplate=f"{label}<br>%{{customdata}}: %{{y:{number}}}<extra></extra>",
+            )
+        )
+    fig.add_trace(
+        go.Scatter(
+            x=x,
+            y=[value for value, _, _ in points],
+            name=name,
+            mode="markers",
+            cliponaxis=False,
+            marker={
+                "symbol": "diamond",
+                "size": 11,
+                "color": theme.ruling,
+                "line": {"color": theme.hover_bg, "width": 2},
+            },
+            error_y={
+                "type": "data",
+                "symmetric": False,
+                "array": [high - value for value, _, high in points],
+                "arrayminus": [value - low for value, low, _ in points],
+                "color": theme.ruling,
+                "thickness": 2,
+                "width": 0,
+            },
+            customdata=[
+                [label, low, high] for label, (_, low, high) in zip(x_labels, points, strict=True)
+            ],
+            hovertemplate=(
+                f"{name}<br>%{{customdata[0]}}: %{{y:{number}}} (%{{customdata[1]:{number}}} to "
+                f"%{{customdata[2]:{number}}})<extra></extra>"
+            ),
+        )
+    )
+    _layout(fig, theme, height=280, legend=reference is not None)
+    _run_axis(fig, len(x_labels))
+    fig.update_yaxes(
+        showgrid=True,
+        title_text=y_title,
+        tickformat=number,
+        ticksuffix="",
+        automargin=True,
+        range=value_range or [0, 1.1 * max((high for _, _, high in points), default=1) or 1],
+    )
+    fig.update_layout(margin={"l": 56})
+    if reference is not None:
+        fig.update_layout(legend={"entrywidth": 220})
+    return fig
+
+
 def margin_histogram(
     values: Sequence[float], *, theme: Theme, x_title: str, tie_margin: float = 0.05
 ) -> go.Figure:
     """Distribution of pairwise score margins (A minus B, from -1 to 1) in 0.1 bins.
 
-    The margin is a polarity, so bins are colored by side: Output B's color
-    where B scored higher, Output A's where A did, neutral around zero.
+    The margin is a polarity, so bins are colored by side: Output A's color where A scored
+    higher, on the left as everywhere else, Output B's where B did, neutral around zero.
     """
     edges = [round(-1 + 0.1 * i, 1) for i in range(21)]
     counts = [0] * 20
@@ -389,7 +499,12 @@ def margin_histogram(
             y=counts,
             width=0.092,
             marker={"color": [color(c) for c in centers]},
-            customdata=[f"{lo:+.1f} to {lo + 0.1:+.1f}" for lo in edges[:-1]],
+            customdata=[
+                f"A ahead by {lo:.1f} to {lo + 0.1:.1f}"
+                if lo >= 0
+                else f"B ahead by {abs(lo + 0.1):.1f} to {-lo:.1f}"
+                for lo in edges[:-1]
+            ],
             hovertemplate="%{customdata}: %{y} row(s)<extra></extra>",
         )
     )
@@ -415,7 +530,9 @@ def margin_histogram(
         )
         fig.update_layout(margin={"t": 28})
     step = max(1, math.ceil(max(counts, default=1) / 4))
-    fig.update_xaxes(range=[-1, 1], tickvals=[-1, -0.5, 0, 0.5, 1], tickformat="+.1f")
+    fig.update_xaxes(
+        range=[1, -1], tickvals=[1, 0.5, 0, -0.5, -1], ticktext=["1", "0.5", "0", "0.5", "1"]
+    )
     fig.update_yaxes(
         title_text="Rows", showgrid=True, dtick=step, tickformat="d", ticksuffix="", automargin=True
     )
@@ -438,6 +555,13 @@ def _signed(value: float) -> str:
     return f"{value:+.3f}".rstrip("0").rstrip(".")
 
 
+def lead(margin: float) -> str:
+    """Who leads a margin of A over B, and by how much: "A by 0.20"."""
+    if abs(margin) < 0.005:
+        return "0.00 apart"
+    return f"{'A' if margin > 0 else 'B'} by {abs(margin):.2f}"
+
+
 def ruling_line(
     value: float,
     *,
@@ -450,6 +574,7 @@ def ruling_line(
     value_label: str,
     interval: tuple[float, float] | None = None,
     marks: Sequence[tuple[str, float]] = (),
+    a_minus_b: bool = False,
 ) -> go.Figure:
     """One verdict on a number line, against the band in which no verdict is given.
 
@@ -460,9 +585,18 @@ def ruling_line(
     margin in each order when position bias is mitigated). The axis runs from
     ``-extent`` to ``+extent``; anything beyond it is drawn at the edge, and
     ``value_label`` still carries the exact value.
+
+    With ``a_minus_b``, the values are margins of output A over output B, and the line is
+    mirrored: A stands on the left, as it does everywhere else, and the ticks count the
+    distance from zero to either side.
     """
     if extent <= 0:
         raise ValueError("extent must be positive")
+    mark_labels = [f"{name}: {lead(x) if a_minus_b else f'{x:+.3f}'}" for name, x in marks]
+    if a_minus_b:
+        value = -value
+        interval = (-interval[1], -interval[0]) if interval is not None else None
+        marks = [(name, -x) for name, x in marks]
 
     def clamp(x: float) -> float:
         return max(-extent, min(extent, x))
@@ -518,7 +652,7 @@ def ruling_line(
         showlegend=False,
     )
     # Drawn over the verdict, so a mark that coincides with it still shows as a ring.
-    for name, x in marks:
+    for (_, x), mark_label in zip(marks, mark_labels, strict=True):
         fig.add_scatter(
             x=[clamp(x)],
             y=[0],
@@ -529,7 +663,7 @@ def ruling_line(
                 "color": theme.ruling,
                 "line": {"width": 2},
             },
-            hovertemplate=f"{name}: {x:+.3f}<extra></extra>",
+            hovertemplate=f"{mark_label}<extra></extra>",
             showlegend=False,
         )
     label = {"font": {"color": theme.text_secondary, "size": 13}, "showarrow": False}
@@ -561,7 +695,7 @@ def ruling_line(
     fig.update_xaxes(
         range=[-extent * 1.03, extent * 1.03],
         tickvals=ticks,
-        ticktext=[_signed(t) for t in ticks],
+        ticktext=[f"{abs(t):g}" if a_minus_b else _signed(t) for t in ticks],
         tickfont={"color": theme.text_secondary},
         showgrid=False,
         zeroline=False,

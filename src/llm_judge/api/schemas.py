@@ -9,7 +9,10 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from ..agents import AgentTrace
 from ..datasets import DatasetKind, DatasetSummary
 from ..experiments import Experiment, RunInfo
+from ..jobs import JobInfo as JobInfo
+from ..jobs import JobStatus as JobStatus
 from ..models import Criterion, JudgeResult, PointwiseResult
+from ..observe import Activity
 
 
 class _Strict(BaseModel):
@@ -24,6 +27,12 @@ class CriterionInput(_Strict):
     scale_min: int = Field(default=1, ge=0)
     scale_max: int = Field(default=10, le=100)
     weight: float = Field(default=1.0, gt=0, le=100)
+    levels: dict[int, str] = Field(
+        default_factory=dict,
+        max_length=11,
+        description="What scores mean, by score. A few are enough.",
+        examples=[{"1": "Wrong or off topic", "5": "Right but incomplete", "10": "Complete"}],
+    )
 
 
 CriterionName = Annotated[str, StringConstraints(min_length=1, max_length=120)]
@@ -159,24 +168,6 @@ class BatchResponse(BaseModel):
     stop_reason: str | None = None
 
 
-JobStatus = Literal["queued", "running", "completed", "failed", "cancelled"]
-
-
-class JobInfo(BaseModel):
-    id: str
-    status: JobStatus
-    kind: DatasetKind
-    total: int
-    done: int
-    created_at: str
-    started_at: str | None = None
-    finished_at: str | None = None
-    error: str | None = None
-    experiment: str | None = None
-    run_id: str | None = None
-    summary: DatasetSummary | None = None
-
-
 class RowsPage(BaseModel):
     offset: int
     limit: int
@@ -219,6 +210,10 @@ class StatusOut(BaseModel):
     provider_health: ProviderHealthOut
     auth_required: bool
     limits: dict[str, int]
+    #: Since the server started. None when no judge can be built.
+    activity: Activity | None = None
+    #: How many of the jobs that the server remembers are queued, running, completed and so on.
+    jobs: dict[JobStatus, int] = Field(default_factory=dict)
 
 
 class ExperimentDetail(BaseModel):

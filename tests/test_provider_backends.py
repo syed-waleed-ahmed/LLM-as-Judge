@@ -11,7 +11,7 @@ import pytest
 
 import llm_judge.providers.registry as registry
 from llm_judge.config import Settings
-from llm_judge.exceptions import ConfigurationError, ProviderError
+from llm_judge.exceptions import ConfigurationError, ProviderError, ReplyCutOffError
 from llm_judge.judge import Judge
 from llm_judge.models import Criterion, Winner
 from llm_judge.providers import (
@@ -26,6 +26,8 @@ from llm_judge.providers import (
     register_provider,
 )
 from llm_judge.providers.mock_provider import MOCK_NOTICE
+
+from .conftest import make_pointwise_payload
 
 MESSAGES = [{"role": "user", "content": "hi"}]
 
@@ -228,8 +230,8 @@ def test_openai_compatible_requires_url_and_model():
 # --- Ollama provider ---------------------------------------------------------------
 
 
-def _ollama(handler, model: str = "llama3.2") -> OllamaProvider:
-    return OllamaProvider(model, transport=httpx.MockTransport(handler))
+def _ollama(handler, model: str = "llama3.2", **kwargs) -> OllamaProvider:
+    return OllamaProvider(model, transport=httpx.MockTransport(handler), **kwargs)
 
 
 def test_ollama_sends_a_native_json_request():
@@ -250,6 +252,152 @@ def test_ollama_sends_a_native_json_request():
     assert seen["body"]["stream"] is False
     assert seen["body"]["options"] == {"temperature": 0.0}
     assert provider.usage.snapshot() == {"requests": 1, "prompt_tokens": 30, "completion_tokens": 9}
+
+
+def test_ollama_must_not_drop_text_to_make_a_prompt_fit():
+    bodies = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json={"message": {"content": "{}"}, "prompt_eval_count": 30})
+
+    _ollama(handler).complete_json(MESSAGES)
+    _ollama(handler, num_ctx=16384).complete_json(MESSAGES)
+    assert [(b["truncate"], b["shift"]) for b in bodies] == [(False, False)] * 2
+    assert "num_ctx" not in bodies[0]["options"]  # the server knows this machine's memory
+    assert bodies[1]["options"]["num_ctx"] == 16384
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        httpx.Response(
+            400,
+            json={
+                "error": "the prompt is longer than the context length currently available to "
+                "the model; shorten the prompt, adjust the context length in settings, or use a "
+                "model with a longer context length"
+            },
+        ),
+        # A server that doesn't know "truncate" fills the window with what is left.
+        httpx.Response(
+            200, json={"message": {"content": "{}"}, "prompt_eval_count": 8192, "eval_count": 5}
+        ),
+    ],
+    ids=["refused", "cut by an older server"],
+)
+def test_ollama_explains_a_prompt_that_does_not_fit(reply):
+    with pytest.raises(ProviderError, match="JUDGE_OLLAMA_NUM_CTX") as exc:
+        _ollama(lambda _: reply, num_ctx=8192).complete_json(MESSAGES)
+    assert "8,192-token context window of 'llama3.2'" in str(exc.value)
+    assert exc.value.retryable is False
+
+
+# --- replies cut off at a length limit ------------------------------------------------
+
+CUT_OFF = '{"criteria": [{"criterion": "Helpf'
+
+
+def _groq(create) -> GroqProvider:
+    provider = GroqProvider(api_key="k", model="m")
+    provider._client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+    )
+    return provider
+
+
+def _provider_replying(kind: str, content: str | None, reason: str):
+    """A provider whose server reports ``reason`` as the end of its reply."""
+    if kind == "ollama":
+        body = {"message": {"content": content}, "done_reason": reason}
+        return _ollama(lambda _: httpx.Response(200, json=body))
+    if kind == "openai_compatible":
+        choice = {"message": {"content": content}, "finish_reason": reason}
+        return _openai(lambda _: httpx.Response(200, json={"choices": [choice]}))
+    message = SimpleNamespace(content=content)
+    reply = SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason=reason)])
+    return _groq(lambda **_: reply)
+
+
+@pytest.mark.parametrize("kind", ["groq", "ollama", "openai_compatible"])
+def test_a_reply_cut_off_at_the_length_limit_is_named(kind):
+    for content in (CUT_OFF, ""):  # a reasoning model can use the whole limit on thinking
+        with pytest.raises(ReplyCutOffError, match="length limit") as exc:
+            _provider_replying(kind, content, "length").complete_json(MESSAGES)
+        assert exc.value.raw_response == (content or None)
+    # JSON that is whole at the limit is as good as any other, and so is a normal end.
+    assert _provider_replying(kind, '{"ok": 1}', "length").complete_json(MESSAGES) == '{"ok": 1}'
+    assert _provider_replying(kind, CUT_OFF, "stop").complete_json(MESSAGES) == CUT_OFF
+
+
+def test_groq_json_mode_reports_a_cut_off_reply_as_an_error():
+    class JSONValidateFailed(Exception):
+        status_code = 400
+        body = {
+            "error": {
+                "code": "json_validate_failed",
+                "failed_generation": "max completion tokens reached before generating a valid "
+                "document",
+            }
+        }
+
+    def create(**_):
+        raise JSONValidateFailed("Error code: 400 - json_validate_failed")
+
+    with pytest.raises(ReplyCutOffError) as exc:
+        _groq(create).complete_json(MESSAGES)
+    assert exc.value.raw_response is None  # that text is Groq's, not the judge's
+
+
+def test_groq_reports_a_reply_that_ended_while_the_model_was_reasoning():
+    """What Groq really sent when gpt-oss-120b used its whole limit on reasoning: unlike a cut
+    in the answer, the reason is nowhere. The judge was asked to mend JSON it never wrote."""
+
+    class JSONValidateFailed(Exception):
+        status_code = 400
+        body = {
+            "error": {
+                "message": "Failed to validate JSON. Please adjust your prompt. See "
+                "'failed_generation' for more details.",
+                "type": "invalid_request_error",
+                "code": "json_validate_failed",
+                "failed_generation": "",
+            }
+        }
+
+    asked = []
+
+    def create(**request):
+        asked.append(request)
+        raise JSONValidateFailed("Error code: 400 - json_validate_failed")
+
+    judge = Judge(_groq(create), _settings())
+    with pytest.raises(ReplyCutOffError, match="JUDGE_REASONING_EFFORT=low") as exc:
+        judge.evaluate_pointwise("t", "o")
+    assert exc.value.raw_response is None
+    first, second = asked
+    assert "one short sentence" in second["messages"][-1]["content"]
+    assert second["response_format"] == first["response_format"]  # the schema wasn't to blame
+
+
+def test_a_cut_off_reply_is_asked_for_again_with_shorter_texts():
+    seen: list[list[dict[str, str]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content)["messages"])
+        whole = json.dumps(make_pointwise_payload(("Helpfulness", 7)))
+        body = {"message": {"content": whole}, "done_reason": "stop"}
+        if len(seen) == 1:
+            body = {"message": {"content": CUT_OFF}, "done_reason": "length"}
+        return httpx.Response(200, json=body)
+
+    result = Judge(_ollama(handler), _settings()).evaluate_pointwise("t", "o")
+    assert result.criteria[0].score == 7
+    first, second = seen
+    # Same roles and no echo of the reply, which would leave less room for the next one.
+    assert [m["role"] for m in second] == [m["role"] for m in first]
+    added = second[-1]["content"].removeprefix(first[-1]["content"])
+    assert "one short sentence" in added and CUT_OFF not in added
 
 
 def test_ollama_explains_a_missing_model():

@@ -88,6 +88,23 @@ llm-judge validate --input .llm_judge/mtbench/labelled.jsonl \
 python scripts/mtbench_study.py publish .llm_judge/mtbench --verdicts verdicts.csv
 ```
 
+### Scores or explanations first
+
+The judge writes its scores before its explanations. Some work recommends the
+opposite, so that the score can build on the reasoning, and
+[other work](https://arxiv.org/abs/2503.03064) finds that reasoning first often
+makes scores worse. The script can measure it on the pairs above, with one call
+per pair and way:
+
+```bash
+python scripts/mtbench_study.py order .llm_judge/mtbench --pairs 50 --max-calls 100
+```
+
+**This hasn't been run yet.** 50 pairs use up a day of Groq's free plan and give
+an interval of about 5 to 8 points to either side, so they can only show a large
+effect. With 200 pairs it is 3 to 4 points. The default changes only if the
+interval excludes zero.
+
 ## Framework performance
 
 Measured on 2026-12-23 with `scripts/perf_baseline.py` (llm-judge 2.5.2 plus the

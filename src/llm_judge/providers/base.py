@@ -2,16 +2,25 @@
 
 from __future__ import annotations
 
+import json
+import logging
 import re
 import threading
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from typing import Protocol, TypedDict, runtime_checkable
+from typing import Any, Protocol, TypedDict, runtime_checkable
+
+from ..exceptions import ProviderError, ReplyCutOffError, ResponseParsingError
+
+logger = logging.getLogger(__name__)
 
 #: HTTP status codes that indicate a transient, retryable server-side condition.
 RETRYABLE_STATUS = frozenset({408, 409, 425, 429, 500, 502, 503, 504})
+
+#: HTTP status codes of a server that can't use something in the request.
+_REFUSED_STATUS = frozenset({400, 422})
 
 
 class ChatMessage(TypedDict):
@@ -38,6 +47,9 @@ class LLMProvider(Protocol):
 
     Implementations must be safe to call from several threads at once, because
     batch, ranking and parallel bias runs share one provider instance.
+
+    A backend that can report tokens should derive from :class:`RequestProvider`
+    instead, which gives results their token usage.
     """
 
     #: Human-readable identifier for the active model, used in result metadata.
@@ -61,6 +73,172 @@ def provider_name(provider: LLMProvider) -> str:
 def judge_identity(provider: LLMProvider) -> dict[str, str]:
     """The ``judge`` entry in the metadata of every result."""
     return {"provider": provider_name(provider), "model": provider.model}
+
+
+@dataclass(frozen=True)
+class JudgeRequest:
+    """One call to a judge model.
+
+    ``schema`` is the JSON Schema of the reply. A provider passes it on if its server takes
+    one. The caller checks the reply either way. ``seed`` asks the server for the same sample
+    each time, which servers do as well as they can.
+    """
+
+    messages: list[ChatMessage]
+    schema: dict[str, Any] | None = None
+    seed: int | None = None
+
+
+@dataclass(frozen=True)
+class JudgeReply:
+    """What a judge model answered, and what its server said about the call.
+
+    ``provider`` and ``model`` name the judge that really answered, which is a fallback when
+    the configured one failed. Everything the server doesn't report is None.
+    """
+
+    text: str
+    provider: str
+    model: str
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    finish_reason: str | None = None
+    #: The server's own id for its model build and settings, such as Groq's system_fingerprint.
+    fingerprint: str | None = None
+
+
+class RequestProvider:
+    """Base class of providers that take a :class:`JudgeRequest` and return a full reply.
+
+    Subclasses implement :meth:`complete_request`. :meth:`complete_json`, the plain interface
+    of :class:`LLMProvider`, comes with it; a subclass that overrides it is called through it.
+    """
+
+    model: str
+
+    def complete_request(self, request: JudgeRequest) -> JudgeReply:
+        """Call the judge once and return its reply, or raise as :class:`LLMProvider` says."""
+        raise NotImplementedError
+
+    def complete_json(self, messages: list[ChatMessage]) -> str:
+        return self.complete_request(JudgeRequest(messages)).text
+
+
+class SchemaProvider(RequestProvider):
+    """A provider whose server may hold the reply to a JSON Schema.
+
+    Which servers and models can is not something they announce, so the first refusal settles
+    it: the call is made again in the server's plain JSON mode, and if that works, so are all
+    later ones. ``strict_json=False`` never sends a schema.
+    """
+
+    def __init__(self, *, strict_json: bool) -> None:
+        self._strict_json = strict_json
+
+    def _send(self, request: JudgeRequest) -> JudgeReply:
+        """Make one call, with the reply held to the schema, or in JSON mode without one."""
+        raise NotImplementedError
+
+    def complete_request(self, request: JudgeRequest) -> JudgeReply:
+        plain = replace(request, schema=None)
+        if request.schema is None or not self._strict_json:
+            return self._send(plain)
+        try:
+            return self._send(request)
+        except ProviderError as exc:
+            if exc.status not in _REFUSED_STATUS:
+                raise
+            refusal = exc
+        try:
+            reply = self._send(plain)
+        except ResponseParsingError:  # an answer, although not a good one
+            self._strict_json = False
+            raise
+        except ProviderError as exc:
+            if exc.status not in _REFUSED_STATUS:
+                raise
+            # The schema wasn't what the server minded, so its first answer says more. The second
+            # may only say that it has no JSON mode.
+            raise ProviderError(
+                f"{refusal} (Without a schema: {exc})", status=refusal.status
+            ) from exc
+        self._strict_json = False
+        logger.info("%s takes no reply schema; using JSON mode. (%s)", self.model, refusal)
+        return reply
+
+
+def response_format(schema: dict[str, Any] | None) -> dict[str, Any]:
+    """The ``response_format`` of an OpenAI-style request."""
+    if schema is None:
+        return {"type": "json_object"}
+    return {
+        "type": "json_schema",
+        "json_schema": {"name": "judgment", "strict": True, "schema": schema},
+    }
+
+
+def complete(provider: LLMProvider, request: JudgeRequest) -> JudgeReply:
+    """Call any provider: with the whole request if it takes one, else with its messages."""
+    plain = provider.complete_json
+    if (
+        isinstance(provider, RequestProvider)
+        and getattr(plain, "__func__", None) is RequestProvider.complete_json
+    ):
+        return provider.complete_request(request)
+    return JudgeReply(plain(request.messages), provider_name(provider), provider.model)
+
+
+def endpoint(provider: LLMProvider) -> str | None:
+    """The server a provider calls (its ``base_url``), if it says so.
+
+    A model name can mean different models on two servers, so the endpoint is part of what
+    identifies a judge.
+    """
+    url = getattr(provider, "base_url", None)
+    return url if isinstance(url, str) else None
+
+
+def read_reply(
+    provider: LLMProvider,
+    content: object,
+    *,
+    server: str,
+    prompt_tokens: object = None,
+    completion_tokens: object = None,
+    finish_reason: object = None,
+    fingerprint: object = None,
+    hint: str = "",
+) -> JudgeReply:
+    """Turn what a server sent into a :class:`JudgeReply`, and check that it is whole.
+
+    An empty reply is an error worth retrying. A reply that ended at a length limit
+    (``finish_reason`` "length") before its JSON was complete raises
+    :class:`ReplyCutOffError`; ``hint`` says what the user can change on this provider.
+    ``server`` names it in the errors.
+    """
+    text = content.strip() if isinstance(content, str) else ""
+    reply = JudgeReply(
+        text=text,
+        provider=provider_name(provider),
+        model=provider.model,
+        prompt_tokens=prompt_tokens if isinstance(prompt_tokens, int) else None,
+        completion_tokens=completion_tokens if isinstance(completion_tokens, int) else None,
+        finish_reason=finish_reason if isinstance(finish_reason, str) else None,
+        fingerprint=fingerprint if isinstance(fingerprint, str) else None,
+    )
+    if reply.finish_reason == "length":
+        try:
+            json.loads(text)
+        except ValueError:
+            raise ReplyCutOffError(
+                "The judge's reply reached the model's length limit before its JSON was "
+                "complete. " + (hint or "Shorten the texts or judge fewer criteria at once."),
+                raw_response=text or None,
+                reply=reply,
+            ) from None
+    if not text:
+        raise ProviderError(f"{server} returned an empty response.", retryable=True)
+    return reply
 
 
 @dataclass(frozen=True)
@@ -101,6 +279,18 @@ class UsageTracker:
                 "prompt_tokens": self._prompt_tokens,
                 "completion_tokens": self._completion_tokens,
             }
+
+
+def check_health(provider: LLMProvider) -> ProviderHealth | None:
+    """A provider's own health check, which never raises here; None if it has none."""
+    check = getattr(provider, "health", None)
+    if check is None:
+        return None
+    try:
+        health: ProviderHealth = check()
+    except Exception as exc:  # a failing check is an answer
+        return ProviderHealth(False, provider_name(provider), provider.model, str(exc))
+    return health
 
 
 _TRY_AGAIN = re.compile(

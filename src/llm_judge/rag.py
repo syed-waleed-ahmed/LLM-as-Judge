@@ -27,13 +27,14 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, Field, field_validator
 from pydantic import ValidationError as PydanticValidationError
 
+from .calls import track_calls
 from .diagnostics import injection_warnings
-from .exceptions import ResponseParsingError, ValidationError
+from .exceptions import ResponseParsingError, ValidationError, describe_problems
 from .models import RESULT_SCHEMA_VERSION, EvaluationWarning, JudgeText
 from .parsing import extract_json_object
 from .prompts import PROMPT_VERSION, new_boundary
-from .providers.base import ChatMessage, judge_identity
-from .providers.fallback import fallback_warnings, track_fallbacks
+from .providers.base import ChatMessage, judge_identity, shorten
+from .reply_schemas import rag_schema
 
 if TYPE_CHECKING:
     from .judge import Judge
@@ -182,7 +183,8 @@ def parse_rag_reply(raw: str, n_contexts: int) -> _RawRag:
         parsed = _RawRag.model_validate(extract_json_object(raw, expect="contexts"))
     except PydanticValidationError as exc:
         raise ResponseParsingError(
-            f"Judge response did not match the expected schema: {exc}", raw_response=raw
+            f"Judge response did not match the expected schema: {describe_problems(exc)}",
+            raw_response=raw,
         ) from exc
     ids = [c.context_id for c in parsed.contexts]
     if sorted(ids) != list(range(1, n_contexts + 1)):
@@ -235,10 +237,14 @@ def run_rag(
         },
     ]
     started = time.perf_counter()
-    with track_fallbacks() as fallbacks:
-        raw = judge.complete_and_parse(messages, lambda text: parse_rag_reply(text, len(ctx)))
+    with track_calls() as calls:
+        raw = judge.complete_and_parse(
+            messages,
+            lambda text: parse_rag_reply(text, len(ctx)),
+            schema=rag_schema(with_reference=reference is not None),
+        )
     latency = round(time.perf_counter() - started, 3)
-    warnings.extend(fallback_warnings(fallbacks))
+    warnings.extend(calls.warnings())
 
     metadata: dict[str, object] = {
         "judge": judge_identity(judge.provider),
@@ -246,8 +252,7 @@ def run_rag(
         "contexts": len(ctx),
         "latency_seconds": latency,
     }
-    if fallbacks:
-        metadata["fallback"] = [event.as_dict() for event in fallbacks]
+    metadata.update(calls.metadata(judge.settings))
     return _result(raw, warnings, metadata, with_reference=reference is not None)
 
 
@@ -285,6 +290,21 @@ def _result(
                 message=(
                     f"{len(unsupported)} of {len(raw.claims)} claim(s) are not "
                     "supported by the retrieved contexts (possible hallucination)."
+                ),
+            )
+        )
+    uncited = [c.claim for c in raw.claims if c.supported and not c.context_ids]
+    if uncited:
+        listed = "; ".join(f"'{shorten(claim, 80)}'" for claim in uncited[:3])
+        warnings.append(
+            EvaluationWarning(
+                code="claim_without_evidence",
+                candidate="answer",
+                message=(
+                    f"The judge called {len(uncited)} of {len(raw.claims)} claim(s) supported "
+                    f"without naming a passage that supports them ({listed}"
+                    f"{', ...' if len(uncited) > 3 else ''}). They count as supported in "
+                    "faithfulness; check them against the contexts."
                 ),
             )
         )

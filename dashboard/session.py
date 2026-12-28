@@ -14,26 +14,31 @@ the offline mock. Every result says which one produced it.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 from pathlib import Path
+from typing import Any
 
 import streamlit as st
 
 from llm_judge import Judge, __version__
 from llm_judge.config import Settings
 from llm_judge.experiments import ExperimentStore
+from llm_judge.logging_config import configure_logging
 from llm_judge.providers import (
     CallBudget,
-    LLMProvider,
     MockProvider,
     QuotaProvider,
     build_provider,
     configuration_status,
 )
+from llm_judge.providers.registry import MODEL_SETTINGS
 
 #: Judging settings a visitor may change for their own session (Settings page).
 SESSION_SETTINGS = ("temperature", "tie_margin")
+#: The choices of judge that outlive the page they were made on.
+_JUDGE_CHOICES = ("judge_mode", "mitigate_bias", *(f"set:{name}" for name in SESSION_SETTINGS))
 #: Rows one dataset run evaluates at most, outside the public demo.
 _MAX_ROWS = 200
 _DEMO_MAX_CRITERIA = 8
@@ -70,7 +75,9 @@ def package_version_mismatch(root: Path) -> tuple[str, str] | None:
 def app_settings() -> Settings:
     """The server-wide settings, from the environment or Streamlit secrets."""
     _secrets_to_env()
-    return Settings()
+    settings = Settings()
+    configure_logging(settings.log_level, settings.log_format)
+    return settings
 
 
 def live_status(settings: Settings) -> tuple[bool, str]:
@@ -81,31 +88,52 @@ def live_status(settings: Settings) -> tuple[bool, str]:
 
 
 def judge_mode() -> str:
-    """``"live"`` or ``"mock"``, as chosen in the sidebar."""
+    """``"live"`` or ``"mock"``, as chosen at the top of an evaluation page."""
     return str(st.session_state.get("judge_mode", "mock"))
 
 
+def mitigates_bias() -> bool:
+    """Whether this session judges pairs in both orders."""
+    default = app_settings().mitigate_position_bias
+    return bool(st.session_state.get("mitigate_bias", default))
+
+
 def session_settings() -> Settings:
-    """The settings with this session's choices from the Settings page applied."""
+    """The settings with this session's choices applied: the Settings page's, and a profile's."""
     settings = app_settings()
-    overrides = {
-        name: st.session_state[f"set:{name}"]
+    state = st.session_state
+    overrides: dict[str, Any] = {
+        name: state[f"set:{name}"]
         for name in SESSION_SETTINGS
-        if st.session_state.get(f"set:{name}") is not None
+        if state.get(f"set:{name}") is not None
     }
+    if state.get("judge:provider"):
+        overrides["provider"] = state["judge:provider"]
+        if state.get("judge:model") and (field := MODEL_SETTINGS.get(state["judge:provider"])):
+            overrides[field] = state["judge:model"]
+        # A judge can't fall back to itself, and the registry refuses a setup that says so.
+        overrides["fallback_providers"] = ",".join(
+            name
+            for name in settings.fallback_providers.split(",")
+            if name.strip() != state["judge:provider"]
+        )
     return settings.model_copy(update=overrides) if overrides else settings
 
 
-def keep_session_settings() -> None:
-    """Keep the Settings page's choices while other pages are open.
+def keep_judge_choices() -> None:
+    """Start with a live judge if there is one, and keep the visitor's choices on every page.
 
     Streamlit drops a widget's value once its page isn't shown, so without this the choices
     would be gone by the time a visitor judges anything. Writing a value back keeps it.
     """
-    for name in SESSION_SETTINGS:
-        key = f"set:{name}"
-        if key in st.session_state:
-            st.session_state[key] = st.session_state[key]
+    state = st.session_state
+    options = ["live", "mock"] if live_status(session_settings())[0] else ["mock"]
+    if state.get("judge_mode") not in options:
+        state["judge_mode"] = options[0]
+    state.setdefault("mitigate_bias", app_settings().mitigate_position_bias)
+    for key in _JUDGE_CHOICES:
+        if key in state:
+            state[key] = state[key]
 
 
 def with_demo_caps(settings: Settings) -> Settings:
@@ -124,21 +152,44 @@ def with_demo_caps(settings: Settings) -> Settings:
     )
 
 
+def stored_texts_note() -> str:
+    """What a recorded run keeps of the texts that were judged."""
+    if app_settings().demo_mode:
+        return "In this demo, runs and the judged texts are kept in memory for your session only."
+    if app_settings().store_inputs:
+        return (
+            "The judged texts are stored with each run, because `JUDGE_STORE_INPUTS` is on. "
+            "Everyone who can read the database, or has a key for its API, can read them."
+        )
+    return (
+        "Raw task text, outputs and references are stored only as hashes, although judge "
+        "explanations can quote them."
+    )
+
+
+#: What is kept of a dataset run besides its record (see dashboard/background.py).
+UNRECORDED_NOTE = (
+    "The verdicts of a dataset run that is unfinished or not recorded are kept next to the "
+    "database for up to 30 days, so that the run can continue."
+)
+
+
 def row_limit() -> int:
     """The most rows that one dataset run evaluates."""
     settings = app_settings()
     return settings.demo_max_rows if settings.demo_mode else _MAX_ROWS
 
 
-@st.cache_resource(show_spinner=False)
-def _shared_provider(name: str, model: str, api_key: str, temperature: float) -> LLMProvider:
-    """One live client per (provider, model, API key, temperature) per process.
+@st.cache_resource(show_spinner=False, max_entries=32)
+def _shared_judge(live: bool, fingerprint: str, _settings: Settings) -> Judge:
+    """One judge per set of server settings and temperature, shared by every session.
 
-    ``model`` and ``api_key`` only make the cache entry change with them, so a
-    rotated key gets a new client. Streamlit derives the in-memory cache key
-    from the arguments itself; nothing here stores or logs the key.
+    Sharing it keeps one HTTP client, and lets every session wait out a pause that the
+    provider asked for. ``fingerprint`` is a hash of all settings, so any change to them (a
+    rotated key, another model or endpoint) gives a new judge; Streamlit ignores ``_settings``.
     """
-    return build_provider(app_settings().model_copy(update={"temperature": temperature}), name)
+    provider = build_provider(_settings) if live else MockProvider()
+    return Judge(provider=provider, settings=_settings)
 
 
 @st.cache_resource(show_spinner=False)
@@ -162,26 +213,39 @@ def demo_budgets(settings: Settings) -> tuple[CallBudget, CallBudget]:
 
 def current_judge(*, mitigate: bool | None = None, temperature: float | None = None) -> Judge:
     """The judge for this session, with demo safeguards applied when enabled."""
-    # Per-session choices from the Settings page; an explicit argument still wins.
-    settings = session_settings()
-    if temperature is not None:
-        settings = settings.model_copy(update={"temperature": temperature})
+    # This session's choices; an explicit argument still wins.
+    session = with_demo_caps(session_settings())
+    if temperature is None:
+        temperature = session.temperature
     if mitigate is None:
-        mitigate = bool(st.session_state.get("mitigate_bias", False))
-    provider: LLMProvider
-    if judge_mode() == "live":
-        provider = _shared_provider(
-            settings.provider,
-            settings.groq_model,
-            settings.groq_api_key or "",
-            settings.temperature,
-        )
-        if settings.demo_mode:
-            provider = QuotaProvider(provider, demo_budgets(settings))
-    else:
-        provider = MockProvider()
-    settings = with_demo_caps(settings).model_copy(update={"mitigate_position_bias": mitigate})
-    return Judge(provider=provider, settings=settings)
+        mitigate = mitigates_bias()
+    live = judge_mode() == "live"
+    # Everything a visitor can't change stays as the server has it. A demo session keeps its
+    # runs in memory only, next to the texts on its pages, so its runs hold the texts too.
+    own = {
+        name: getattr(session, name)
+        for name in ("provider", "fallback_providers", *MODEL_SETTINGS.values())
+    }
+    server = app_settings()
+    server = server.model_copy(
+        update={
+            **own,
+            "temperature": temperature,
+            "store_inputs": server.store_inputs or server.demo_mode,
+        }
+    )
+    fingerprint = hashlib.sha256(server.model_dump_json().encode()).hexdigest()
+    judge = _shared_judge(live, fingerprint, server).with_settings(
+        mitigate_position_bias=mitigate,
+        tie_margin=session.tie_margin,
+        max_input_chars=session.max_input_chars,
+        max_candidates=session.max_candidates,
+        max_criteria=session.max_criteria,
+        max_instructions_chars=session.max_instructions_chars,
+    )
+    if live and session.demo_mode:  # the copy is this session's own, so its budget is too
+        judge.provider = QuotaProvider(judge.provider, demo_budgets(session))
+    return judge
 
 
 def experiment_store() -> ExperimentStore:

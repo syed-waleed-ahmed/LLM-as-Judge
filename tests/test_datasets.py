@@ -32,6 +32,7 @@ from llm_judge.datasets import (
     write_outcomes,
 )
 from llm_judge.datasets.records import canonical_columns
+from llm_judge.datasets.runner import clear_checkpoint
 from llm_judge.datasets.samples import get_sample
 from llm_judge.datasets.validation import ensure_single_kind
 from llm_judge.exceptions import ProviderError
@@ -41,6 +42,8 @@ from llm_judge.providers import CallBudget, MockProvider, QuotaProvider
 from .conftest import (
     FakeProvider,
     FnProvider,
+    make_entry,
+    make_payload,
     make_pointwise_payload,
     pairwise_records,
     single_output,
@@ -454,6 +457,46 @@ def test_resume_refuses_a_different_judge_configuration(
     assert report.resumed == 2 and report.succeeded == 3
 
 
+def test_the_same_model_name_on_another_server_is_another_judge(
+    tmp_path, hermetic_settings, single_criterion_payload
+):
+    """Many local servers call whatever they serve "local"."""
+
+    def runner(url: str | None, **options) -> DatasetRunner:
+        provider = FakeProvider(single_criterion_payload, model="local")
+        if url:
+            provider.base_url = url
+        return DatasetRunner(Judge(provider, hermetic_settings), **options)
+
+    rows = pairwise_records(3)
+    first, second = runner("http://a/v1"), runner("http://b/v1")
+    assert first.fingerprint(rows) != second.fingerprint(rows)
+    checkpoint = tmp_path / "run.jsonl"
+    runner("http://a/v1", checkpoint=checkpoint).run(rows[:2])
+    with pytest.raises(DatasetError, match="provider, server, model"):
+        runner("http://b/v1", checkpoint=checkpoint, resume=True).run(rows)
+    assert runner("http://a/v1", checkpoint=checkpoint, resume=True).run(rows).resumed == 2
+
+    # A checkpoint from before the server was noted can still be resumed.
+    older = tmp_path / "older.jsonl"
+    runner(None, checkpoint=older).run(rows[:2])
+    assert runner("http://a/v1", checkpoint=older, resume=True).run(rows).resumed == 2
+
+
+@pytest.mark.parametrize("scale", [None, (0, 1)])
+def test_a_cell_that_pandas_left_empty_is_empty(scale):
+    empty = float("nan")
+    rows = [
+        {"task_description": "t", "output": "a", "model": "m", "human_score": 0.8},
+        {"task_description": "t", "output": "b", "model": empty, "human_score": empty},
+    ]
+    records, report = load_dataset(rows, human_scale=scale)
+    assert [(r.model, r.human_score) for r in records] == [("m", "0.8"), (None, None)]
+    assert not report.issues
+    _, report = load_dataset([{"task_description": "t", "output": empty}], kind="pointwise")
+    assert "missing required field(s): output" in report.issues[0].message
+
+
 def test_a_torn_checkpoint_line_does_not_break_later_resumes(
     tmp_path, hermetic_settings, single_criterion_payload
 ):
@@ -662,3 +705,115 @@ def test_pairwise_samples_decouple_models_from_positions():
 def test_unknown_sample():
     with pytest.raises(DatasetError, match="Unknown sample dataset"):
         get_sample("nope")
+
+
+def test_resuming_with_another_input_limit_is_refused(tmp_path, single_criterion_payload):
+    """Rows judged on truncated texts must not be mixed with rows judged on whole ones."""
+    path = tmp_path / "run.jsonl"
+
+    def runner(**settings):
+        judge = Judge(FakeProvider(single_criterion_payload), Settings(_env_file=None, **settings))
+        return DatasetRunner(judge, checkpoint=path, resume=True)
+
+    runner().run(pairwise_records(2))
+    with pytest.raises(DatasetError, match="different judge configuration"):
+        runner(max_input_chars=100).run(pairwise_records(3))
+    assert runner().run(pairwise_records(3)).resumed == 2
+
+
+def test_a_checkpoint_from_before_the_input_limit_counted_still_resumes(
+    tmp_path, single_criterion_payload
+):
+    """The key that 2.6.4 wrote for this judge, criteria and default settings."""
+    judge = Judge(FakeProvider(single_criterion_payload), Settings(_env_file=None))
+    assert (
+        DatasetRunner(judge)._config_key(judge.resolve_criteria("Helpfulness"))
+        == "6605566d9272c891"
+    )
+
+
+def test_a_stopped_run_does_not_begin_the_rows_that_waited_for_a_worker():
+    """They were judged although nobody wanted them any more, which cost up to a call each."""
+    stop = threading.Event()
+    judged: list[str] = []
+
+    def fn(messages):
+        judged.append(slots(messages)[0])
+        stop.set()
+        return make_payload(make_entry("Helpfulness", 8, 3))
+
+    judge = Judge(provider=FnProvider(fn), settings=_settings())
+    report = DatasetRunner(judge, max_workers=1, stop_event=stop).run(pairwise_records(6))
+    assert judged == ["a0"]
+    assert [o.id for o in report.outcomes] == ["r0"] and report.interrupted
+
+
+def test_a_run_stopped_during_its_last_row_is_complete():
+    stop = threading.Event()
+
+    def fn(messages):
+        if slots(messages)[0] == "a2":
+            stop.set()
+        return make_payload(make_entry("Helpfulness", 8, 3))
+
+    judge = Judge(provider=FnProvider(fn), settings=_settings())
+    report = DatasetRunner(judge, max_workers=1, stop_event=stop).run(pairwise_records(3))
+    assert report.complete and not report.interrupted
+
+
+def test_two_runs_never_share_a_checkpoint(tmp_path):
+    checkpoint = tmp_path / "rows.jsonl"
+    refused = []
+
+    def fn(messages):
+        if not refused:
+            with pytest.raises(DatasetError, match="Another run is judging these rows") as error:
+                DatasetRunner(judge, checkpoint=checkpoint, resume=True).run(pairwise_records(2))
+            refused.append(error)
+            with pytest.raises(DatasetError, match="Another run"):
+                clear_checkpoint(checkpoint)
+        return make_payload(make_entry("Helpfulness", 8, 3))
+
+    judge = Judge(provider=FnProvider(fn), settings=_settings())
+    first = DatasetRunner(judge, max_workers=1, checkpoint=checkpoint).run(pairwise_records(2))
+    assert first.succeeded == 2 and refused
+    again = DatasetRunner(judge, checkpoint=checkpoint, resume=True).run(pairwise_records(2))
+    assert again.resumed == 2
+    clear_checkpoint(checkpoint)
+    assert read_checkpoint(checkpoint, "pairwise") == {}
+
+
+def test_a_fingerprint_names_the_rows_and_how_they_are_judged():
+    judge = Judge(provider=MockProvider(), settings=_settings())
+    rows = pairwise_records(3)
+    same = DatasetRunner(judge).fingerprint(rows)
+    assert same == DatasetRunner(judge, ["Helpfulness"], max_workers=3).fingerprint(list(rows))
+    labelled = [rows[0].model_copy(update={"human_winner": "A"}), *rows[1:]]
+    assert same == DatasetRunner(judge).fingerprint(labelled)  # the judge never sees a label
+    others = [
+        DatasetRunner(judge).fingerprint(rows[:2]),
+        DatasetRunner(judge).fingerprint([rows[0].model_copy(update={"id": "x"}), *rows[1:]]),
+        DatasetRunner(judge).fingerprint([rows[0].model_copy(update={"output_b": "c"}), *rows[1:]]),
+        DatasetRunner(judge, ["Safety"]).fingerprint(rows),
+        DatasetRunner(judge, instructions="Be strict.").fingerprint(rows),
+        DatasetRunner(judge.with_settings(tie_margin=0.3)).fingerprint(rows),
+    ]
+    assert len({same, *others}) == 7
+
+
+def test_a_run_that_outlives_its_program_ends_as_interrupted(tmp_path, monkeypatch):
+    """Python refuses new work while it shuts down, which ended the run with a traceback."""
+    from llm_judge.datasets import runner
+
+    class Ending(runner.ThreadPoolExecutor):
+        def submit(self, fn, record, *args):
+            if record.id == "r2":
+                raise RuntimeError("cannot schedule new futures after interpreter shutdown")
+            return super().submit(fn, record, *args)
+
+    monkeypatch.setattr(runner, "ThreadPoolExecutor", Ending)
+    judge = Judge(provider=MockProvider(), settings=_settings())
+    path = tmp_path / "run.checkpoint.jsonl"
+    report = DatasetRunner(judge, checkpoint=path).run(pairwise_records(5))
+    assert report.interrupted and report.stop_reason is None
+    assert set(read_checkpoint(path, "pairwise")) == {o.id for o in report.outcomes} <= {"r0", "r1"}

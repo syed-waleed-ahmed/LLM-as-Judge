@@ -89,8 +89,9 @@ protection, not billing-grade accounting.
 - **Sleeping.** Community Cloud puts idle apps to sleep. The first visitor
   after a quiet period wakes it, which takes a little while, and session data
   starts empty.
-- **Ephemeral storage.** In demo mode nothing is written to disk. That's
-  deliberate: visitors' runs stay in their session. Without demo mode, the SQLite
+- **Ephemeral storage.** In demo mode nothing stays on the disk. That's
+  deliberate: visitors' runs stay in their session, and the file a dataset run
+  writes to while it judges is deleted when it ends. Without demo mode, the SQLite
   database would live on the container's disk and be lost on restart. To keep
   runs, set `JUDGE_DB_PATH` to a PostgreSQL or Supabase URL (see below).
 - **Model retirement.** Groq retires models over time. If live judging
@@ -106,15 +107,15 @@ exception or browser console error. See the script's docstring for setup.
 
 ### Smoke test after deploying
 
-1. **Overview** loads. The sidebar shows *Live LLM (groq)* when a key is
-   configured, and only *Mock* otherwise.
+1. **Overview** loads. On the Playground, *Judge* at the top of the page offers
+   *Live LLM (groq)* when a key is configured, and only *Mock* otherwise.
 2. **Playground → Compare two outputs.** Load the *Summary* example, then
    click Compare. You should see a red "Judged by groq/<model>" badge, the scores
    and the per-criterion chart. The sidebar quota caption goes down by one (by two
    with bias mitigation on).
-3. Switch the sidebar to **Mock** and compare again. You should see a yellow
+3. Open *Judge* at the top of the page, pick **Mock** and compare again. You should see a yellow
    "Mock judge (not an LLM)" badge.
-4. **Benchmarks:** run `safety`. **Experiments:** run it a second time and
+4. **Benchmarks:** run `safety`. **Compare runs:** run it a second time and
    compare the two runs. The verdict is usually "No significant change".
 5. **Settings** lists the demo limits that are in effect.
 

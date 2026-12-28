@@ -17,9 +17,13 @@ import httpx
 from ..exceptions import ConfigurationError, ProviderError
 from .base import (
     RETRYABLE_STATUS,
-    ChatMessage,
+    JudgeReply,
+    JudgeRequest,
     ProviderHealth,
+    SchemaProvider,
     UsageTracker,
+    read_reply,
+    response_format,
     retry_after_seconds,
     shorten,
 )
@@ -27,7 +31,7 @@ from .base import (
 logger = logging.getLogger(__name__)
 
 
-class OpenAICompatibleProvider:
+class OpenAICompatibleProvider(SchemaProvider):
     """:class:`~llm_judge.providers.base.LLMProvider` for OpenAI-compatible APIs."""
 
     name = "openai_compatible"
@@ -41,8 +45,11 @@ class OpenAICompatibleProvider:
         temperature: float = 0.0,
         timeout: float = 60.0,
         json_mode: bool = True,
+        strict_json: bool = True,
+        reasoning_effort: str = "",
         transport: httpx.BaseTransport | None = None,
     ) -> None:
+        super().__init__(strict_json=strict_json and json_mode)
         if not base_url:
             raise ConfigurationError("An OpenAI-compatible provider needs a base URL.")
         if not model:
@@ -55,19 +62,24 @@ class OpenAICompatibleProvider:
         self.usage = UsageTracker()
         self._temperature = temperature
         self._json_mode = json_mode
+        self._reasoning_effort = reasoning_effort
         # httpx.Client is thread-safe, so one instance serves concurrent workers.
         self._client = httpx.Client(
             base_url=self.base_url, headers=headers, timeout=timeout, transport=transport
         )
 
-    def complete_json(self, messages: list[ChatMessage]) -> str:
+    def _send(self, request: JudgeRequest) -> JudgeReply:
         body: dict[str, Any] = {
             "model": self.model,
-            "messages": messages,
+            "messages": request.messages,
             "temperature": self._temperature,
         }
         if self._json_mode:
-            body["response_format"] = {"type": "json_object"}
+            body["response_format"] = response_format(request.schema)
+        if request.seed is not None:
+            body["seed"] = request.seed
+        if self._reasoning_effort:
+            body["reasoning_effort"] = self._reasoning_effort
         try:
             response = self._client.post("/chat/completions", json=body)
         except httpx.TimeoutException as exc:
@@ -88,19 +100,28 @@ class OpenAICompatibleProvider:
                 retry_after=(
                     retry_after_seconds(response.headers, response.text) if retryable else None
                 ),
+                status=response.status_code,
             )
 
         try:
             data = response.json()
-            content = data["choices"][0]["message"]["content"]
+            choice = data["choices"][0]
+            content = choice["message"]["content"]
         except (ValueError, KeyError, IndexError, TypeError) as exc:
             raise ProviderError(f"Malformed response from {self.base_url}: {exc}") from exc
-        if not isinstance(content, str) or not content.strip():
-            raise ProviderError(f"{self.base_url} returned an empty response.", retryable=True)
-
         usage = data.get("usage") or {}
-        self.usage.record(usage.get("prompt_tokens"), usage.get("completion_tokens"))
-        return content.strip()
+        prompt_tokens = usage.get("prompt_tokens")
+        completion_tokens = usage.get("completion_tokens")
+        self.usage.record(prompt_tokens, completion_tokens)
+        return read_reply(
+            self,
+            content,
+            server=self.base_url,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            finish_reason=choice.get("finish_reason"),
+            fingerprint=data.get("system_fingerprint"),
+        )
 
     def health(self) -> ProviderHealth:
         """Check that the server answers ``GET /models`` (no inference)."""

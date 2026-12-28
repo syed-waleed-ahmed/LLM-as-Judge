@@ -15,14 +15,15 @@ from ..reliability import measure_consistency
 from .common import (
     CliError,
     Commands,
+    add_criteria_options,
     add_instructions_options,
     add_json_option,
     add_task_options,
-    build_criteria,
     build_judge,
+    chosen_criteria,
+    given_criteria,
     guidance,
     optional_text,
-    parse_criteria,
     read_file,
     required_text,
 )
@@ -46,16 +47,7 @@ def add_evaluate(commands: Commands) -> None:
     p.add_argument("--output-a-file", help="Path to Output A.")
     p.add_argument("--output-b", help="Output B text (inline).")
     p.add_argument("--output-b-file", help="Path to Output B.")
-    p.add_argument(
-        "--criteria",
-        default="Helpfulness",
-        help="Comma-separated criteria names (presets or custom). Default: Helpfulness.",
-    )
-    p.add_argument(
-        "--weights",
-        default=None,
-        help='Relative criterion weights, e.g. "Helpfulness=2,Conciseness=1". Default: 1 each.',
-    )
+    add_criteria_options(p, default="Helpfulness")
     p.add_argument("--model-a", default=None, help="Name of the model that produced Output A.")
     p.add_argument("--model-b", default=None, help="Name of the model that produced Output B.")
     p.add_argument(
@@ -72,7 +64,7 @@ def _evaluate(args: argparse.Namespace) -> int:
     task = required_text(args.task, args.task_file, "task")
     output_a = required_text(args.output_a, args.output_a_file, "output-a")
     output_b = required_text(args.output_b, args.output_b_file, "output-b")
-    criteria = build_criteria(args.criteria, args.weights)
+    criteria = chosen_criteria(args, "Helpfulness")
     result = build_judge(args).evaluate(
         task,
         output_a,
@@ -101,13 +93,7 @@ def add_grade(commands: Commands) -> None:
     p.add_argument("--output-file", help="Path to the output.")
     p.add_argument("--reference", help="Expected answer (inline); enables reference grading.")
     p.add_argument("--reference-file", help="Path to the expected answer.")
-    p.add_argument(
-        "--criteria",
-        default=None,
-        help="Comma-separated criteria. Default: Helpfulness, or Correctness,Completeness "
-        "with a reference.",
-    )
-    p.add_argument("--weights", default=None, help='Relative weights, e.g. "Correctness=2".')
+    add_criteria_options(p, default="Helpfulness, or Correctness,Completeness with a reference")
     p.add_argument("--model", default=None, help="Name of the model that produced the output.")
     add_instructions_options(p)
     add_json_option(p)
@@ -119,7 +105,7 @@ def _grade(args: argparse.Namespace) -> int:
     output = required_text(args.output, args.output_file, "output")
     reference = optional_text(args.reference, args.reference_file)
     default = ",".join(DEFAULT_REFERENCE_CRITERIA) if reference is not None else "Helpfulness"
-    criteria = build_criteria(args.criteria or default, args.weights)
+    criteria = chosen_criteria(args, default)
     result = build_judge(args).evaluate_pointwise(
         task,
         output,
@@ -152,8 +138,7 @@ def add_rank(commands: Commands) -> None:
         default="round_robin",
         help="round_robin compares every pair; pointwise grades each candidate (cheaper).",
     )
-    p.add_argument("--criteria", default="Helpfulness", help="Comma-separated criteria names.")
-    p.add_argument("--weights", default=None, help='Relative weights, e.g. "Helpfulness=2".')
+    add_criteria_options(p, default="Helpfulness")
     p.add_argument("--workers", type=int, default=None, help="Max concurrent requests.")
     p.add_argument(
         "--mitigate-bias",
@@ -168,7 +153,7 @@ def add_rank(commands: Commands) -> None:
 def _rank(args: argparse.Namespace) -> int:
     task = required_text(args.task, args.task_file, "task")
     texts, models = _load_candidates(args.candidates_file)
-    criteria = build_criteria(args.criteria, args.weights)
+    criteria = chosen_criteria(args, "Helpfulness")
     result = build_judge(args).rank(
         task,
         texts,
@@ -275,9 +260,7 @@ def _load_contexts(path: str) -> list[str]:
 def add_agent(commands: Commands) -> None:
     p = commands.add_parser("agent", help="Evaluate an agent trajectory from a JSON trace file.")
     p.add_argument("--trace-file", required=True, help="AgentTrace JSON (see llm_judge.agents).")
-    p.add_argument(
-        "--criteria", default=None, help="Comma-separated criteria (default: agent set)."
-    )
+    add_criteria_options(p, default="the four for agents")
     p.add_argument("--model", default=None, help="Name of the agent's model.")
     add_json_option(p)
     p.set_defaults(handler=_agent)
@@ -288,7 +271,7 @@ def _agent(args: argparse.Namespace) -> int:
         trace = AgentTrace.model_validate_json(read_file(args.trace_file))
     except PydanticValidationError as exc:
         raise CliError(f"invalid trace file: {exc}") from None
-    criteria = parse_criteria(args.criteria) if args.criteria else None
+    criteria = given_criteria(args)
     result = build_judge(args).evaluate_agent(trace, criteria, candidate_model=args.model)
     if args.json:
         print_json(result)
@@ -315,7 +298,7 @@ def add_consistency(commands: Commands) -> None:
     p.add_argument("--output-a", help="Output A (pairwise check).")
     p.add_argument("--output-b", help="Output B (pairwise check).")
     p.add_argument("--output", help="A single output (pointwise check).")
-    p.add_argument("--criteria", default="Helpfulness", help="Comma-separated criteria names.")
+    add_criteria_options(p, default="Helpfulness")
     p.add_argument("--samples", type=int, default=5, help="Number of repeated judgments (2-50).")
     p.add_argument(
         "--temperature",
@@ -335,7 +318,7 @@ def _consistency(args: argparse.Namespace) -> int:
         output_a=args.output_a,
         output_b=args.output_b,
         output=args.output,
-        criteria=parse_criteria(args.criteria),
+        criteria=chosen_criteria(args, "Helpfulness"),
         samples=args.samples,
     )
     if args.json:

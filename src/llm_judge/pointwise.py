@@ -20,9 +20,10 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, Field
 from pydantic import ValidationError as PydanticValidationError
 
+from .calls import track_calls
 from .criteria import CriteriaInput
 from .diagnostics import injection_warnings, self_preference_warnings
-from .exceptions import ResponseParsingError
+from .exceptions import ResponseParsingError, describe_problems
 from .metrics import reference_metrics
 from .models import (
     Criterion,
@@ -33,11 +34,12 @@ from .models import (
     PointwiseScore,
     ReferenceMetrics,
 )
+from .panel import ask_members, merge_pointwise, named_warnings
 from .parsing import extract_json_object
-from .prompts import PROMPT_VERSION, guidance_block, new_boundary, scale_phrase
+from .prompts import PROMPT_VERSION, criteria_block, guidance_block, new_boundary, scale_phrase
 from .providers.base import ChatMessage, judge_identity
 from .providers.embeddings import EmbeddingProvider, cosine_similarity
-from .providers.fallback import fallback_warnings, track_fallbacks
+from .reply_schemas import pointwise_schema
 from .scoring import match_criteria, weighted_mean
 
 if TYPE_CHECKING:
@@ -61,9 +63,6 @@ def build_pointwise_system_prompt(
     instructions: str | None = None,
 ) -> str:
     """System prompt for grading one output (optionally against a reference)."""
-    criteria_block = "\n".join(
-        f"- {c.name}: {c.description} Scale: {scale_phrase(c)}." for c in criteria
-    )
     entries = ",\n".join(
         "    {\n"
         f'      "criterion": {json.dumps(c.name)},\n'
@@ -93,7 +92,7 @@ def build_pointwise_system_prompt(
         "You are an impartial, rigorous evaluation judge. You grade a single candidate "
         "output produced for a task, scoring it on every criterion below.\n\n"
         "Criteria:\n"
-        f"{criteria_block}\n\n"
+        f"{criteria_block(criteria)}\n\n"
         f"{guidance_block(instructions)}"
         f"{reference_rules}"
         "Untrusted content:\n"
@@ -146,7 +145,8 @@ def parse_pointwise_reply(raw: str) -> _RawPointwise:
         return _RawPointwise.model_validate(data)
     except PydanticValidationError as exc:
         raise ResponseParsingError(
-            f"Judge response did not match the expected schema: {exc}", raw_response=raw
+            f"Judge response did not match the expected schema: {describe_problems(exc)}",
+            raw_response=raw,
         ) from exc
 
 
@@ -248,13 +248,26 @@ def run_pointwise(
     ]
 
     started = time.perf_counter()
-    with track_fallbacks() as fallbacks:
-        result = judge.complete_and_parse(
-            messages, lambda raw: _finalise(resolved, parse_pointwise_reply(raw))
+
+    def grade(member: Judge) -> PointwiseResult:
+        return member.complete_and_parse(
+            messages,
+            lambda raw: _finalise(resolved, parse_pointwise_reply(raw)),
+            schema=pointwise_schema(resolved, with_reference=reference is not None),
         )
+
+    details: dict[str, object] = {}
+    with track_calls() as calls:
+        if members := judge.panel():
+            votes = ask_members(members, grade)
+            for vote in votes:
+                warnings.extend(named_warnings(vote, vote.answer.warnings))
+            result, details = merge_pointwise(votes, resolved, warnings)
+        else:
+            result = grade(judge)
     latency = round(time.perf_counter() - started, 3)
     warnings.extend(result.warnings)
-    warnings.extend(fallback_warnings(fallbacks))
+    warnings.extend(calls.warnings())
 
     update: dict[str, object] = {"mode": "pointwise"}
     if reference is not None:
@@ -278,17 +291,17 @@ def run_pointwise(
         update["missing_information"] = []
         update["unsupported_claims"] = []
 
-    warnings.extend(self_preference_warnings(judge.provider.model, {"output": candidate_model}))
+    warnings.extend(self_preference_warnings(calls.judges(), {"output": candidate_model}))
     update["warnings"] = warnings
     metadata: dict[str, object] = {
         "judge": judge_identity(judge.provider),
         "candidate": {"model": candidate_model},
         "prompt_version": PROMPT_VERSION,
         "latency_seconds": latency,
+        **details,
     }
     if instructions:
         metadata["instructions"] = instructions
-    if fallbacks:
-        metadata["fallback"] = [event.as_dict() for event in fallbacks]
+    metadata.update(calls.metadata(judge.settings))
     update["metadata"] = metadata
     return result.model_copy(update=update)

@@ -10,7 +10,8 @@ import pytest
 from llm_judge.cache import ResultCache, cache_key, shared_cache
 from llm_judge.config import Settings
 from llm_judge.judge import Judge
-from llm_judge.providers import FallbackProvider
+from llm_judge.providers import FallbackProvider, QuotaProvider
+from llm_judge.providers.base import endpoint
 from llm_judge.reliability import measure_consistency
 
 from .conftest import (
@@ -241,3 +242,61 @@ def test_cache_is_thread_safe_under_concurrent_hits():
         t.join()
     assert not errors and provider.calls == 1
     assert judge.cache.stats()["hits"] == 200  # type: ignore[union-attr]
+
+
+# --- cached results are private copies ------------------------------------------------------
+
+
+def test_changing_a_result_does_not_change_the_cached_one():
+    judge = _judge()
+    first = judge.evaluate("t", "a", "b", "Helpfulness")
+    first.criteria[0].output_a_score = 1
+    first.metadata["note"] = "mine"
+    second = judge.evaluate("t", "a", "b", "Helpfulness")
+    assert second.criteria[0].output_a_score == 8 and "note" not in second.metadata
+    second.criteria.clear()  # nor does changing a result that came from the cache
+    assert len(judge.evaluate("t", "a", "b", "Helpfulness").criteria) == 1
+
+
+def test_the_same_model_at_another_endpoint_is_another_judge():
+    """A model name says little on its own: two servers can run different models as "local"."""
+    cache: ResultCache = ResultCache(8)
+    providers = [FakeProvider(PAYLOAD), FakeProvider(PAYLOAD)]
+    for provider, url in zip(providers, ("http://one/v1", "http://two/v1"), strict=True):
+        provider.base_url = url  # type: ignore[attr-defined]
+        Judge(provider, _settings(), cache=cache).evaluate("t", "a", "b", "Helpfulness")
+    assert [p.calls for p in providers] == [1, 1]
+
+
+def test_the_endpoint_is_seen_through_the_wrappers():
+    inner = FakeProvider(PAYLOAD)
+    inner.base_url = "http://one/v1"  # type: ignore[attr-defined]
+    assert endpoint(QuotaProvider(inner, [])) == "http://one/v1"
+    assert endpoint(FallbackProvider(inner, [FakeProvider(PAYLOAD)])) == "http://one/v1"
+    assert endpoint(FakeProvider(PAYLOAD)) is None
+
+
+# --- judges with other settings --------------------------------------------------------------
+
+
+def test_with_settings_shares_everything_but_the_settings():
+    judge = _judge()
+    other = judge.with_settings(mitigate_position_bias=True, tie_margin=0.2)
+    assert other.settings.mitigate_position_bias and other.settings.tie_margin == 0.2
+    assert not judge.settings.mitigate_position_bias  # the original is untouched
+    assert other.provider is judge.provider and other.cache is judge.cache
+    # A pause the provider asked for holds for every judge that calls it.
+    judge._cooldown.extend(30)
+    assert other._cooldown.remaining() > 0
+
+
+@pytest.mark.parametrize("change", [{"temperature": 0.5}, {"groq_model": "other"}, {"nope": 1}])
+def test_with_settings_refuses_what_the_provider_was_built_with(change):
+    """The provider already exists, so such a change would be recorded but have no effect."""
+    with pytest.raises(ValueError, match=next(iter(change))):
+        _judge().with_settings(**change)
+
+
+def test_with_settings_validates_the_values():
+    with pytest.raises(ValueError):
+        _judge().with_settings(tie_margin=7)

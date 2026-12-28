@@ -10,9 +10,11 @@ It is deliberately conservative:
   sampling variation, so nothing is cached.
 * **Exact keys.** The key is a SHA-256 of everything that can change the
   result: the evaluation kind, the texts, the full criterion definitions,
-  the instructions, the provider and model, the prompt version, and the
-  settings that affect scoring and warnings.
+  the instructions, the provider, model and endpoint, the prompt version, and
+  the settings that affect scoring and warnings.
 * **Labelled hits.** A cached result carries ``metadata["cache_hit"] = True``.
+* **Private copies.** Every caller gets its own copy, so changing a result
+  doesn't change the cached one.
 * **No fallback answers.** Results that a fallback provider produced are not
   cached, so a recovered primary is used again.
 * **Not for consistency analysis**, which needs independent samples; it

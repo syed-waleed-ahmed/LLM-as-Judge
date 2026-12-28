@@ -6,6 +6,8 @@ import os
 import sys
 from types import ModuleType
 
+import streamlit as st
+
 from dashboard.reload import reload_if_stale
 from dashboard.session import package_version_mismatch
 from llm_judge import __version__
@@ -96,3 +98,27 @@ def test_dashboard_reloads_changed_code_that_kept_its_version(tmp_path, monkeypa
 
     (module.parent / "extra.py").write_text("", encoding="utf-8")  # an added file counts too
     assert reload_if_stale(tmp_path) is True
+
+
+def test_nothing_built_with_forgotten_modules_stays_cached(tmp_path, monkeypatch):
+    """Streamlit's own file watcher can forget the package before this code looks.
+
+    The cached store then belonged to the old classes, and pages failed with "Can't pickle
+    StoredRow: it's not the same object".
+    """
+    init = tmp_path / "src" / "llm_judge" / "__init__.py"
+    init.parent.mkdir(parents=True)
+    init.write_text('__version__ = "2.0.0"\n', encoding="utf-8")
+    cleared = []
+    monkeypatch.setattr(st.cache_resource, "clear", lambda: cleared.append("resource"))
+    monkeypatch.setattr(st.cache_data, "clear", lambda: cleared.append("data"))
+
+    package = ModuleType("llm_judge")
+    package.__file__, package.__version__ = str(init), "2.0.0"  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "llm_judge", package)
+    reload_if_stale(tmp_path)
+    assert cleared == []  # nothing changed
+
+    monkeypatch.delitem(sys.modules, "llm_judge")
+    reload_if_stale(tmp_path)
+    assert cleared == ["resource", "data"]

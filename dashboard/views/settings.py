@@ -4,19 +4,21 @@ from __future__ import annotations
 
 import streamlit as st
 
+from dashboard.background import forget_runs
 from dashboard.inputs import forget_inputs
-from dashboard.results import forget_results
+from dashboard.judge_bar import judge_bar
+from dashboard.profiles import leave_profile
 from dashboard.session import (
     SESSION_SETTINGS,
+    UNRECORDED_NOTE,
     app_settings,
     demo_budgets,
     experiment_store,
-    judge_mode,
     row_limit,
+    stored_texts_note,
     with_demo_caps,
 )
 from llm_judge.cache import shared_cache
-from llm_judge.experiments import ExperimentStore
 from llm_judge.providers import configuration_status, provider_info, provider_names
 from llm_judge.providers.registry import build_provider, fallback_names
 
@@ -43,19 +45,16 @@ def _health(name: str) -> tuple[bool, str]:
 
 # --- this session ----------------------------------------------------------------------
 st.markdown("#### This session")
-judge_label = (
-    f"live {settings.provider} judge" if judge_mode() == "live" else "mock judge (not an LLM)"
-)
-st.markdown(f"Judging with the **{judge_label}**. Switch judges in the sidebar.")
+judge_bar()
 # The values live in session state, not in ``value=``, so they survive a visit to another
-# page (see keep_session_settings).
+# page (see keep_judge_choices).
 for name in SESSION_SETTINGS:
     st.session_state.setdefault(f"set:{name}", float(getattr(settings, name)))
 left, right = st.columns(2)
 left.slider(
     "Judge temperature",
     0.0,
-    max(1.0, float(settings.temperature)),
+    2.0,
     step=0.1,
     key="set:temperature",
     help="0 gives the most repeatable judgments. Higher values add sampling variation, "
@@ -64,7 +63,7 @@ left.slider(
 right.slider(
     "Tie margin",
     0.0,
-    max(0.2, float(settings.tie_margin)),
+    0.5,
     step=0.01,
     key="set:tie_margin",
     help="Overall scores closer than this, on the 0-1 scale, count as a tie.",
@@ -102,7 +101,9 @@ st.caption(
     "Fallback: "
     + (
         " then ".join([settings.provider, *fallbacks]) + " (each fallback is reported on results)"
-        if fallbacks
+        if fallbacks and settings.provider != "panel"
+        else "off (a panel has none)"
+        if settings.provider == "panel"
         else "off (set JUDGE_FALLBACK_PROVIDERS to enable)"
     )
 )
@@ -185,9 +186,8 @@ if settings.demo_mode:
 
     def forget_session() -> None:
         """Runs before the page is drawn again, so the counts above are already right."""
-        st.session_state.demo_store = ExperimentStore(":memory:")
-        st.session_state.evaluations = 0
-        forget_results()
+        leave_profile()
+        forget_runs()
         forget_inputs()
 
     if st.button(
@@ -199,6 +199,5 @@ if settings.demo_mode:
         st.success("Your session's runs and the text you entered were deleted.")
 else:
     st.markdown(
-        "Raw task text, outputs and references are stored only as hashes, although judge "
-        "explanations can quote them. Delete individual runs on the Experiments page."
+        f"{stored_texts_note()} {UNRECORDED_NOTE} Delete individual runs on the Experiments page."
     )

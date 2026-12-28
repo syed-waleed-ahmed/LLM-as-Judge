@@ -9,12 +9,37 @@ key for tests, documentation builds and commands such as ``list-criteria``.
 
 from __future__ import annotations
 
+import math
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .exceptions import ConfigurationError
+
+
+def parse_prices(value: str) -> dict[str, tuple[float, float]]:
+    """``"model=input/output, ..."`` as (input, output) prices per million tokens, by model.
+
+    Model names may contain ``/`` and ``:``, so the last ``=`` ends the name.
+    """
+    prices: dict[str, tuple[float, float]] = {}
+    for item in (part.strip() for part in value.split(",")):
+        if not item:
+            continue
+        model, _, pair = item.rpartition("=")
+        try:
+            price_in, price_out = (float(price) for price in pair.split("/"))
+        except ValueError:
+            price_in = price_out = math.nan
+        if not model.strip() or not (0 <= price_in < math.inf and 0 <= price_out < math.inf):
+            raise ValueError(
+                f"JUDGE_PRICES entry '{item}' isn't model=input/output, such as "
+                "openai/gpt-oss-120b=0.15/0.60 (prices per million tokens)."
+            )
+        prices[model.strip()] = (price_in, price_out)
+    return prices
 
 
 class Settings(BaseSettings):
@@ -43,6 +68,8 @@ class Settings(BaseSettings):
     # Local inference with Ollama (https://ollama.com).
     ollama_base_url: str = Field(default="http://localhost:11434", alias="JUDGE_OLLAMA_BASE_URL")
     ollama_model: str = Field(default="llama3.2", alias="JUDGE_OLLAMA_MODEL")
+    # Context window in tokens; 0 leaves it to the server (4,096 below 24 GiB of VRAM).
+    ollama_num_ctx: int = Field(default=0, ge=0, alias="JUDGE_OLLAMA_NUM_CTX")
 
     # Any OpenAI-compatible endpoint. Deliberately prefixed, so a paid
     # OPENAI_API_KEY in the environment is never picked up by accident.
@@ -63,8 +90,20 @@ class Settings(BaseSettings):
     # the primary provider fails (e.g. "ollama"). Empty disables fallback.
     fallback_providers: str = Field(default="", alias="JUDGE_FALLBACK_PROVIDERS")
 
+    # The judges of JUDGE_PROVIDER=panel, as comma-separated provider:model, or only the
+    # provider to use the model configured for it. Every one of them judges everything.
+    panel: str = Field(default="", alias="JUDGE_PANEL")
+
     # Generation / request behaviour.
     temperature: float = Field(default=0.0, ge=0.0, le=2.0, alias="JUDGE_TEMPERATURE")
+    # Ask the server for the same sample every time. Best effort, and mostly of use above
+    # temperature 0; the provider's model or hardware can still change under it.
+    seed: int | None = Field(default=None, alias="JUDGE_SEED")
+    # How much a reasoning model thinks before it answers, such as low, medium or high. Empty
+    # leaves it to the model. A model that has no such setting refuses the request.
+    reasoning_effort: str = Field(default="", alias="JUDGE_REASONING_EFFORT")
+    # Hold replies to a JSON schema where the server supports it, else use its JSON mode.
+    strict_json: bool = Field(default=True, alias="JUDGE_STRICT_JSON")
     request_timeout: float = Field(default=60.0, gt=0, alias="JUDGE_REQUEST_TIMEOUT")
     max_retries: int = Field(default=3, ge=0, le=10, alias="JUDGE_MAX_RETRIES")
 
@@ -98,6 +137,9 @@ class Settings(BaseSettings):
     api_max_batch_rows: int = Field(default=50, ge=1, alias="JUDGE_API_MAX_BATCH_ROWS")
     api_max_job_rows: int = Field(default=1_000, ge=1, alias="JUDGE_API_MAX_JOB_ROWS")
     api_max_queued_jobs: int = Field(default=10, ge=1, alias="JUDGE_API_MAX_QUEUED_JOBS")
+    # Optional folder that keeps jobs across restarts. It holds the rows of a job, texts
+    # included, until the job ends. Empty: jobs live in memory only.
+    api_jobs_dir: str = Field(default="", alias="JUDGE_API_JOBS_DIR")
     api_cors_origins: str = Field(default="", alias="JUDGE_API_CORS_ORIGINS")
 
     # Public demo safeguards for the Streamlit dashboard (JUDGE_DEMO_MODE=true on a
@@ -112,6 +154,10 @@ class Settings(BaseSettings):
     # Experiment store: a SQLite file, ``:memory:``, or a PostgreSQL URL such as a
     # Supabase connection string. Hidden from repr because a URL can contain a password.
     db_path: str = Field(default=".llm_judge/experiments.db", alias="JUDGE_DB_PATH", repr=False)
+
+    # Opt-in: also store the judged texts with each run, to read them next to the verdicts.
+    # Off, the store keeps only their hashes.
+    store_inputs: bool = Field(default=False, alias="JUDGE_STORE_INPUTS")
 
     # Dataset limits: files are rejected before parsing if they exceed these.
     max_dataset_bytes: int = Field(default=50_000_000, gt=0, alias="JUDGE_MAX_DATASET_BYTES")
@@ -129,7 +175,29 @@ class Settings(BaseSettings):
     # Only used at temperature 0; see llm_judge.cache.
     cache_size: int = Field(default=0, ge=0, le=100_000, alias="JUDGE_CACHE_SIZE")
 
+    # Optional prices per million tokens, "model=input/output" separated by commas, in any
+    # one currency. With them, results also say what their judge calls cost.
+    prices: str = Field(default="", alias="JUDGE_PRICES")
+
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
+    # "json" writes one JSON object per line, and one line per evaluation; see llm_judge.observe.
+    log_format: Literal["text", "json"] = Field(default="text", alias="LOG_FORMAT")
+
+    @field_validator("prices")
+    @classmethod
+    def _check_prices(cls, value: str) -> str:
+        parse_prices(value)
+        return value
+
+    @field_validator("seed", mode="before")
+    @classmethod
+    def _blank_seed(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("reasoning_effort")
+    @classmethod
+    def _normalise_effort(cls, value: str) -> str:
+        return value.strip().lower()
 
     @field_validator("log_level")
     @classmethod

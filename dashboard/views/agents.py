@@ -8,8 +8,9 @@ import streamlit as st
 from pydantic import ValidationError as PydanticValidationError
 
 from dashboard.inputs import kept
-from dashboard.render import render_pointwise
-from dashboard.results import forget_results, run_safely, save_result, saved_result
+from dashboard.judge_bar import judge_bar, run_button
+from dashboard.render import metric_row, render_pointwise
+from dashboard.results import ask, saved_result
 from dashboard.session import current_judge
 from dashboard.text import plain
 from llm_judge.agents import AgentTrace
@@ -47,6 +48,7 @@ st.caption(
     "Paste or upload an agent trace (any framework, converted to this simple JSON form). "
     "Deterministic checks catch invalid or failed tool use; the judge grades the trajectory."
 )
+judge_bar(orders=False)
 
 upload = st.file_uploader("Trace file (JSON)", type=["json"], key="ag:upload")
 default = json.dumps(EXAMPLE, indent=2)
@@ -63,8 +65,7 @@ if upload:
 else:
     text = st.text_area("Trace", height=360, key=kept("ag:trace:example", default))
 
-if st.button("Evaluate", type="primary", key="ag:run"):
-    forget_results("ag")
+if run_button("Evaluate", key="ag:run"):
     try:
         trace = AgentTrace.model_validate_json(text)
     except PydanticValidationError as exc:
@@ -75,19 +76,17 @@ if st.button("Evaluate", type="primary", key="ag:run"):
             f"{plain(problem.get('msg'))}"
         )
     else:
-        with st.spinner("Checking and judging..."):
-            result = run_safely(lambda: current_judge().evaluate_agent(trace))
-        save_result("ag", text, result)
+        judge = current_judge()
+        ask("ag", text, lambda: judge.evaluate_agent(trace))
 
 if result := saved_result("ag", text):
     m = result.metrics
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Steps", m.steps)
-    c2.metric("Tool calls", m.tool_calls)
-    c3.metric("Invalid / failed calls", f"{m.invalid_tool_calls} / {m.failed_tool_calls}")
-    c4.metric(
-        "Expected tools used",
-        "n/a" if m.expected_tool_recall is None else f"{m.expected_tool_recall:.0%}",
+    recall = m.expected_tool_recall
+    metric_row(
+        ("Steps", m.steps),
+        ("Tool calls", m.tool_calls),
+        ("Invalid / failed calls", f"{m.invalid_tool_calls} / {m.failed_tool_calls}"),
+        ("Expected tools used", "n/a" if recall is None else f"{recall:.0%}"),
     )
     if result.checks:
         st.markdown("#### Trajectory checks")

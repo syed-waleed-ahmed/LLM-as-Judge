@@ -8,11 +8,17 @@ configures logging, Python prints the warnings and errors and drops the rest.
 
 from __future__ import annotations
 
+import json
 import logging
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import UTC, datetime
 from typing import TextIO
 
-_CONFIGURED = False
+#: What the running work is, such as the id of a request, for every line that it logs.
+_CONTEXT: ContextVar[dict[str, str]] = ContextVar("llm_judge_log_context")
 
 
 class _StderrHandler(logging.StreamHandler[TextIO]):
@@ -32,17 +38,61 @@ class _StderrHandler(logging.StreamHandler[TextIO]):
         pass  # always follow sys.stderr
 
 
-def configure_logging(level: str = "INFO") -> None:
-    """Configure a simple console logger for the ``llm_judge`` namespace.
+class JsonFormatter(logging.Formatter):
+    """One JSON object per line. The fields of :func:`log_event` become fields of the object."""
 
-    Idempotent: calling it repeatedly will not attach duplicate handlers.
+    def format(self, record: logging.LogRecord) -> str:
+        line: dict[str, object] = {
+            "time": datetime.fromtimestamp(record.created, UTC).isoformat(timespec="milliseconds"),
+            "level": record.levelname,
+            "logger": record.name,
+            **_CONTEXT.get({}),
+        }
+        fields = getattr(record, "fields", None)
+        line |= fields if isinstance(fields, dict) else {"message": record.getMessage()}
+        if record.exc_info:
+            line["exception"] = self.formatException(record.exc_info)
+        return json.dumps(line, ensure_ascii=False, default=str)
+
+
+_TEXT = logging.Formatter("%(asctime)s %(levelname)-8s %(name)s: %(message)s")
+_HANDLER = _StderrHandler()
+
+
+def configure_logging(level: str = "INFO", log_format: str = "text") -> None:
+    """Log to the console, as text or as ``"json"`` with one object per line.
+
+    That covers the ``llm_judge`` namespace and, for JSON, the web server of
+    ``llm-judge serve``. As text, the line that every evaluation logs is left out. Calling this
+    again replaces the earlier settings.
     """
-    global _CONFIGURED
-    logger = logging.getLogger("llm_judge")
-    if not _CONFIGURED:
-        handler = _StderrHandler()
-        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)-8s %(name)s: %(message)s"))
-        logger.addHandler(handler)
-        _CONFIGURED = True
-    logger.setLevel(getattr(logging, level.upper(), logging.INFO))
-    logger.propagate = False
+    as_json = log_format == "json"
+    _HANDLER.setFormatter(JsonFormatter() if as_json else _TEXT)
+    for name in ("llm_judge", "uvicorn"):
+        logger = logging.getLogger(name)
+        if name == "uvicorn" and not as_json:  # it sets itself up
+            logger.removeHandler(_HANDLER)
+            continue
+        if _HANDLER not in logger.handlers:
+            logger.addHandler(_HANDLER)
+        logger.setLevel(getattr(logging, level.upper(), logging.INFO))
+        logger.propagate = False
+    logging.getLogger("llm_judge.evaluations").setLevel(
+        logging.NOTSET if as_json else logging.WARNING
+    )
+
+
+@contextmanager
+def log_context(**ids: str) -> Iterator[None]:
+    """Add ``ids`` to every JSON log line written inside this block."""
+    token = _CONTEXT.set({**_CONTEXT.get({}), **ids})
+    try:
+        yield
+    finally:
+        _CONTEXT.reset(token)
+
+
+def log_event(logger: logging.Logger, event: str, **fields: object) -> None:
+    """Log something that happened as data: a JSON object, also in a text log."""
+    data = {"event": event, **fields}
+    logger.info("%s", json.dumps(data, default=str), extra={"fields": data})

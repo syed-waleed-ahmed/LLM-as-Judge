@@ -9,13 +9,15 @@ from typing import Any
 from pydantic import ValidationError as PydanticValidationError
 
 from ...criteria import resolve_criterion
-from ...datasets import DatasetKind, Record, RowOutcome, load_rows
-from ...models import Criterion
+from ...datasets import DatasetKind, Record, load_rows
+from ...jobs import JobRow
+from ...models import Criterion, ScoreLevel
 from ..errors import ApiError
 from ..schemas import CriterionInput, RowResult
 from ..state import AppState
 
 _MAX_PAGE = 200
+_MAX_OFFSET = 10**12  # far beyond any store, and still a number that every database takes
 
 
 def to_criteria(items: Sequence[str | CriterionInput] | None) -> list[Criterion | str] | None:
@@ -34,6 +36,7 @@ def _to_criterion(item: CriterionInput) -> Criterion:
             scale_min=item.scale_min,
             scale_max=item.scale_max,
             weight=item.weight,
+            levels=tuple(ScoreLevel(score=s, description=d) for s, d in item.levels.items()),
         )
     except PydanticValidationError as exc:
         raise ApiError(
@@ -60,11 +63,11 @@ def to_records(
     return records
 
 
-def to_row_result(outcome: RowOutcome) -> RowResult:
+def to_row_result(outcome: JobRow) -> RowResult:
     """The response form of one evaluated row."""
     return RowResult(id=outcome.id, ok=outcome.ok, error=outcome.error, result=outcome.result)
 
 
 def clamp_page(offset: int, limit: int) -> tuple[int, int]:
     """Bring the paging parameters of a request into their valid range."""
-    return max(0, offset), max(1, min(limit, _MAX_PAGE))
+    return min(max(0, offset), _MAX_OFFSET), max(1, min(limit, _MAX_PAGE))

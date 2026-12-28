@@ -3,20 +3,27 @@
 Both run the same SQL, written with ``?`` placeholders, inside
 :meth:`transaction`. They differ in the schema's column types and in how the
 insertion order is read back.
+
+``_SQLITE_SCHEMA`` and ``_POSTGRES_SCHEMA`` are version 1. :data:`MIGRATIONS` holds what each
+later version adds, and a new database goes through the same steps as an old one.
 """
 
 from __future__ import annotations
 
+import filecmp
 import re
+import secrets
 import sqlite3
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any
 
 from ..exceptions import LLMJudgeError
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+
+_CONNECT_TIMEOUT_SECONDS = 10
 
 _SQLITE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -119,9 +126,43 @@ _POSTGRES_SCHEMA = (
 )""",
 )
 
+#: The statements that bring a database to each version from the one before. ``{REAL}`` is the
+#: backend's type for floating-point numbers.
+MIGRATIONS: dict[int, tuple[str, ...]] = {
+    2: (
+        # The judged texts as JSON, only with JUDGE_STORE_INPUTS.
+        "ALTER TABLE run_rows ADD COLUMN inputs TEXT",
+        # What people said about judged rows. ``source`` tells how the row was picked, because
+        # only a random pick says something about the judge as a whole.
+        """CREATE TABLE reviews (
+    run_id TEXT NOT NULL,
+    row_id TEXT NOT NULL,
+    reviewer TEXT NOT NULL DEFAULT '',
+    verdict TEXT,
+    score {REAL},
+    comment TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL,
+    reasons TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (run_id, row_id, reviewer),
+    FOREIGN KEY (run_id, row_id) REFERENCES run_rows(run_id, row_id) ON DELETE CASCADE
+)""",
+        """CREATE TABLE judge_profiles (
+    name TEXT PRIMARY KEY,
+    settings TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+)""",
+    ),
+}
+
 
 class ExperimentError(LLMJudgeError):
     """An experiment, run or comparison request is invalid."""
+
+
+class StoreUnavailableError(ExperimentError):
+    """The store's database can't be used right now; the same request may work later."""
 
 
 def is_postgres_url(location: str | Path) -> bool:
@@ -140,13 +181,19 @@ def redact_url(url: str) -> str:
     return _USER_PASSWORD.sub(r"\1***@", _QUERY_PASSWORD.sub(r"\1***", url))
 
 
+def _lower(text: str | None) -> str | None:
+    return None if text is None else text.lower()
+
+
 class SqliteBackend:
     """The default backend: one SQLite file (or ``:memory:``), from the standard library."""
 
     order_runs = "r.rowid"
     order_rows = "rowid"
+    real_type = "REAL"
 
     def __init__(self, path: str | Path) -> None:
+        self._path = str(path)
         self._conn = self._connect(path)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
@@ -158,6 +205,8 @@ class SqliteBackend:
             if str(path) != ":memory:":
                 Path(path).parent.mkdir(parents=True, exist_ok=True)
             connection = sqlite3.connect(str(path), check_same_thread=False)
+            # Its own LOWER knows ASCII letters only, so a search for "über" would miss "Über".
+            connection.create_function("LOWER", 1, _lower, deterministic=True)
             # SQLite reads the file on the first query, and only then notices another format.
             connection.execute("PRAGMA schema_version")
         except (OSError, sqlite3.Error) as exc:
@@ -169,10 +218,53 @@ class SqliteBackend:
     def create_schema(self) -> None:
         self._conn.executescript(_SQLITE_SCHEMA)
 
+    def back_up(self, version: int) -> Path | None:
+        """Copy the database beside itself before an upgrade from ``version``."""
+        if self._path == ":memory:":
+            return None
+        copy = Path(f"{self._path}.v{version}.bak")
+        # Under another name until it is whole, so that half a copy never passes for one.
+        part = Path(f"{copy}.{secrets.token_hex(4)}.part")
+        try:
+            target = sqlite3.connect(str(part))
+            try:
+                self._conn.backup(target)
+                found = target.execute("SELECT value FROM meta WHERE key = 'schema_version'")
+                upgraded = found.fetchone()[0] != str(version)
+            finally:
+                target.close()
+            if upgraded:  # by another program, which has made its copy
+                part.unlink()
+                return copy
+            number = 1
+            while copy.exists():
+                if filecmp.cmp(part, copy, shallow=False):  # from an upgrade that didn't finish
+                    part.unlink()
+                    return copy
+                # From an earlier upgrade, after which somebody went back and recorded more.
+                number += 1
+                copy = Path(f"{self._path}.v{version}-{number}.bak")
+            part.replace(copy)
+        except (OSError, sqlite3.Error) as exc:
+            part.unlink(missing_ok=True)
+            if copy.exists():  # another program was upgrading too, and got there first
+                return copy
+            raise ExperimentError(
+                f"Could not back up the experiment store to {copy} before upgrading it: {exc}"
+            ) from exc
+        return copy
+
+    def lock_schema(self) -> None:
+        """Keep other programs out until this transaction ends."""
+        self._conn.execute("BEGIN IMMEDIATE")
+
     @contextmanager
     def transaction(self) -> Iterator[SqliteBackend]:
-        with self._conn:
-            yield self
+        try:
+            with self._conn:
+                yield self
+        except sqlite3.OperationalError as exc:  # locked by another program, disk full, ...
+            raise StoreUnavailableError(f"The experiment store can't be used: {exc}.") from exc
 
     def execute(self, sql: str, params: Sequence[Any] = ()) -> list[dict[str, Any]]:
         return [dict(row) for row in self._conn.execute(sql, params).fetchall()]
@@ -189,6 +281,7 @@ class PostgresBackend:
 
     order_runs = "r.seq"
     order_rows = "seq"
+    real_type = "DOUBLE PRECISION"
 
     def __init__(self, url: str) -> None:
         try:
@@ -198,15 +291,28 @@ class PostgresBackend:
             raise ExperimentError(
                 'A PostgreSQL store needs psycopg: pip install "llm-as-judge-platform[postgres]".'
             ) from exc
+        self._url = url
+        self._psycopg = psycopg
+        self._row_factory = dict_row
+        self._conn = self._connect()
+
+    def _connect(self) -> Any:
+        options: dict[str, Any] = {}
+        if "connect_timeout" not in self._url:  # else a dead server blocks every request
+            options["connect_timeout"] = _CONNECT_TIMEOUT_SECONDS
         try:
             # prepare_threshold=None: no server-side prepared statements, which
             # transaction poolers (Supabase's port 6543, PgBouncer) don't support.
-            self._conn = psycopg.connect(
-                url, autocommit=True, row_factory=dict_row, prepare_threshold=None
+            return self._psycopg.connect(
+                self._url,
+                autocommit=True,
+                row_factory=self._row_factory,
+                prepare_threshold=None,
+                **options,
             )
-        except psycopg.Error as exc:
-            raise ExperimentError(
-                f"Could not connect to the PostgreSQL store at {redact_url(url)}: "
+        except self._psycopg.Error as exc:
+            raise StoreUnavailableError(
+                f"Could not connect to the PostgreSQL store at {redact_url(self._url)}: "
                 f"{type(exc).__name__}"
             ) from None
 
@@ -218,10 +324,38 @@ class PostgresBackend:
         for statement in _POSTGRES_SCHEMA:
             self._conn.execute(statement)
 
+    def back_up(self, version: int) -> Path | None:
+        """Nothing: the steps only add, and a server has its own backups."""
+        return None
+
+    def lock_schema(self) -> None:
+        """Keep other programs out until this transaction ends."""
+        self._conn.execute("SELECT value FROM meta WHERE key = 'schema_version' FOR UPDATE")
+
     @contextmanager
     def transaction(self) -> Iterator[PostgresBackend]:
-        with self._conn.transaction():
-            yield self
+        """A transaction, on a new connection if the server dropped the old one.
+
+        Servers and poolers close idle connections, and a paused Supabase project closes all
+        of them. That shows when the transaction begins, before any statement ran, so
+        beginning once more is safe. A connection lost later on is reported instead: only the
+        caller knows whether to repeat its work.
+        """
+        lost = (self._psycopg.OperationalError, self._psycopg.InterfaceError)
+        try:
+            with ExitStack() as stack:
+                try:
+                    stack.enter_context(self._conn.transaction())
+                except lost:
+                    self._conn.close()
+                    self._conn = self._connect()
+                    stack.enter_context(self._conn.transaction())
+                yield self
+        except lost as exc:
+            raise StoreUnavailableError(
+                f"The PostgreSQL store at {redact_url(self._url)} can't be used: "
+                f"{type(exc).__name__}"
+            ) from exc
 
     def execute(self, sql: str, params: Sequence[Any] = ()) -> list[dict[str, Any]]:
         cursor = self._conn.execute(self._sql(sql), params)

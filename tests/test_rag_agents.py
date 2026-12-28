@@ -67,6 +67,20 @@ def test_rag_metrics_are_computed_from_the_verdicts():
     assert "REFERENCE" in system and "reference_statements" in system
 
 
+def test_rag_flags_claims_called_supported_without_naming_a_passage():
+    claims = [
+        {"claim": "Paris is the capital.", "supported": True, "context_ids": [1]},
+        {"claim": "France won in 1998.", "supported": True, "context_ids": []},
+        {"claim": "Paris is old.", "supported": False, "context_ids": []},
+    ]
+    result = _judge(FakeProvider(_rag_payload(claims=claims))).evaluate_rag("q?", CONTEXTS, "a")
+    [warning] = [w for w in result.warnings if w.code == "claim_without_evidence"]
+    assert "France won in 1998." in warning.message and warning.candidate == "answer"
+    assert "Paris is" not in warning.message
+    # Warnings never change scores: the judge's verdicts stand.
+    assert result.faithfulness == pytest.approx(2 / 3, abs=1e-4)
+
+
 def test_rag_accepts_null_for_optional_parts_without_a_repair_call():
     provider = FakeProvider(
         _rag_payload(answer_relevance={"score": 10, "explanation": None}, reference_statements=None)

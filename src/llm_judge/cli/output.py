@@ -5,18 +5,21 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
 from pydantic import BaseModel
 
 from ..agents import AgentResult
+from ..calibration import ScoreAgreementReport, score_agreement_rows
 from ..datasets import DatasetReport, DatasetSummary
 from ..experiments import RunComparison
 from ..human_agreement import HumanAgreementReport, human_agreement_rows
-from ..models import EvaluationWarning, JudgeResult, PointwiseResult, RankingResult
+from ..models import EvaluationWarning, JudgeResult, PointwiseResult, RankingResult, Usage
 from ..rag import RagResult
 from ..reliability import ConsistencyReport, JudgeAgreement
+from ..stress import StressReport, stress_rows
 
 
 def make_console_safe(stream: TextIO) -> None:
@@ -75,6 +78,31 @@ def _print_warnings(warnings: list[EvaluationWarning]) -> None:
             print(f"  - {warning.code}: {warning.message}")
 
 
+def _print_judged_by(metadata: Mapping[str, Any]) -> None:
+    """The last line of a result: who judged it, how long it took and what it used."""
+    parts = []
+    if "judge" in metadata:
+        parts.append(f"model: {metadata['judge']['model']}")
+    if "latency_seconds" in metadata:
+        parts.append(f"latency: {metadata['latency_seconds']}s")
+    if "usage" in metadata:
+        parts.append(Usage.model_validate(metadata["usage"]).describe())
+    if parts:
+        print(f"\n({', '.join(parts)})")
+
+
+def _print_panel(metadata: Mapping[str, Any]) -> None:
+    """What each member of a panel gave on its own."""
+    for member in metadata.get("panel") or []:
+        given = (
+            f"{member['overall_score']:.3f}"
+            if "overall_score" in member
+            else f"A={member['overall_score_a']:.3f} B={member['overall_score_b']:.3f} "
+            f"-> winner {member['overall_winner']}"
+        )
+        print(f"  ({member['provider']}/{member['model']}) {given}")
+
+
 def print_judgment(result: JudgeResult) -> None:
     print(f"\nOverall winner: {result.overall_winner.value.upper()}")
     if result.overall_comment:
@@ -89,10 +117,9 @@ def print_judgment(result: JudgeResult) -> None:
             f"  [{score.criterion}] A={score.output_a_score} "
             f"B={score.output_b_score} -> winner {score.winner.value}"
         )
+    _print_panel(result.metadata)
     _print_warnings(result.warnings)
-    model = result.metadata.get("model")
-    if model:
-        print(f"\n(model: {model}, latency: {result.metadata.get('latency_seconds')}s)")
+    _print_judged_by(result.metadata)
 
 
 def print_grade(result: PointwiseResult) -> None:
@@ -101,6 +128,7 @@ def print_grade(result: PointwiseResult) -> None:
     print(f"\n{label}: overall score {overall} (weighted, 0-1)")
     for score in result.criteria:
         print(f"  [{score.criterion}] {score.score:g} - {score.explanation}")
+    _print_panel(result.metadata)
     if result.feedback:
         print(f"\nFeedback: {result.feedback}")
     for title, items in (
@@ -117,6 +145,7 @@ def print_grade(result: PointwiseResult) -> None:
         if m.semantic_similarity is not None:
             print(f"  semantic similarity {m.semantic_similarity:.3f} ({m.embedding_model})")
     _print_warnings(result.warnings)
+    _print_judged_by(result.metadata)
 
 
 def print_ranking(result: RankingResult) -> None:
@@ -127,6 +156,7 @@ def print_ranking(result: RankingResult) -> None:
             record = f"  W-L-T {row.wins}-{row.losses}-{row.ties}"
         print(f"  {row.rank}. {row.candidate}  score {row.score:.3f}{record}")
     _print_warnings(result.warnings)
+    _print_judged_by(result.metadata)
 
 
 def print_rag(result: RagResult) -> None:
@@ -145,6 +175,7 @@ def print_rag(result: RagResult) -> None:
         mark = "relevant" if verdict.relevant else "not relevant"
         print(f"  context {verdict.context_id}: {mark}")
     _print_warnings(result.warnings)
+    _print_judged_by(result.metadata)
 
 
 def print_agent(result: AgentResult) -> None:
@@ -233,15 +264,45 @@ def print_run_summary(summary: DatasetSummary) -> None:
     if summary.warning_counts:
         counts = ", ".join(f"{k}={v}" for k, v in summary.warning_counts.items())
         print(f"  warnings: {counts}")
+    for judge, rows in summary.fallback_rows.items():
+        print(f"  judged by the fallback {judge}: {rows} of {summary.succeeded} row(s)")
+    if summary.usage is not None:
+        print(f"  {summary.usage.describe()}")
 
 
 def print_human_agreement(report: HumanAgreementReport) -> None:
     print(f"\n{report.judge} on {report.items} labelled row(s), {report.votes} human vote(s)\n")
-    for measure, value, interval, against in human_agreement_rows(report):
+    _print_measures(human_agreement_rows(report), report.notes)
+
+
+def print_score_agreement(report: ScoreAgreementReport) -> None:
+    print(f"\n{report.judge} on {report.items} labelled row(s), {report.votes} human score(s)\n")
+    _print_measures(score_agreement_rows(report), report.notes)
+
+
+def print_stress(report: StressReport) -> None:
+    gained = "lead" if report.kind == "pairwise" else "score"
+    print(f"\n{report.judge} on {report.rows} row(s)")
+    for change, changed, without, more, shift in stress_rows(report):
+        print(f"\n  {change}")
+        print(f"    verdicts changed   {changed}")
+        if without != "-":
+            print(f"    without it         {without}  (more often with it: {more})")
+        if shift != "-":
+            print(f"    change in {gained:<9}{shift}")
+    _print_notes(report.notes)
+
+
+def _print_notes(notes: Sequence[str]) -> None:
+    for note in notes:
+        print(f"\n  note: {note}")
+
+
+def _print_measures(rows: Sequence[tuple[str, str, str, str]], notes: Sequence[str]) -> None:
+    for measure, value, interval, against in rows:
         print(f"  {measure:<43} {value:>12}  [{interval}]")
         print(f"  {'':<43} {'':>12}  {against}")
-    for note in report.notes:
-        print(f"\n  note: {note}")
+    _print_notes(notes)
 
 
 def print_comparison(c: RunComparison) -> None:

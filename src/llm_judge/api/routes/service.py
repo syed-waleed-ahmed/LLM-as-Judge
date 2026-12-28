@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from collections import Counter
+
 from fastapi import APIRouter
 
 from ... import __version__
 from ...criteria import CRITERIA_PRESETS, REFERENCE_CRITERIA_PRESETS
 from ...exceptions import LLMJudgeError
+from ...observe import Activity
 from ...providers import registry
 from ..schemas import CriteriaOut, ProviderOut, StatusOut
 from ..state import State
@@ -17,10 +20,13 @@ router = APIRouter(tags=["service"])
 @router.get("/system/status", response_model=StatusOut)
 def system_status(state: State) -> StatusOut:
     settings = state.settings
+    model: str | None = None
+    activity: Activity | None = None
     try:
-        model: str | None = state.judge().provider.model
+        judge = state.judge()
+        model, activity = judge.provider.model, judge.activity()
     except LLMJudgeError:
-        model = None
+        pass  # the health check below says why
     return StatusOut(
         version=__version__,
         provider=settings.provider,
@@ -38,6 +44,8 @@ def system_status(state: State) -> StatusOut:
             "max_candidates": settings.max_candidates,
             "max_input_chars": settings.max_input_chars,
         },
+        activity=activity,
+        jobs=dict(Counter(job.status for job in state.jobs.list())),
     )
 
 

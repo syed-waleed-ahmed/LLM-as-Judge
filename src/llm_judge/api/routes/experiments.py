@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Response
 from fastapi.responses import PlainTextResponse
 
+from ...datasets import DatasetKind
 from ...experiments import Experiment, RunComparison, RunInfo, compare_runs, run_report
+from ...experiments.store import RunStatus
 from ...reliability import JudgeAgreement, judge_agreement
 from ..errors import ApiError
 from ..schemas import ExperimentDetail, RowsPage, StatisticsOut
@@ -42,14 +45,40 @@ def get_experiment(
 
 
 @router.get("/runs", response_model=RowsPage, tags=["experiments"])
-def runs(state: State, experiment: str | None = None, offset: int = 0, limit: int = 50) -> RowsPage:
+def runs(
+    state: State,
+    experiment: str | None = None,
+    kind: DatasetKind | None = None,
+    status: RunStatus | None = None,
+    judge: Annotated[str | None, Query(description="provider/model")] = None,
+    q: Annotated[str, Query(description="Words to find", max_length=200)] = "",
+    since: datetime | None = None,
+    offset: int = 0,
+    limit: int = 50,
+) -> RowsPage:
+    """The runs that match every filter, newest first.
+
+    `q` finds runs whose id, name, experiment, dataset, judge and notes hold every word.
+    """
     offset, limit = clamp_page(offset, limit)
     store = state.store()
-    items = store.list_runs(experiment=experiment, limit=limit, offset=offset)
+    items = store.list_runs(
+        experiment=experiment,
+        kind=kind,
+        status=status,
+        judge=judge,
+        search=q,
+        since=since,
+        limit=limit,
+        offset=offset,
+    )
+    total = store.count_runs(
+        experiment=experiment, kind=kind, status=status, judge=judge, search=q, since=since
+    )
     return RowsPage(
         offset=offset,
         limit=limit,
-        total=store.count_runs(experiment=experiment),
+        total=total,
         rows=[r.model_dump(mode="json") for r in items],
     )
 
@@ -104,12 +133,14 @@ def get_run_report(
 def get_run_rows(run_id: str, state: State, offset: int = 0, limit: int = 50) -> RowsPage:
     run = _require_run(state, run_id)
     offset, limit = clamp_page(offset, limit)
-    rows = state.store().get_rows(run.id)
+    store = state.store()
     return RowsPage(
         offset=offset,
         limit=limit,
-        total=len(rows),
-        rows=[r.model_dump(mode="json") for r in rows[offset : offset + limit]],
+        total=store.count_rows(run.id),
+        rows=[
+            r.model_dump(mode="json") for r in store.get_rows(run.id, limit=limit, offset=offset)
+        ],
     )
 
 

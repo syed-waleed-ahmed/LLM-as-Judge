@@ -10,6 +10,7 @@ prefixed with a single quote. Numbers are left untouched.
 from __future__ import annotations
 
 import csv
+import io
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -29,10 +30,17 @@ def safe_rows(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return [{key: safe_cell(value) for key, value in row.items()} for row in rows]
 
 
-def write_csv(path: Path, rows: Sequence[Mapping[str, Any]]) -> None:
-    """Write :func:`safe_rows` as CSV. The header has every column that any row uses."""
+def csv_text(rows: Sequence[Mapping[str, Any]]) -> str:
+    """:func:`safe_rows` as CSV. The header has every column that any row uses."""
     columns = list(dict.fromkeys(column for row in rows for column in row))
-    with path.open("w", encoding="utf-8", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=columns)
-        writer.writeheader()
-        writer.writerows(safe_rows(rows))
+    out = io.StringIO(newline="")
+    writer = csv.DictWriter(out, fieldnames=columns)
+    # Columns are named after criteria, and anybody can name one.
+    writer.writerow({column: safe_cell(column) for column in columns})
+    writer.writerows(safe_rows(rows))
+    return out.getvalue()
+
+
+def write_csv(path: Path, rows: Sequence[Mapping[str, Any]]) -> None:
+    """Write :func:`csv_text` to a file."""
+    path.write_text(csv_text(rows), encoding="utf-8", newline="")

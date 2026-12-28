@@ -84,9 +84,73 @@ def test_a_dataset_without_labels_is_refused_before_judging(tmp_path, capsys):
     assert not (tmp_path / "out.jsonl").exists()
 
 
-def test_validate_rejects_a_graded_dataset(tmp_path, capsys):
-    assert _validate(tmp_path, [{"task_description": "t", "output": "o"}]) == 2
-    assert "output_a" in capsys.readouterr().out
+def _graded(i: int, label: object = None) -> dict:
+    row = {
+        "id": f"g{i}",
+        "task_description": f"Explain photosynthesis in plants, part {i}.",
+        "output": LONG if i % 2 else "No idea.",
+    }
+    return row | ({"human_score": label} if label is not None else {})
+
+
+def test_validate_grades_against_human_scores(tmp_path, capsys):
+    rows = [_graded(i, 5 if i % 2 else 1) for i in range(6)] + [_graded(6)]
+    report = tmp_path / "scores.md"
+    assert _validate(tmp_path, rows, "--human-scale", "1-5", "--report", str(report)) == 0
+    printed = capsys.readouterr().out
+    assert "Rank correlation with people" in printed
+    assert "not an LLM" in printed
+    assert "Skipping 1 row(s) without a human label" in printed
+    assert report.read_text("utf-8").startswith("# Judge agreement with human scores")
+    written = [json.loads(x) for x in (tmp_path / "out.jsonl").read_text("utf-8").splitlines()]
+    assert [r["human_score"] for r in written] == ["0", "1", "0", "1", "0", "1"]
+
+
+def test_a_pass_threshold_judges_the_unlabelled_rows_too(tmp_path, capsys):
+    rows = [_graded(i, "pass" if i % 2 else "fail") for i in range(24)]
+    rows += [_graded(i) for i in range(24, 40)]
+    assert _validate(tmp_path, rows, "--pass-threshold", "0.3", "--json") == 0
+    passes = json.loads(capsys.readouterr().out)["pass_rate"]
+    assert (passes["human_passes"], passes["human_fails"], passes["unlabelled"]) == (12, 12, 16)
+    assert passes["judge_rate"]["value"] == 0.5
+    assert passes["corrected_rate"]["value"] == 0.5
+
+
+@pytest.mark.parametrize(
+    "rows,options,reason",
+    [
+        ([_graded(1)], (), "human_score column"),
+        ([_graded(1, 1), _graded(2, 4)], (), "--human-scale"),
+        ([_graded(1, 1)], ("--single-order",), "pairwise data"),
+        ([_row(1)], ("--pass-threshold", "0.5"), "graded data"),
+        ([_row(1)], ("--human-scale", "1-5"), "graded data"),
+        ([_graded(1, 9)], ("--human-scale", "1-5"), "--skip-invalid"),
+    ],
+)
+def test_labels_that_cannot_be_used_are_refused_before_judging(
+    tmp_path, capsys, rows, options, reason
+):
+    assert _validate(tmp_path, rows, *options) == 2
+    assert reason in capsys.readouterr().err
+    assert not (tmp_path / "out.jsonl").exists()
+
+
+@pytest.mark.parametrize("scale", ["5", "5-1", "1-1", "a-b", "1 to 5"])
+def test_an_unreadable_scale_is_a_usage_error(tmp_path, capsys, scale):
+    with pytest.raises(SystemExit):
+        _validate(tmp_path, [_graded(1, 1)], "--human-scale", scale)
+    assert "such as 1-5" in capsys.readouterr().err
+
+
+def test_batch_says_when_it_leaves_the_human_scores_out(tmp_path, capsys):
+    source, out = _write(tmp_path, [_graded(1, 1), _graded(2, 4)]), tmp_path / "out.jsonl"
+    command = ["batch", "--input", str(source), "--output", str(out)]
+    assert main(command) == 0
+    assert "human_score column is left out" in capsys.readouterr().err
+    assert main([*command, "--human-scale", "1-5"]) == 0
+    assert "human_score" not in capsys.readouterr().err
+    written = [json.loads(line) for line in out.read_text("utf-8").splitlines()]
+    assert [r["human_score"] for r in written] == ["0", "0.75"]
 
 
 def test_validate_writes_a_markdown_report(tmp_path, capsys):

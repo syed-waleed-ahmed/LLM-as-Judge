@@ -5,5 +5,7 @@
 #
 # Editable on purpose: Streamlit Community Cloud only reinstalls requirements when
 # this file changes. A regular install would keep running the package version from
-# the first deploy while the dashboard code updates, so the two drift apart.
+# the first deploy while the dashboard code updates, so the two drift apart. For the
+# same reason, a higher minimum version in pyproject.toml needs a change here too.
+# Minimum Streamlit: 1.56 (hidden pages, table selections set from code).
 -e .[ui]

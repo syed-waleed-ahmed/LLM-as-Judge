@@ -13,9 +13,9 @@ from fastapi import Depends, Request
 from ..config import Settings
 from ..exceptions import LLMJudgeError
 from ..experiments import ExperimentStore
+from ..jobs import JobManager
 from ..judge import Judge
 from .errors import ApiError
-from .jobs import JobManager
 from .schemas import ProviderHealthOut
 from .security import RateLimiter, key_matches, parse_keys, presented_key
 
@@ -33,6 +33,7 @@ class AppState:
         self.api_keys = parse_keys(settings.api_keys)
         self.limiter = RateLimiter(settings.api_rate_limit_per_minute)
         self.slots = threading.BoundedSemaphore(settings.api_max_concurrent)
+        #: Its folder is opened when the server starts, see ``resume_jobs`` in ``routes.jobs``.
         self.jobs = JobManager(max_running=1, max_queued=settings.api_max_queued_jobs)
         self._health: tuple[float, ProviderHealthOut] | None = None
 
@@ -44,10 +45,7 @@ class AppState:
             base = self._judge
         if mitigate is None or mitigate == base.settings.mitigate_position_bias:
             return base
-        return Judge(
-            provider=base.provider,
-            settings=base.settings.model_copy(update={"mitigate_position_bias": mitigate}),
-        )
+        return base.with_settings(mitigate_position_bias=mitigate)
 
     def store(self) -> ExperimentStore:
         """The experiment store."""

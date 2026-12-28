@@ -34,6 +34,7 @@ _ADD_COMMANDS: tuple[Callable[[Commands], None], ...] = (
     evaluations.add_evaluate,
     datasets.add_batch,
     datasets.add_validate,
+    datasets.add_stress,
     datasets.add_datasets,
     experiments.add_experiments,
     datasets.add_benchmark,
@@ -79,7 +80,10 @@ def main(argv: list[str] | None = None) -> int:
     make_console_safe(sys.stdout)
     make_console_safe(sys.stderr)
     args = build_parser().parse_args(argv)
-    configure_logging(args.log_level or os.environ.get("LOG_LEVEL", "INFO"))
+    # Until the settings are loaded, which also reads them from .env.
+    configure_logging(
+        args.log_level or os.environ.get("LOG_LEVEL", "INFO"), os.environ.get("LOG_FORMAT", "text")
+    )
     handler: Callable[[argparse.Namespace], int] = args.handler
     try:
         return handler(args)

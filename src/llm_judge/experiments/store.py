@@ -6,32 +6,37 @@ see ``JUDGE_DB_PATH``). Set ``JUDGE_DB_PATH`` to a PostgreSQL URL instead, for
 example a free Supabase project's connection string, to share runs across machines
 (``pip install "llm-as-judge-platform[postgres]"``). Both backends store the same data.
 
-Privacy: raw task text, outputs and references are **not** stored, only their
-content hashes (which match rows across runs) plus the judge's results.
-Explanations in those results can still quote the evaluated text, so treat the
-database like the dataset it came from.
+Privacy: raw task text, outputs and references are **not** stored unless
+``JUDGE_STORE_INPUTS`` is on, only their content hashes (which match rows across
+runs) plus the judge's results. Explanations in those results can still quote the
+evaluated text, so treat the database like the dataset it came from.
+
+A database of an older version is upgraded when it is opened. A SQLite file is
+copied to ``<file>.v<version>.bak`` first.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import secrets
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from ..datasets import RunReport, record_fingerprint, summarize
-from ..datasets.records import PairwiseRecord
+from ..datasets.records import REQUIRED_FIELDS, PairwiseRecord, kind_of
 from ..datasets.runner import RowOutcome, flat_row
 from ..models import JudgeResult, PointwiseResult
 from ..prompts import PROMPT_VERSION
 from .backends import (
+    MIGRATIONS,
     SCHEMA_VERSION,
     ExperimentError,
     PostgresBackend,
@@ -40,7 +45,12 @@ from .backends import (
     redact_url,
 )
 
+logger = logging.getLogger(__name__)
+
 RunStatus = Literal["completed", "completed_with_errors", "interrupted"]
+#: How a reviewed row was picked: at random, because something flagged it, or by hand. ``seen`` is
+#: for a reviewer who knew the judge's answer, whatever row it was.
+ReviewSource = Literal["random", "flagged", "chosen", "seen"]
 
 
 class Experiment(BaseModel):
@@ -92,6 +102,41 @@ class StoredRow(BaseModel):
     overall_score_b: float | None
     flat: dict[str, Any]
     result: dict[str, Any] | None
+    #: The judged texts by field name, if the run was recorded with ``JUDGE_STORE_INPUTS``.
+    inputs: dict[str, str] | None = None
+
+
+class Review(BaseModel):
+    """What a person says about one judged row, next to the judge's own verdict."""
+
+    run_id: str
+    row_id: str
+    #: Who reviewed it, or empty. A reviewer has one review per row, the latest.
+    reviewer: str = ""
+    #: The better output of a pairwise row.
+    verdict: Literal["A", "B", "tie"] | None = None
+    #: The overall score of a graded row, on the 0-1 scale of ``overall_score``.
+    score: float | None = Field(default=None, ge=0, le=1)
+    comment: str = ""
+    source: ReviewSource = "chosen"
+    #: Why the row was flagged, such as ``close_call`` or a warning's code.
+    reasons: list[str] = Field(default_factory=list)
+    created_at: str = ""
+
+    @model_validator(mode="after")
+    def _one_answer(self) -> Review:
+        if (self.verdict is None) == (self.score is None):
+            raise ValueError("A review needs either a verdict or a score.")
+        return self
+
+
+class JudgeProfile(BaseModel):
+    """A named set of judging choices."""
+
+    name: str
+    settings: dict[str, Any]
+    created_at: str
+    updated_at: str
 
 
 def _now() -> str:
@@ -109,11 +154,11 @@ def _hash(text: str) -> str:
 
 _ROW_COLUMNS = (
     "run_id, row_id, ok, error, task_hash, content_fingerprint, models, overall_winner, "
-    "overall_score, overall_score_a, overall_score_b, flat, result"
+    "overall_score, overall_score_a, overall_score_b, flat, result, inputs"
 )
 
 
-def _row_values(run_id: str, outcome: RowOutcome) -> tuple[object, ...]:
+def _row_values(run_id: str, outcome: RowOutcome, *, with_inputs: bool) -> tuple[object, ...]:
     """The values of ``_ROW_COLUMNS`` for one evaluated record."""
     record, result = outcome.record, outcome.result
     if isinstance(record, PairwiseRecord):
@@ -136,7 +181,48 @@ def _row_values(run_id: str, outcome: RowOutcome) -> tuple[object, ...]:
         pairwise.overall_score_b if pairwise else None,
         json.dumps(flat_row(outcome), ensure_ascii=False, default=str),
         json.dumps(result.model_dump(mode="json"), ensure_ascii=False) if result else None,
+        json.dumps(record.model_dump(include=set(REQUIRED_FIELDS[kind_of(record)])))
+        if with_inputs
+        else None,
     )
+
+
+_JUDGE = "r.judge_provider || '/' || r.judge_model"
+_SEARCHED = " || ' ' || ".join(
+    ("r.id", "r.name", "COALESCE(e.name, '')", "r.dataset_source", _JUDGE, "r.notes")
+)
+
+
+def _literal(text: str) -> str:
+    """``text`` for a LIKE pattern in which "%" and "_" match themselves."""
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _run_filter(
+    experiment: str | None,
+    kind: str | None,
+    status: str | None,
+    judge: str | None,
+    search: str,
+    since: datetime | None,
+) -> tuple[str, list[str]]:
+    """The WHERE clause (or nothing) for a list of runs, and its parameters."""
+    wanted = {"e.name": experiment, "r.kind": kind, "r.status": status, _JUDGE: judge}
+    clauses = [f"{column} = ?" for column, value in wanted.items() if value is not None]
+    params = [value for value in wanted.values() if value is not None]
+    for word in search.split():
+        clauses.append(f"LOWER({_SEARCHED}) LIKE LOWER(?) ESCAPE '\\'")
+        params.append(f"%{_literal(word)}%")
+    if since is not None:
+        # Stored times are UTC and have one format, so they sort as text.
+        since = since if since.tzinfo else since.replace(tzinfo=UTC)
+        try:
+            since = since.astimezone(UTC)
+        except OverflowError:  # the first or last day of the calendar: hours don't matter
+            since = since.replace(tzinfo=UTC)
+        clauses.append("r.created_at >= ?")
+        params.append(since.isoformat(timespec="seconds"))
+    return (f" WHERE {' AND '.join(clauses)}" if clauses else ""), params
 
 
 class ExperimentStore:
@@ -182,18 +268,45 @@ class ExperimentStore:
             yield backend
 
     def _migrate(self) -> None:
+        """Create the tables, or bring those of an older version up to date step by step."""
         with self._tx() as db:
             db.create_schema()
-            rows = db.execute("SELECT value FROM meta WHERE key = 'schema_version'")
-            if not rows:
-                db.execute(
-                    "INSERT INTO meta (key, value) VALUES ('schema_version', ?)",
-                    (str(SCHEMA_VERSION),),
-                )
-            elif int(rows[0]["value"]) > SCHEMA_VERSION:
-                raise ExperimentError(
-                    f"{self.location} was created by a newer llm-judge (schema {rows[0]['value']})."
-                )
+            db.execute(
+                "INSERT INTO meta (key, value) VALUES ('schema_version', '1') "
+                "ON CONFLICT (key) DO NOTHING"
+            )
+            version = self._schema_version(db)
+            has_data = any(
+                db.execute(f"SELECT 1 AS n FROM {table} LIMIT 1")  # nosec B608 - fixed names
+                for table in ("experiments", "runs")
+            )
+        if version > SCHEMA_VERSION:
+            raise ExperimentError(
+                f"{self.location} was created by a newer llm-judge (schema {version})."
+            )
+        if version == SCHEMA_VERSION:
+            return
+        if has_data:
+            with self._lock:
+                copy = self._backend.back_up(version)
+            logger.info(
+                "Upgrading the experiment store at %s from schema %s to %s%s.",
+                self.location,
+                version,
+                SCHEMA_VERSION,
+                f" (the old one is kept in {copy})" if copy else "",
+            )
+        with self._tx() as db:
+            db.lock_schema()
+            # Read again: another program may have upgraded it in the meantime.
+            for step in range(self._schema_version(db) + 1, SCHEMA_VERSION + 1):
+                for statement in MIGRATIONS[step]:
+                    db.execute(statement.replace("{REAL}", db.real_type))
+                db.execute("UPDATE meta SET value = ? WHERE key = 'schema_version'", (str(step),))
+
+    @staticmethod
+    def _schema_version(db: SqliteBackend | PostgresBackend) -> int:
+        return int(db.execute("SELECT value FROM meta WHERE key = 'schema_version'")[0]["value"])
 
     # -- experiments ---------------------------------------------------------------
 
@@ -248,8 +361,9 @@ class ExperimentStore:
         dataset_source: str = "",
         dataset_fingerprint: str | None = None,
         notes: str = "",
+        store_inputs: bool = False,
     ) -> RunInfo:
-        """Persist a dataset run and its rows."""
+        """Persist a dataset run and its rows, with the judged texts if ``store_inputs``."""
         run_id = _new_run_id()
         experiment_id = self.ensure_experiment(experiment).id if experiment else None
         if report.complete and report.failed == 0:
@@ -259,7 +373,9 @@ class ExperimentStore:
         else:
             status = "interrupted"
         summary = summarize(report).model_dump(mode="json")
-        rows = [_row_values(run_id, outcome) for outcome in report.outcomes]
+        rows = [
+            _row_values(run_id, outcome, with_inputs=store_inputs) for outcome in report.outcomes
+        ]
 
         with self._tx() as db:
             db.execute(
@@ -293,7 +409,7 @@ class ExperimentStore:
             if rows:
                 db.executemany(
                     f"INSERT INTO run_rows ({_ROW_COLUMNS}) "  # nosec B608 - constant column list
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     rows,
                 )
         info = self.get_run(run_id)
@@ -317,12 +433,10 @@ class ExperimentStore:
     def get_run(self, run_id: str) -> RunInfo | None:
         """Look up a run by id, or by a unique id prefix."""
         with self._tx() as db:
-            # Escape LIKE wildcards so "%" or "_" in user input match literally.
-            prefix = run_id.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             rows = db.execute(
                 f"{self._RUN_SELECT} WHERE r.id = ? OR r.id LIKE ? ESCAPE '\\' "
                 "ORDER BY (r.id = ?) DESC, r.id",
-                (run_id, f"{prefix}%", run_id),
+                (run_id, f"{_literal(run_id)}%", run_id),
             )
         if not rows:
             return None
@@ -337,29 +451,52 @@ class ExperimentStore:
         return run
 
     def list_runs(
-        self, *, experiment: str | None = None, limit: int = 50, offset: int = 0
+        self,
+        *,
+        experiment: str | None = None,
+        kind: str | None = None,
+        status: str | None = None,
+        judge: str | None = None,
+        search: str = "",
+        since: datetime | None = None,
+        limit: int = 50,
+        offset: int = 0,
     ) -> list[RunInfo]:
-        """Most recent runs first, optionally filtered by experiment."""
-        query = self._RUN_SELECT
-        params: list[Any] = []
-        if experiment is not None:
-            query += " WHERE e.name = ?"
-            params.append(experiment)
+        """The most recent runs that match every filter, newest first.
+
+        ``judge`` is ``provider/model``, as :meth:`list_judges` gives it. ``search`` finds runs
+        whose id, name, experiment, dataset, judge and notes hold every word, in any case.
+        """
+        where, params = _run_filter(experiment, kind, status, judge, search, since)
         # Insertion order (rowid / seq), unlike created_at with its 1 s resolution.
-        query += f" ORDER BY {self._backend.order_runs} DESC LIMIT ? OFFSET ?"
-        params += [limit, offset]
+        query = (
+            f"{self._RUN_SELECT}{where} ORDER BY {self._backend.order_runs} DESC LIMIT ? OFFSET ?"
+        )
         with self._tx() as db:
-            rows = db.execute(query, params)
+            rows = db.execute(query, [*params, limit, offset])
         return [self._run_from_row(r) for r in rows]
 
-    def count_runs(self, *, experiment: str | None = None) -> int:
+    def count_runs(
+        self,
+        *,
+        experiment: str | None = None,
+        kind: str | None = None,
+        status: str | None = None,
+        judge: str | None = None,
+        search: str = "",
+        since: datetime | None = None,
+    ) -> int:
+        """How many runs match the filters of :meth:`list_runs`."""
+        where, params = _run_filter(experiment, kind, status, judge, search, since)
         query = "SELECT COUNT(*) AS n FROM runs r LEFT JOIN experiments e ON e.id = r.experiment_id"
-        params: list[Any] = []
-        if experiment is not None:
-            query += " WHERE e.name = ?"
-            params.append(experiment)
         with self._tx() as db:
-            return int(db.execute(query, params)[0]["n"])
+            return int(db.execute(f"{query}{where}", params)[0]["n"])
+
+    def list_judges(self) -> list[str]:
+        """Every judge that a stored run names, as ``provider/model``."""
+        with self._tx() as db:
+            rows = db.execute(f"SELECT DISTINCT {_JUDGE} AS judge FROM runs r")  # nosec B608
+        return sorted(r["judge"] for r in rows)
 
     def statistics(self) -> dict[str, Any]:
         """Aggregate counts across the whole store."""
@@ -377,14 +514,26 @@ class ExperimentStore:
             "runs_by_status": {r["status"]: int(r["n"]) for r in by_status},
         }
 
-    def get_rows(self, run_id: str) -> list[StoredRow]:
+    def count_rows(self, run_id: str) -> int:
+        """How many rows a run stored."""
         run = self.require_run(run_id)
         with self._tx() as db:
-            order = self._backend.order_rows  # a fixed backend constant, never input
-            rows = db.execute(
-                f"SELECT * FROM run_rows WHERE run_id = ? ORDER BY {order}",  # nosec B608
-                (run.id,),
-            )
+            rows = db.execute("SELECT COUNT(*) AS n FROM run_rows WHERE run_id = ?", (run.id,))
+        return int(rows[0]["n"])
+
+    def get_rows(
+        self, run_id: str, *, limit: int | None = None, offset: int = 0
+    ) -> list[StoredRow]:
+        """The rows of a run in the order they were judged: all of them, or one page."""
+        run = self.require_run(run_id)
+        order = self._backend.order_rows  # a fixed backend constant, never input
+        query = f"SELECT * FROM run_rows WHERE run_id = ? ORDER BY {order}"  # nosec B608
+        params: list[Any] = [run.id]
+        if limit is not None:
+            query += " LIMIT ? OFFSET ?"
+            params += [limit, offset]
+        with self._tx() as db:
+            rows = db.execute(query, params)
         out = []
         for data in rows:
             data.pop("run_id")
@@ -392,12 +541,118 @@ class ExperimentStore:
             data["ok"] = bool(data["ok"])
             data["models"] = json.loads(data["models"])
             data["flat"] = json.loads(data["flat"])
-            data["result"] = json.loads(data["result"]) if data["result"] else None
+            for key in ("result", "inputs"):
+                data[key] = json.loads(data[key]) if data[key] else None
             out.append(StoredRow(**data))
         return out
 
     def delete_run(self, run_id: str) -> None:
+        """Delete a run with its rows and their reviews."""
         run = self.require_run(run_id)
         with self._tx() as db:
-            db.execute("DELETE FROM run_rows WHERE run_id = ?", (run.id,))
+            for table in ("reviews", "run_rows"):
+                db.execute(f"DELETE FROM {table} WHERE run_id = ?", (run.id,))  # nosec B608
             db.execute("DELETE FROM runs WHERE id = ?", (run.id,))
+
+    # -- reviews -----------------------------------------------------------------------
+
+    def save_review(
+        self,
+        run_id: str,
+        row_id: str,
+        *,
+        verdict: Literal["A", "B", "tie"] | None = None,
+        score: float | None = None,
+        comment: str = "",
+        reviewer: str = "",
+        source: ReviewSource = "chosen",
+        reasons: Sequence[str] = (),
+    ) -> Review:
+        """Store a person's verdict (pairwise) or score (graded) for a row.
+
+        A second review by the same ``reviewer`` replaces the first.
+        """
+        run = self.require_run(run_id)
+        if (run.kind == "pairwise") != (verdict is not None):
+            wanted = "a verdict (A, B or tie)" if run.kind == "pairwise" else "a score from 0 to 1"
+            raise ExperimentError(f"A review of a {run.kind} row needs {wanted}.")
+        try:
+            review = Review(
+                run_id=run.id,
+                row_id=row_id,
+                reviewer=reviewer.strip(),
+                verdict=verdict,
+                score=score,
+                comment=comment.strip(),
+                source=source,
+                reasons=list(reasons),
+                created_at=_now(),
+            )
+        except ValueError as exc:
+            raise ExperimentError(f"Invalid review: {exc}") from exc
+        with self._tx() as db:
+            if not db.execute(
+                "SELECT row_id FROM run_rows WHERE run_id = ? AND row_id = ?", (run.id, row_id)
+            ):
+                raise ExperimentError(f"Run '{run.id}' has no row '{row_id}'.")
+            db.execute(
+                "INSERT INTO reviews (run_id, row_id, reviewer, verdict, score, comment, source, "
+                "reasons, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (run_id, row_id, reviewer) DO UPDATE SET verdict = excluded.verdict, "
+                "score = excluded.score, comment = excluded.comment, source = excluded.source, "
+                "reasons = excluded.reasons, created_at = excluded.created_at",
+                (
+                    review.run_id,
+                    review.row_id,
+                    review.reviewer,
+                    review.verdict,
+                    review.score,
+                    review.comment,
+                    review.source,
+                    json.dumps(review.reasons),
+                    review.created_at,
+                ),
+            )
+        return review
+
+    def list_reviews(self, run_id: str | None = None) -> list[Review]:
+        """Every review, or those of one run, oldest first."""
+        query, params = "SELECT * FROM reviews", []
+        if run_id is not None:
+            query += " WHERE run_id = ?"
+            params.append(self.require_run(run_id).id)
+        with self._tx() as db:
+            rows = db.execute(f"{query} ORDER BY created_at, run_id, row_id, reviewer", params)
+        return [Review(**{**row, "reasons": json.loads(row["reasons"])}) for row in rows]
+
+    def delete_review(self, run_id: str, row_id: str, *, reviewer: str = "") -> None:
+        with self._tx() as db:
+            db.execute(
+                "DELETE FROM reviews WHERE run_id = ? AND row_id = ? AND reviewer = ?",
+                (run_id, row_id, reviewer.strip()),
+            )
+
+    # -- judge profiles ------------------------------------------------------------------
+
+    def save_profile(self, name: str, settings: Mapping[str, Any]) -> None:
+        """Store judging choices under ``name``, replacing those it had."""
+        name = name.strip()
+        if not name:
+            raise ExperimentError("Profile names must be non-empty.")
+        with self._tx() as db:
+            db.execute(
+                "INSERT INTO judge_profiles (name, settings, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?) ON CONFLICT (name) DO UPDATE SET "
+                "settings = excluded.settings, updated_at = excluded.updated_at",
+                (name, json.dumps(dict(settings)), _now(), _now()),
+            )
+
+    def list_profiles(self) -> list[JudgeProfile]:
+        """The stored profiles by name."""
+        with self._tx() as db:
+            rows = db.execute("SELECT * FROM judge_profiles ORDER BY name")
+        return [JudgeProfile(**{**row, "settings": json.loads(row["settings"])}) for row in rows]
+
+    def delete_profile(self, name: str) -> None:
+        with self._tx() as db:
+            db.execute("DELETE FROM judge_profiles WHERE name = ?", (name.strip(),))

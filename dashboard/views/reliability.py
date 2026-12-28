@@ -8,8 +8,11 @@ import streamlit as st
 
 from dashboard import charts
 from dashboard.inputs import kept
+from dashboard.judge_bar import judge_bar, run_button
 from dashboard.layout import chart_theme
-from dashboard.results import forget_results, run_safely, save_result, saved_result
+from dashboard.render import metric_row, render_judge_badge
+from dashboard.results import ask, saved_result
+from dashboard.runs import COMPARE_PAGE, RUN_PAGE, run_label
 from dashboard.session import (
     app_settings,
     current_judge,
@@ -18,6 +21,7 @@ from dashboard.session import (
     session_settings,
 )
 from dashboard.text import plain
+from llm_judge.providers.base import judge_identity
 from llm_judge.reliability import judge_agreement, measure_consistency
 
 settings = app_settings()
@@ -27,6 +31,7 @@ st.caption(
     "LLM judges are noisy. Measure it before trusting a result. Intervals come from repeated "
     "samples, never from the model's own confidence."
 )
+judge_bar(temperature=False)
 
 consistency_tab, agreement_tab = st.tabs(["Repeated-judgment consistency", "Judge agreement"])
 
@@ -65,31 +70,35 @@ with consistency_tab:
         st.caption("The mock judge is deterministic, so expect perfect consistency.")
     tie = session_settings().tie_margin
     inputs = (task, output_a, output_b, samples, temperature, tie)
-    if st.button(f"Judge {samples} times", type="primary", key="rel:run"):
-        forget_results("rel")
+    if run_button(f"Judge {samples} times", key="rel:run", calls=samples, pairs=True):
         if not (task.strip() and output_a.strip() and output_b.strip()):
             st.error("Fill in the task and both outputs.")
         else:
-            with st.spinner("Sampling..."):
-                report = run_safely(
-                    lambda: measure_consistency(
-                        current_judge(temperature=temperature),
+            judge = current_judge(temperature=temperature)
+            ask(
+                "rel",
+                inputs,
+                lambda: {
+                    "judge": judge_identity(judge.provider),
+                    "report": measure_consistency(
+                        judge,
                         task,
                         output_a=output_a,
                         output_b=output_b,
                         samples=samples,
                         max_workers=2,
-                    )
-                )
-            save_result("rel", inputs, report)
-    if report := saved_result("rel", inputs):
-        c1, c2, c3 = st.columns(3)
-        c1.metric(
-            "Agreement with modal verdict",
-            "n/a" if report.agreement_rate is None else f"{report.agreement_rate:.0%}",
+                    ),
+                },
+            )
+    if saved := saved_result("rel", inputs):
+        report = saved["report"]
+        render_judge_badge(saved)
+        rate = report.agreement_rate
+        metric_row(
+            ("Agreement with modal verdict", "n/a" if rate is None else f"{rate:.0%}"),
+            ("Modal verdict", report.modal_winner or "-"),
+            ("Successful samples", f"{report.succeeded}/{report.samples}"),
         )
-        c2.metric("Modal verdict", report.modal_winner or "-")
-        c3.metric("Successful samples", f"{report.succeeded}/{report.samples}")
         if report.mean is not None:
             st.plotly_chart(
                 charts.ruling_line(
@@ -97,10 +106,11 @@ with consistency_tab:
                     band=tie,
                     extent=1.0,
                     theme=chart_theme(),
-                    left_label="B preferred",
-                    right_label="A preferred",
+                    left_label="A preferred",
+                    right_label="B preferred",
                     band_label=f"Tie within ±{tie:g}",
-                    value_label=f"{report.mean:+.2f}",
+                    value_label=charts.lead(report.mean),
+                    a_minus_b=True,
                     interval=(
                         (report.ci_low, report.ci_high)
                         if report.ci_low is not None and report.ci_high is not None
@@ -111,7 +121,7 @@ with consistency_tab:
                 config=charts.CHART_CONFIG,
             )
             st.caption(
-                f"Score margin (A - B) over the samples: mean {report.mean:+.3f}, sd "
+                f"Score margin (A minus B) over the samples: mean {report.mean:+.3f}, sd "
                 f"{report.std:.3f}, 95% CI [{report.ci_low:+.3f}, "
                 f"{report.ci_high:+.3f}]. The diamond is the mean and the bar the interval."
             )
@@ -139,7 +149,7 @@ with agreement_tab:
             "dashboard/views/benchmarks.py", label="Run a benchmark", icon=":material/speed:"
         )
     else:
-        labels = {r.id: f"{r.name} [{r.kind}] {r.judge_provider}/{r.judge_model}" for r in runs}
+        labels = {r.id: f"{run_label(r)}, {r.judge_provider}/{r.judge_model}" for r in runs}
         left, right = st.columns(2)
         run_a = left.selectbox("Run A", list(labels), format_func=labels.__getitem__, key="rel:ra")
         kind = next(r.kind for r in runs if r.id == run_a)
@@ -147,18 +157,36 @@ with agreement_tab:
         run_b = right.selectbox("Run B", others, format_func=labels.__getitem__, key="rel:rb")
         if run_a is not None and run_b is not None:
             agreement = judge_agreement(experiment_store(), run_a, run_b)
-            c1, c2, c3 = st.columns(3)
-            c1.metric("Matched rows", agreement.matched_rows)
+            figures = [("Matched rows", str(agreement.matched_rows))]
             if agreement.cohen_kappa is not None:
-                c2.metric("Winner agreement", f"{agreement.raw_agreement:.0%}")
-                c3.metric("Cohen's kappa", f"{agreement.cohen_kappa:+.2f}")
+                figures += [
+                    ("Winner agreement", f"{agreement.raw_agreement:.0%}"),
+                    ("Cohen's kappa", f"{agreement.cohen_kappa:+.2f}"),
+                ]
             if agreement.mean_absolute_difference is not None:
-                c2.metric(
-                    "Spearman rho",
-                    "n/a" if agreement.spearman is None else f"{agreement.spearman:+.2f}",
-                )
-                c3.metric("Mean |score difference|", f"{agreement.mean_absolute_difference:.3f}")
+                rho = agreement.spearman
+                figures += [
+                    ("Spearman rho", "n/a" if rho is None else f"{rho:+.2f}"),
+                    ("Mean |score difference|", f"{agreement.mean_absolute_difference:.3f}"),
+                ]
+            metric_row(*figures)
             for note in agreement.notes:
                 st.caption(note)
+            if agreement.matched_rows:
+                with st.container(horizontal=True):
+                    st.page_link(
+                        COMPARE_PAGE,
+                        label="See the rows where they differ",
+                        icon=":material/compare_arrows:",
+                        query_params={"baseline": run_a, "candidate": run_b},
+                        width="content",
+                    )
+                    for name, run_id in (("A", run_a), ("B", run_b)):
+                        st.page_link(
+                            RUN_PAGE,
+                            label=f"Open run {name}",
+                            query_params={"id": run_id},
+                            width="content",
+                        )
         elif run_a is not None:
             st.caption(f"Record another {kind} run to compare with this one.")

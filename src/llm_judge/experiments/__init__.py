@@ -17,22 +17,47 @@ Quick start::
 
 from __future__ import annotations
 
-from .compare import RowDelta, RunComparison, compare_runs, confidence_interval
+from ..estimates import confidence_interval
+from .backends import StoreUnavailableError
+from .compare import RowDelta, RunComparison, compare_runs, row_deltas
+from .flags import row_flags, run_tie_margin
+from .health import RunHealth, run_health
 from .recording import record_dataset_run, reproducibility_config
 from .report import run_report
-from .store import Experiment, ExperimentError, ExperimentStore, RunInfo, StoredRow
+from .review import ReviewedRows, doubtful_rows, random_order, with_review_labels
+from .store import (
+    Experiment,
+    ExperimentError,
+    ExperimentStore,
+    JudgeProfile,
+    Review,
+    RunInfo,
+    StoredRow,
+)
 
 __all__ = [
     "Experiment",
     "ExperimentError",
     "ExperimentStore",
+    "JudgeProfile",
+    "Review",
+    "ReviewedRows",
     "RowDelta",
     "RunComparison",
+    "RunHealth",
     "RunInfo",
+    "StoreUnavailableError",
     "StoredRow",
     "compare_runs",
     "confidence_interval",
+    "doubtful_rows",
+    "random_order",
     "record_dataset_run",
     "reproducibility_config",
+    "row_deltas",
+    "row_flags",
+    "run_health",
     "run_report",
+    "run_tie_margin",
+    "with_review_labels",
 ]

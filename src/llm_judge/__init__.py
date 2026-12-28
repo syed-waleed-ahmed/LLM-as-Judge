@@ -18,7 +18,7 @@ from __future__ import annotations
 
 # Single source of truth for the package version (read by setuptools). It comes before the
 # imports because modules of the package import it.
-__version__ = "2.6.4"
+__version__ = "2.7.0"
 
 from .agents import AgentResult, AgentStep, AgentTrace, ToolSpec
 from .config import Settings, get_settings
@@ -32,6 +32,7 @@ from .exceptions import (
     ConfigurationError,
     LLMJudgeError,
     ProviderError,
+    ReplyCutOffError,
     ResponseParsingError,
     ValidationError,
 )
@@ -48,6 +49,8 @@ from .models import (
     RankedCandidate,
     RankingResult,
     ReferenceMetrics,
+    ScoreLevel,
+    Usage,
     Winner,
 )
 from .prompts import PROMPT_VERSION
@@ -64,7 +67,9 @@ __all__ = [
     "PointwiseResult",
     "PointwiseScore",
     "ReferenceMetrics",
+    "ScoreLevel",
     "RankingResult",
+    "Usage",
     "RankedCandidate",
     "PairwiseMatch",
     "REFERENCE_CRITERIA_PRESETS",
@@ -85,6 +90,7 @@ __all__ = [
     "LLMJudgeError",
     "ConfigurationError",
     "ProviderError",
+    "ReplyCutOffError",
     "ResponseParsingError",
     "ValidationError",
     "__version__",

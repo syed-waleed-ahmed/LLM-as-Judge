@@ -6,6 +6,7 @@ arithmetic easy to reason about and to property-test.
 
 from __future__ import annotations
 
+import textwrap
 from collections.abc import Sequence
 from typing import Protocol, TypeVar
 
@@ -21,9 +22,17 @@ class _Named(Protocol):
 _T = TypeVar("_T", bound=_Named)
 
 
+#: A judge can write a whole sentence where a name belongs, and error texts end up in logs.
+_MAX_NAME = 60
+
+
 def criterion_key(name: str) -> str:
     """Canonical form of a criterion name: whitespace-collapsed and case-folded."""
     return " ".join(name.split()).casefold()
+
+
+def _quoted(name: str) -> str:
+    return textwrap.shorten(name, _MAX_NAME, placeholder="…")
 
 
 def match_criteria(requested: Sequence[Criterion], returned: Sequence[_T]) -> list[_T]:
@@ -42,9 +51,9 @@ def match_criteria(requested: Sequence[Criterion], returned: Sequence[_T]) -> li
     for entry in returned:
         key = criterion_key(entry.criterion)
         if key in found:
-            problems.append(f"duplicate criterion '{entry.criterion}'")
+            problems.append(f"duplicate criterion '{_quoted(entry.criterion)}'")
         elif key not in expected:
-            problems.append(f"unexpected criterion '{entry.criterion}'")
+            problems.append(f"unexpected criterion '{_quoted(entry.criterion)}'")
         else:
             found[key] = entry
 

@@ -87,3 +87,55 @@ def test_self_preference_warnings():
     )
     assert [w.candidate for w in warnings] == ["A"]
     assert self_preference_warnings("123", {"A": "123"}) == []
+
+
+@pytest.mark.parametrize(
+    "judge,candidate",
+    [
+        ("o3", "gpt-4o"),
+        ("openai/gpt-oss-120b", "chatgpt-4o-latest"),
+        ("openai/gpt-oss-120b", "o3-mini"),
+        ("us.anthropic.claude-sonnet-4-20250514-v1:0", "claude-opus-4"),
+        ("meta.llama3-70b-instruct-v1:0", "llama-3.3-70b-versatile"),
+        ("codellama:13b", "meta-llama/Llama-4-Scout-17B"),
+        ("qwq-32b", "qwen/qwen3-32b"),
+        ("mixtral-8x7b-32768", "mistral-large-latest"),
+        ("gemma2:9b", "gemini-2.5-flash"),
+        # A distilled model carries both of its parents.
+        ("deepseek-r1-distill-llama-70b", "llama-3.1-8b"),
+        ("deepseek-r1-distill-llama-70b", "deepseek-v3"),
+        # Names outside the table are still compared by their first word.
+        ("yi-34b", "01-ai/Yi-6B"),
+    ],
+)
+def test_related_models_are_a_self_preference_risk(judge, candidate):
+    [warning] = self_preference_warnings(judge, {"A": candidate})
+    assert warning.code == "self_preference_risk" and judge in warning.message
+
+
+@pytest.mark.parametrize(
+    "judge,candidate",
+    [
+        ("openai/gpt-oss-120b", "qwen/qwen3-32b"),
+        ("openai/gpt-oss-120b", "llama-3.3-70b-versatile"),
+        ("claude-sonnet-4-5", "command-r-plus"),
+        ("gpt-4o", "EleutherAI/gpt-neox-20b"),
+        ("gpt-4o", "EleutherAI/gpt-j-6b"),
+        ("o3", "olmo-2-13b"),
+        ("phi-4", "phind-codellama-34b"),
+        ("mistral-7b", "minimax-m2"),
+        # The company that hosts a model didn't necessarily train it.
+        ("openai/gpt-oss-20b", "groq/llama-3.1-8b"),
+    ],
+)
+def test_unrelated_models_are_not_flagged(judge, candidate):
+    assert self_preference_warnings(judge, {"A": candidate}) == []
+
+
+def test_every_answering_judge_is_checked_once_per_candidate():
+    warnings = self_preference_warnings(
+        ["llama-3.3-70b", "qwen3-32b"], {"A": "qwen2.5:7b", "B": "gpt-4o"}
+    )
+    assert [(w.candidate, "qwen3-32b" in w.message) for w in warnings] == [("A", True)]
+    both = self_preference_warnings(["qwen3-32b", "qwen3-8b"], {"A": "qwen2.5:7b"})
+    assert len(both) == 1

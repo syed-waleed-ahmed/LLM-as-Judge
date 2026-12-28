@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 import warnings
@@ -19,15 +20,25 @@ import llm_judge.config as config_module
 from llm_judge.api import create_app
 from llm_judge.api.jobs import IdempotencyConflictError, JobManager, QueueFullError
 from llm_judge.api.security import RateLimiter, request_id_from
+from llm_judge.cache import ResultCache
 from llm_judge.cli import main
 from llm_judge.config import Settings
 from llm_judge.datasets import PairwiseRecord, RunReport
 from llm_judge.exceptions import ProviderError
-from llm_judge.experiments import ExperimentStore
+from llm_judge.experiments import ExperimentStore, StoreUnavailableError
 from llm_judge.judge import Judge
+from llm_judge.logging_config import configure_logging
 from llm_judge.providers import CallBudget, MockProvider, QuotaProvider
 
-from .conftest import AGENT_TRACE, RAG_ANSWER, RAG_CONTEXTS, FakeProvider, FnProvider
+from .conftest import (
+    AGENT_TRACE,
+    RAG_ANSWER,
+    RAG_CONTEXTS,
+    FakeProvider,
+    FnProvider,
+    make_entry,
+    make_payload,
+)
 
 PAIR = {
     "task_description": "Explain what an API is",
@@ -93,6 +104,52 @@ def test_status_reports_an_unconfigured_provider():
     status = _client(provider="groq").get("/api/v1/system/status").json()
     assert status["model"] is None and status["provider_health"]["ok"] is False
     assert "GROQ_API_KEY" in status["provider_health"]["detail"]
+    assert status["activity"] is None
+
+
+def test_status_counts_evaluations_failures_and_jobs():
+    def judge_or_fail(messages):
+        if "fail" in messages[-1]["content"]:
+            raise ProviderError("down")
+        return make_payload(make_entry("Helpfulness", 8, 5))
+
+    settings = _settings(max_retries=1)
+    client = _client(judge=Judge(FnProvider(judge_or_fail), settings), max_retries=1)
+    client.post("/api/v1/evaluate/pairwise", json=PAIR)
+    # Judging both orders uses a copy of the judge, which counts in the same place.
+    client.post("/api/v1/evaluate/pairwise", json={**PAIR, "mitigate_position_bias": True})
+    client.post("/api/v1/evaluate/pairwise", json={**PAIR, "output_a": "fail"})
+    job = client.post("/api/v1/jobs", json={"rows": [{"id": "1", **PAIR}]}).json()
+    _wait_for_job(client, job["id"])
+
+    status = client.get("/api/v1/system/status").json()
+    activity = status["activity"]
+    assert (activity["evaluations"], activity["failed"]) == (4, {"ProviderError": 1})
+    assert activity["usage"]["calls"] == 4  # failed calls report no reply
+    assert status["jobs"] == {"completed": 1}
+
+
+def test_json_log_lines_of_a_request_share_its_id(client, capsys):
+    configure_logging("INFO", "json")
+    try:
+        headers = {"X-Request-ID": "trace-me"}
+        reply = client.post("/api/v1/evaluate/pairwise", json=PAIR, headers=headers).json()
+        lines = [json.loads(line) for line in capsys.readouterr().err.splitlines()]
+    finally:
+        configure_logging("INFO")
+    evaluation, request = (
+        next(line for line in lines if line.get("event") == event)
+        for event in ("evaluation", "request")
+    )
+    assert evaluation["request_id"] == request["request_id"] == "trace-me"
+    assert evaluation["evaluation_id"] == reply["metadata"]["evaluation_id"]
+    assert (request["path"], request["status"]) == ("/api/v1/evaluate/pairwise", 200)
+    assert PAIR["output_a"] not in json.dumps(lines)
+
+
+def test_a_page_far_beyond_the_end_is_empty(client):
+    page = client.get("/api/v1/runs", params={"offset": 2**70}).json()
+    assert page["rows"] == []
 
 
 # --- evaluation --------------------------------------------------------------------------------
@@ -144,11 +201,14 @@ def test_inline_criteria_with_scale_and_weight(client):
     assert [c["criterion"] for c in body["criteria"]] == ["Helpfulness", "Coverage"]
     assert body["metadata"]["position_bias_mitigated"] is True
 
-    bad = client.post(
-        "/api/v1/evaluate/pairwise",
-        json={**PAIR, "criteria": [{"name": "X", "scale_min": 5, "scale_max": 5}]},
-    )
-    assert bad.status_code == 422 and bad.json()["error"]["code"] == "invalid_input"
+    rubric = {"name": "X", "scale_max": 5, "levels": {"1": "Wrong", "5": "Right"}}
+    good = client.post("/api/v1/evaluate/pairwise", json={**PAIR, "criteria": [rubric]})
+    assert good.status_code == 200
+    for mistake in ({"scale_min": 5, "scale_max": 5}, {"levels": {"11": "Beyond the scale"}}):
+        bad = client.post(
+            "/api/v1/evaluate/pairwise", json={**PAIR, "criteria": [{"name": "X", **mistake}]}
+        )
+        assert bad.status_code == 422 and bad.json()["error"]["code"] == "invalid_input"
 
 
 def test_error_envelope_and_request_ids(client):
@@ -437,6 +497,48 @@ def test_job_lifecycle_idempotency_and_experiment_recording(client):
     assert client.get("/api/v1/jobs/missing").status_code == 404
 
 
+def test_an_idempotency_key_belongs_to_the_client_that_sent_it():
+    """Two clients may both count "job-1", "job-2": neither may get the other's job."""
+    client = _client(api_keys="alice-key,bob-key")
+    payload = {"rows": [{"id": "1", **PAIR}]}
+
+    def submit(api_key: str):
+        headers = {"X-API-Key": api_key, "Idempotency-Key": "job-1"}
+        return client.post("/api/v1/jobs", json=payload, headers=headers)
+
+    alice, bob = submit("alice-key"), submit("bob-key")
+    assert (alice.status_code, bob.status_code) == (202, 202)
+    assert alice.json()["id"] != bob.json()["id"]
+    assert submit("alice-key").json()["id"] == alice.json()["id"]
+
+
+def test_run_rows_are_paged_by_the_store(client, monkeypatch):
+    rows = [{"id": str(i), **PAIR} for i in range(4)]
+    created = client.post("/api/v1/jobs", json={"rows": rows, "experiment": "paged"})
+    run_id = _wait_for_job(client, created.json()["id"])["run_id"]
+    asked = []
+    real = ExperimentStore.get_rows
+    monkeypatch.setattr(
+        ExperimentStore,
+        "get_rows",
+        lambda self, run, **page: asked.append(page) or real(self, run, **page),
+    )
+    page = client.get(f"/api/v1/runs/{run_id}/rows", params={"offset": 1, "limit": 2}).json()
+    assert page["total"] == 4 and [r["row_id"] for r in page["rows"]] == ["1", "2"]
+    assert page["rows"][0]["inputs"] is None  # the texts are stored only on request
+    assert asked == [{"limit": 2, "offset": 1}]
+
+
+def test_an_unavailable_store_is_a_503_that_says_when_to_retry(monkeypatch):
+    def fail(self):
+        raise StoreUnavailableError("The PostgreSQL store at db can't be used.")
+
+    monkeypatch.setattr(ExperimentStore, "list_experiments", fail)
+    response = _client().get("/api/v1/experiments")
+    assert response.status_code == 503 and response.headers["Retry-After"] == "10"
+    assert response.json()["error"]["code"] == "store_unavailable"
+
+
 def test_benchmark_job(client):
     created = client.post("/api/v1/benchmarks/rag/jobs", json={"experiment": "bench"})
     job = _wait_for_job(client, created.json()["id"])
@@ -597,3 +699,38 @@ def test_serve_command(monkeypatch, capsys):
 
     assert main(["serve", "--host", "0.0.0.0", "--port", "9000"]) == 0
     assert "without JUDGE_API_KEYS" in capsys.readouterr().err
+
+
+def test_the_mitigation_override_keeps_the_judges_cache_and_rate_limit_pause():
+    """The override used to build a second judge that ignored both."""
+    provider = FakeProvider(make_payload(make_entry("Helpfulness", 8, 4)))
+    judge = Judge(provider, Settings(_env_file=None), cache=ResultCache(8))
+    client = _client(judge=judge)
+    body = {**PAIR, "mitigate_position_bias": True}
+    for _ in range(2):
+        response = client.post("/api/v1/evaluate/pairwise", json=body)
+        assert response.json()["metadata"]["position_bias_mitigated"] is True
+    assert provider.calls == 2  # both orders once; the second request came from the cache
+    judge._cooldown.extend(30)
+    override = client.app.state.llm_judge.judge(True)  # type: ignore[attr-defined]
+    assert override._cooldown.remaining() > 0
+
+
+def test_runs_can_be_filtered_and_searched():
+    store = ExperimentStore(":memory:")
+    client = _client(store=store)
+    for name in ("general_qa", "summarization"):
+        job = client.post(f"/api/v1/benchmarks/{name}/jobs", json={"experiment": name}).json()
+        _wait_for_job(client, job["id"])
+
+    def found(**params):
+        body = client.get("/api/v1/runs", params=params).json()
+        assert body["total"] == len(body["rows"])
+        return [r["experiment"] for r in body["rows"]]
+
+    assert found() == ["summarization", "general_qa"]
+    assert found(kind="pairwise") == ["summarization"]
+    assert found(q="GENERAL") == ["general_qa"]
+    assert found(judge="mock/mock-heuristic-v1", status="completed", since="2026-01-01T00:00:00Z")
+    assert found(since="2999-01-01T00:00:00Z") == []
+    assert client.get("/api/v1/runs", params={"kind": "nope"}).status_code == 422

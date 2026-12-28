@@ -24,14 +24,25 @@ are not LLM judgments and must never be mixed into live results.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
+from typing import Any
 
 from ..exceptions import ConfigurationError, ProviderError
 from ..models import EvaluationWarning
-from .base import ChatMessage, LLMProvider, ProviderHealth, provider_name
+from .base import (
+    JudgeReply,
+    JudgeRequest,
+    LLMProvider,
+    ProviderHealth,
+    RequestProvider,
+    check_health,
+    complete,
+    endpoint,
+    provider_name,
+)
 from .quota import QuotaExceededError
 
 logger = logging.getLogger(__name__)
@@ -69,6 +80,12 @@ def track_fallbacks() -> Iterator[list[FallbackEvent]]:
         _EVENTS.reset(token)
 
 
+def fallback_judges(result: Mapping[str, Any] | None) -> list[str]:
+    """The fallbacks (``"name · model"``) that answered for a stored result, one per call."""
+    events = ((result or {}).get("metadata") or {}).get("fallback") or []
+    return sorted(str(event["used"]) for event in events)
+
+
 def fallback_warnings(events: Sequence[FallbackEvent]) -> list[EvaluationWarning]:
     """One ``provider_fallback`` warning per distinct (failed, used) pair."""
     warnings: list[EvaluationWarning] = []
@@ -90,7 +107,7 @@ def fallback_warnings(events: Sequence[FallbackEvent]) -> list[EvaluationWarning
     return warnings
 
 
-class FallbackProvider:
+class FallbackProvider(RequestProvider):
     """Try ``primary`` first, then each of ``fallbacks`` in order, on provider errors."""
 
     def __init__(self, primary: LLMProvider, fallbacks: Sequence[LLMProvider]) -> None:
@@ -102,18 +119,19 @@ class FallbackProvider:
         self.name = provider_name(primary)
         self.model = primary.model
         self.usage = getattr(primary, "usage", None)
+        self.base_url = endpoint(primary)
 
     @property
     def chain(self) -> list[LLMProvider]:
         return [self.primary, *self.fallbacks]
 
-    def complete_json(self, messages: list[ChatMessage]) -> str:
+    def complete_request(self, request: JudgeRequest) -> JudgeReply:
         errors: list[str] = []  # "label: error", for the combined message
         first_error = ""
         chain = self.chain
         for index, provider in enumerate(chain):
             try:
-                text = provider.complete_json(messages)
+                reply = complete(provider, request)
             except QuotaExceededError:
                 raise  # a spent budget is a policy limit, not an outage
             except ProviderError as exc:
@@ -132,27 +150,15 @@ class FallbackProvider:
                     label(chain[index + 1]),
                 )
                 continue
-            if index > 0:
-                events = _EVENTS.get()
-                if events is not None:
-                    events.append(FallbackEvent(label(chain[0]), label(provider), first_error))
-            return text
+            events = _EVENTS.get()
+            if events is not None and index > 0:
+                events.append(FallbackEvent(label(chain[0]), label(provider), first_error))
+            return reply
         raise AssertionError("unreachable")  # pragma: no cover
 
     def health(self) -> ProviderHealth:
         """The primary's health, with each fallback's status in the detail."""
-        statuses: list[tuple[LLMProvider, ProviderHealth | None]] = []
-        for provider in self.chain:
-            check = getattr(provider, "health", None)
-            if check is None:
-                statuses.append((provider, None))
-                continue
-            try:
-                statuses.append((provider, check()))
-            except Exception as exc:  # health checks must never raise
-                statuses.append(
-                    (provider, ProviderHealth(False, label(provider), provider.model, str(exc)))
-                )
+        statuses = [(provider, check_health(provider)) for provider in self.chain]
         detail = "; ".join(
             f"{'primary' if i == 0 else 'fallback'} {label(p)}: "
             + ("unknown" if h is None else ("ok" if h.ok else f"unavailable ({h.detail})"))

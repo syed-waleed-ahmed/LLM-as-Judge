@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from .. import __version__
+from ..models import Usage
 from .compare import RunComparison, compare_runs
 from .store import ExperimentStore, RunInfo
 
@@ -26,6 +27,10 @@ _VERDICT_TEXT = {
     "no_significant_change": "No significant change",
     "insufficient_data": "Insufficient data",
 }
+
+
+#: Server fingerprints that a report lists one by one.
+_MAX_BUILDS = 3
 
 
 def _cell(value: object) -> str:
@@ -57,6 +62,12 @@ def _pct(part: int | None, whole: int | None) -> str:
 def _run_section(run: RunInfo) -> list[str]:
     fingerprint = (run.dataset_fingerprint or "")[:12] or None
     lines = ["## Run", ""]
+    fallbacks: dict[str, int] = run.summary.get("fallback_rows") or {}
+    usage = run.summary.get("usage")
+    fingerprints: dict[str, int] = run.summary.get("fingerprints") or {}
+    builds = ", ".join(f"`{build}`: {rows} row(s)" for build, rows in fingerprints.items())
+    if len(fingerprints) > _MAX_BUILDS:  # Groq gives another one on nearly every call
+        builds = f"{len(fingerprints)} different ones, no single build judged this run"
     lines += _table(
         ["Field", "Value"],
         [
@@ -68,8 +79,14 @@ def _run_section(run: RunInfo) -> list[str]:
             ("Dataset", run.dataset_source),
             ("Dataset fingerprint", f"`{fingerprint}`" if fingerprint else None),
             ("Judge", f"{run.judge_provider} · {run.judge_model}"),
+            *(
+                ("Judged by a fallback", f"{judge}: {_pct(rows, run.succeeded)} row(s)")
+                for judge, rows in fallbacks.items()
+            ),
+            *([("Model builds (server fingerprints)", builds)] if builds else []),
             ("Prompt version", run.prompt_version),
             ("Duration", f"{run.duration_seconds:.1f} s"),
+            *([("Judge calls", Usage.model_validate(usage).describe())] if usage else []),
             ("Rows", f"{run.succeeded} succeeded, {run.failed} failed, {run.total} total"),
         ],
     )
@@ -101,6 +118,10 @@ def _config_section(run: RunInfo) -> list[str]:
             for c in criteria
         ],
     )
+    for c in criteria:
+        if levels := c.get("levels"):
+            meanings = "; ".join(f"{level['score']}: {level['description']}" for level in levels)
+            lines += ["", f"Scores of {c.get('name')}: {meanings}"]
     instructions = config.get("instructions")
     if instructions:
         lines += ["", "Judge instructions:", ""]

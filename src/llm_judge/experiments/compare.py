@@ -14,7 +14,7 @@ too narrow: between two equal systems it reports a difference in about 25% of
 the comparisons with 3 rows and 17% of those with 5. Assumptions: rows are
 independent, and the two runs judged the same tasks the same way. Comparability
 warnings flag violations of the second assumption (a different judge, prompt
-version or criteria).
+version, criteria or judging setting, or rows that a fallback judged).
 
 Verdict: ``regression`` / ``improvement`` when the whole interval is below /
 above zero *and* the mean change is at least ``min_effect``; otherwise
@@ -25,20 +25,18 @@ own noise and biases are part of what is measured.
 
 from __future__ import annotations
 
-import math
-import random
-from statistics import NormalDist, fmean, stdev
+from collections.abc import Sequence
+from statistics import fmean
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from ..estimates import confidence_interval
+from ..providers.fallback import fallback_judges
 from .store import ExperimentError, ExperimentStore, RunInfo, StoredRow
 
 Verdict = Literal["regression", "improvement", "no_significant_change", "insufficient_data"]
 
-_T_MAX_PAIRS = 29
-_BOOTSTRAP_RESAMPLES = 2000
-_BOOTSTRAP_MAX_PAIRS = 5000
 _TOP_ROWS = 20
 _MIN_PAIRS = 3  # two rows that move by the same amount would leave an interval of no width
 
@@ -95,43 +93,6 @@ def _metric(row: StoredRow, kind: str) -> float | None:
     return row.overall_score
 
 
-# Two-sided 95% points of Student's t for 1 to 9 degrees of freedom.
-_T_975 = (12.7062, 4.3027, 3.1824, 2.7764, 2.5706, 2.4469, 2.3646, 2.3060, 2.2622)
-
-
-def _t_975(freedom: int) -> float:
-    """The 97.5% quantile of Student's t (the table, then the Cornish-Fisher expansion)."""
-    if freedom <= len(_T_975):
-        return _T_975[freedom - 1]
-    z = NormalDist().inv_cdf(0.975)
-    return (
-        z
-        + (z**3 + z) / (4 * freedom)
-        + (5 * z**5 + 16 * z**3 + 3 * z) / (96 * freedom**2)
-        + (3 * z**7 + 19 * z**5 + 17 * z**3 - 15 * z) / (384 * freedom**3)
-    )
-
-
-def confidence_interval(
-    deltas: list[float], *, seed: int = 0
-) -> tuple[float, float, Literal["t", "bootstrap", "normal"]]:
-    """95% CI for the mean of at least two values (see the module docstring)."""
-    n = len(deltas)
-    if n <= _T_MAX_PAIRS:
-        mean = fmean(deltas)
-        half = _t_975(n - 1) * stdev(deltas) / math.sqrt(n)
-        return mean - half, mean + half, "t"
-    if n <= _BOOTSTRAP_MAX_PAIRS:
-        rng = random.Random(seed)
-        means = sorted(fmean(rng.choices(deltas, k=n)) for _ in range(_BOOTSTRAP_RESAMPLES))
-        low = means[int(0.025 * _BOOTSTRAP_RESAMPLES)]
-        high = means[int(0.975 * _BOOTSTRAP_RESAMPLES) - 1]
-        return low, high, "bootstrap"
-    mean = fmean(deltas)
-    half = 1.96 * stdev(deltas) / math.sqrt(n)
-    return mean - half, mean + half, "normal"
-
-
 def _criteria_means(rows: list[StoredRow], names: list[str]) -> dict[str, float]:
     out: dict[str, float] = {}
     for name in names:
@@ -139,6 +100,17 @@ def _criteria_means(rows: list[StoredRow], names: list[str]) -> dict[str, float]
         if values:
             out[name] = fmean(values)
     return out
+
+
+#: Settings that change how a judge scores, by the name a warning gives them.
+_COMPARED_SETTINGS = {
+    "position-bias mitigation": "mitigate_position_bias",
+    "temperature": "temperature",
+    "tie margin": "tie_margin",
+    "input limit": "max_input_chars",
+    "strict replies": "strict_json",
+    "reasoning effort": "reasoning_effort",
+}
 
 
 def _comparability(baseline: RunInfo, candidate: RunInfo) -> list[str]:
@@ -161,15 +133,17 @@ def _comparability(baseline: RunInfo, candidate: RunInfo) -> list[str]:
                 candidate.config.get("criteria"),
             )
         )
-    mitigation = "mitigate_position_bias"
-    pairs += [
-        ("position-bias mitigation", setting(baseline, mitigation), setting(candidate, mitigation)),
+    pairs.append(
         (
             "judge instructions",
             baseline.config.get("instructions"),
             candidate.config.get("instructions"),
-        ),
-    ]
+        )
+    )
+    for label, name in _COMPARED_SETTINGS.items():
+        before, after = setting(baseline, name), setting(candidate, name)
+        if before is not None and after is not None:  # else an older run didn't record it
+            pairs.append((label, before, after))
     return [
         f"The runs differ in {label} ({_short(a)} vs {_short(b)}); score differences "
         "may reflect the judging setup rather than the outputs."
@@ -178,9 +152,31 @@ def _comparability(baseline: RunInfo, candidate: RunInfo) -> list[str]:
     ]
 
 
+def _fallback_warning(pairs: Sequence[tuple[StoredRow, StoredRow]]) -> list[str]:
+    """A warning when a fallback judged rows in one run and not, or not the same, in the other.
+
+    A run is stored under the judge it was configured with, whoever answered.
+    """
+    judged = [(fallback_judges(b.result), fallback_judges(c.result)) for b, c in pairs]
+    if all(before == after for before, after in judged):
+        return []
+    models = sorted({model for both in judged for used in both for model in used})
+    return [
+        f"A fallback ({', '.join(models)}) judged {sum(bool(b) for b, _ in judged)} of the "
+        f"{len(judged)} compared rows in the baseline and {sum(bool(c) for _, c in judged)} in "
+        "the candidate, wholly or partly; score differences may reflect the judge rather than "
+        "the outputs."
+    ]
+
+
 def _short(value: object, limit: int = 60) -> str:
     """A compact rendering of a config value for warning messages."""
-    text = str(value)
+    if isinstance(value, bool):
+        text = "on" if value else "off"
+    elif isinstance(value, list) and all(isinstance(item, str) for item in value):
+        text = ", ".join(value) or "none"
+    else:
+        text = str(value)
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
@@ -202,12 +198,8 @@ def compare_runs(
     base_rows = {r.row_id: r for r in store.get_rows(baseline.id)}
     cand_rows = {r.row_id: r for r in store.get_rows(candidate.id)}
     shared = [rid for rid in base_rows if rid in cand_rows]
-    pairs = [
-        (base_rows[rid], cand_rows[rid])
-        for rid in shared
-        if base_rows[rid].task_hash == cand_rows[rid].task_hash
-    ]
-    deltas = [d for b, c in pairs if (d := _row_delta(b, c, kind)) is not None]
+    pairs = _same_task(base_rows, cand_rows)
+    deltas = _deltas(pairs, kind)
 
     comparison = RunComparison(
         baseline_id=baseline.id,
@@ -227,6 +219,7 @@ def compare_runs(
         candidate_failed_rows=sum(not c.ok for _, c in pairs),
         warnings=_comparability(baseline, candidate),
     )
+    comparison.warnings += _fallback_warning([(b, c) for b, c in pairs if b.ok and c.ok])
     comparison.warnings += _coverage_warnings(comparison)
     if len(deltas) < 0.5 * len(pairs):
         comparison.warnings.append(
@@ -248,6 +241,30 @@ def compare_runs(
         _measure_change(comparison, deltas, seed)
         _list_moved_rows(comparison, deltas, row_threshold)
     return comparison
+
+
+def _same_task(
+    baseline: dict[str, StoredRow], candidate: dict[str, StoredRow]
+) -> list[tuple[StoredRow, StoredRow]]:
+    """The rows of both runs with the same id and the same task."""
+    return [
+        (row, candidate[rid])
+        for rid, row in baseline.items()
+        if rid in candidate and row.task_hash == candidate[rid].task_hash
+    ]
+
+
+def _deltas(pairs: Sequence[tuple[StoredRow, StoredRow]], kind: str) -> list[RowDelta]:
+    return [d for b, c in pairs if (d := _row_delta(b, c, kind)) is not None]
+
+
+def row_deltas(
+    baseline: Sequence[StoredRow], candidate: Sequence[StoredRow], kind: str
+) -> list[RowDelta]:
+    """The change of every row that :func:`compare_runs` counts, in the baseline's order."""
+    return _deltas(
+        _same_task({r.row_id: r for r in baseline}, {r.row_id: r for r in candidate}), kind
+    )
 
 
 def _row_delta(baseline: StoredRow, candidate: StoredRow, kind: str) -> RowDelta | None:

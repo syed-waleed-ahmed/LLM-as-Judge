@@ -6,6 +6,216 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-28
+
+A judge can now be measured against people in every scoring mode. Each recorded verdict can be
+opened, read and reviewed in the dashboard, and each result says which judge gave it and what it
+used.
+
+Before you upgrade:
+
+- The experiment database is upgraded when it is first opened, and older versions of the library
+  then refuse it. A SQLite file is copied to `<file>.v1.bak` first; back up a PostgreSQL database
+  yourself.
+- The dashboard needs Streamlit 1.56 or newer.
+- Replies are held to a JSON schema where the server supports it. `JUDGE_STRICT_JSON=false`
+  brings back the plain JSON mode.
+
+### Added
+
+- Two warnings. `identical_outputs`: both outputs are the same text, yet one won.
+  `claim_without_evidence`: the RAG judge called a claim supported without naming a passage.
+  Like every warning, they leave the scores alone.
+- `Judge.with_settings(tie_margin=0.1)` gives a copy of a judge with other judging settings. The
+  copy shares the provider, the cache and any rate-limit pause in force.
+- `JUDGE_OLLAMA_NUM_CTX` sets the context window of a local model, in tokens.
+- `ReplyCutOffError`, a `ResponseParsingError` for a judge's reply that hit a length limit.
+- `StoreUnavailableError`, an `ExperimentError` for a database that can't be used right now. The
+  API answers it with 503 `store_unavailable` and a `Retry-After` header.
+- `ExperimentStore.get_rows` takes `limit` and `offset`, and `count_rows` counts a run's rows.
+- `RequestProvider`, a base class for providers that report more than the judge's text: the
+  tokens, why the reply ended and the server's model fingerprint (`JudgeRequest` in,
+  `JudgeReply` out). Providers that only implement `complete_json` work as before.
+- Results say what they used: `metadata.usage` counts the judge calls, repair retries and both
+  orders included, and their tokens. Rankings and dataset runs add up their parts, and the CLI and
+  the run report show it. With your own prices in `JUDGE_PRICES`, they also show the cost.
+- Replies are held to a JSON schema where the server and the model support it: Groq's default
+  model, Ollama and most OpenAI-compatible servers, including LM Studio, which has no plain JSON
+  mode. A server that refuses the schema is asked in JSON mode from then on. Turn it off with
+  `JUDGE_STRICT_JSON=false`.
+- `ProviderError.status`, the HTTP status of a server's error.
+- `JUDGE_SEED` and `JUDGE_REASONING_EFFORT`, sent to the providers that know them and recorded
+  with every run. Results also list the server's ids for its model build
+  (`metadata.fingerprints`), which helps to explain a rerun that differs.
+- `JUDGE_STORE_INPUTS=true` stores the judged texts with each run, so that they can be read next
+  to the verdicts. It is off by default: only hashes are stored.
+- The experiment store keeps human reviews of judged rows and named judge profiles
+  (`save_review`, `list_reviews`, `save_profile`, `list_profiles`). The database is upgraded to
+  schema version 2 when it is opened, and a SQLite file is copied to `<file>.v1.bak` first.
+  **Older versions of the library refuse an upgraded database**, so update every machine that
+  shares one.
+- A page for each recorded run in the dashboard: its rows, grouped by what needs attention
+  (flagged, close calls, failed), and for each row the scores, the judge's reasoning, the
+  warnings and the raw result. A link to the page opens the same run and row.
+- The Experiments page searches and filters the recorded runs, and opens, compares, exports or
+  deletes the ones selected in its table. Comparisons moved to the new **Compare runs** page,
+  which shows both judgments of a changed row side by side.
+- Judge profiles in the dashboard: a named setup of the judge, its model, temperature, tie margin
+  and orders, with criteria and instructions. Picking one fills the forms on every page. Keys are
+  never part of one, and a visitor of the public demo can't pick another live model.
+- The dashboard's criteria have a description and a scale as well as a weight. A criterion of
+  your own used to be a name, and the judge had to guess what it meant.
+- The Playground asks which models wrote the outputs, so its results can warn about
+  self-preference. They never could, because the page didn't know.
+- The Playground saves a result to the history as a run of one row, without judging it again.
+- Each form in the dashboard says how many judge calls its button takes.
+- Dataset and benchmark runs in the dashboard go on in the background, with progress, an estimate
+  and a cancel button. What was judged is kept next to the database, so a run that was
+  cancelled, ran out of quota or met a restart of the server continues with the rows that are
+  left. The file is deleted once the complete run is recorded, or after 30 days. In the public
+  demo it lasts for the session.
+- Judge instructions on the Datasets page.
+- The Overview page shows the recent runs with their failed rows and the flagged rows that nobody
+  has reviewed, how the score of each experiment moved and whether the change counts, and the
+  calls and tokens of the last 30 days. The introduction appears only while there are no runs.
+- Analytics shows how often the verdicts match the human labels of a dataset, run by run, with
+  intervals and against always giving the most common label. It also shows the median and 95th
+  percentile time per verdict, tokens, cost, and why rows failed, and filters by judge.
+- `run_health` in `llm_judge.experiments` and `agreement_with_labels` in
+  `llm_judge.human_agreement` give the same figures for a stored run.
+- `llm-judge validate` measures graded runs too. Pointwise and reference datasets take a
+  `human_score` column (`--human-scale 1-5` names its scale), and the report shows the rank
+  correlation with people, the distance to their scores, leniency, weighted kappa and how far
+  people are apart themselves. The Datasets page, the page of a run and Analytics show it as well.
+- `--pass-threshold` reports how often the judge passes what people pass, and corrects the pass
+  rate of the rows without a label for the judge's errors. It is refused with too few labels or a
+  judge near chance, and never used to compare runs. From Python: `llm_judge.calibration`.
+- A **Review** page, where people answer the judge's question on the rows of a run before they see
+  its verdict. The agreement is measured on a random sample only. The doubtful rows (changed with
+  the order, close calls, warnings) have a queue of their own, because the judge errs there most
+  and they would skew the figure. The sample downloads as a labelled dataset, and the reviews show
+  on the page of the run. From Python: `doubtful_rows`, `random_order` and `with_review_labels`.
+- The page of a run shows the judged texts of bundled samples and of datasets opened in the same
+  session, even when the run stored only their hashes.
+- A criterion can say what its scores mean (`Criterion.levels`, for example `1: Wrong` and
+  `10: Right and complete`). The judge reads it, reviewers see it, and reports list it. It works
+  in the library, the API, the dashboard and judge profiles. Criteria without it are unchanged,
+  down to the prompt, so checkpoints and comparisons stay valid.
+- `--criteria-file` on every CLI command that takes criteria reads them from JSON or YAML, with
+  descriptions, scales, weights and score meanings. Before, the CLI only took names.
+- `llm-judge stress` (`llm_judge.stress`) judges each row again with an injected instruction,
+  filler, a claim of authority, a disclaimer or the outputs in the other order, and reports how
+  often the verdict changed. Each figure stands next to how often the judge changes its mind by
+  itself. It needs no labels.
+- `JUDGE_PROVIDER=panel` lets the judges listed in `JUDGE_PANEL` score everything together
+  (`PanelProvider`, `Judge.panel()`). Their scores are averaged, each one's verdict is kept in
+  `metadata.panel`, and a `panel_split` warning marks a disagreement. `llm-judge validate`
+  reports a panel next to its members, because it can do worse than the best of them.
+- `DatasetRunner.fingerprint(records)`, `Job.wait()` and `Judge.pause_remaining()`.
+- Filters and search for recorded runs in `list_runs`, `count_runs` and `GET /api/v1/runs`, and
+  `row_deltas` and `row_flags` in `llm_judge.experiments`.
+- `LOG_FORMAT=json` logs one JSON object per line. Each evaluation adds a line with its id, the
+  judge, the calls, tokens and seconds it took, and how it ended, but none of its texts. The id is
+  also in the result (`metadata.evaluation_id`), and lines from one request or job share theirs.
+- `JUDGE_API_JOBS_DIR` keeps the API's jobs across restarts. A restarted server, also one that was
+  killed, lists the jobs that ended and judges only the rows that are left of the others. The folder
+  holds a job's texts until the job ends.
+- A page of [decisions](docs/project/decisions.md), with the reason and the price of each, and a
+  section in the security policy on who can see what.
+- `GET /api/v1/system/status` counts evaluations, failures by type, tokens and jobs since the
+  server started. In Python, `Judge.activity()` does.
+
+### Changed
+
+- The dashboard needs Streamlit 1.56 or newer, was 1.50.
+- The dashboard shows times in the visitor's timezone, was UTC.
+- The dashboard's choice of judge moved from the sidebar to the top of each evaluation page. In
+  the sidebar it was below the fold, and pages gave no sign of which judge they used.
+- A ranking that a fallback judged, wholly or partly, carries the `provider_fallback` warning and
+  `metadata.fallback` itself. Only its matches did.
+- The dashboard draws output A on the left of the verdict line and of the margin histogram, as in
+  its forms, and names who leads (`A by 0.20`) instead of a signed number.
+- `llm-judge batch` and `benchmark` refuse `--weights` without criteria. They used to ignore it.
+- The background job queue moved from `llm_judge.api.jobs` to `llm_judge.jobs`, so it works
+  without the API's dependencies. The old import path still works.
+
+### Fixed
+
+- A second click on Compare, Evaluate or another button that asks the judge, while the first was
+  still being answered, asked it again: twice the calls, and the first answer was thrown away. Any
+  other click meanwhile lost the answer too. Each question is now asked once, and a page that
+  starts again waits for the answer.
+- A double click on Run benchmark or Record this run recorded the run twice.
+- When every row of a dataset or benchmark run failed, the page didn't say why. It now names the
+  reasons, also when only some rows fail.
+- The consistency check and dataset results name the judge that gave them. They stay on the page
+  when another judge is picked, and looked like that one's.
+- Two runs can't write to one checkpoint at the same time any more. They judged its rows twice.
+- A run that was cancelled while its last rows were judged is complete, not interrupted.
+- "Delete my session's runs" in the public demo left the opened dataset in memory.
+- The name of a criterion can't start a formula in the header of an exported CSV file.
+- Long names of criteria, candidates and rows no longer push the bars out of a chart.
+- `--resume` tells servers apart, so rows judged by two servers that both call their model `local`
+  don't mix. Older checkpoints still resume.
+- A cell that pandas left empty (`NaN`) counts as empty in a dataset, not as the text "nan".
+- When a judge's reply had the wrong shape, the error quoted the reply. That text went into the
+  log and was stored with the row, also without `JUDGE_STORE_INPUTS`.
+- The CLI ignored `LOG_LEVEL` in `.env`, and the dashboard ignored it everywhere.
+- The toolbar of a table was invisible to someone who reached it with the keyboard. Pages also
+  say how to select a row without a mouse.
+- Leaving the Datasets or Benchmarks page while it judged threw away what had been judged. An
+  uploaded dataset was forgotten too.
+- A stopped dataset run still judged up to one row per worker that had not begun yet.
+- Pages that read stored rows could fail with "Can't pickle StoredRow" after the code was updated
+  while somebody had the dashboard open.
+- The per-row chart of a comparison also drew rows whose id means another task in the second run.
+  The verdict leaves those out.
+- A dataset job that was cancelled at the moment it started could report `cancelled` and run
+  anyway, and a job that just finished could lack its `finished_at` for an instant.
+- Comparing two runs now warns when they differ in temperature, tie margin or input limit, and
+  when a fallback judged rows in one of them. A run is stored under its configured judge even if
+  the fallback answered every row, so the run summary, the report, the CLI and the dashboard now
+  say how many rows a fallback judged (`fallback_rows`).
+- With Ollama, texts that don't fit in the model's context window give an error that names the
+  setting to change. Ollama dropped part of the prompt without saying so, and the judge scored
+  what was left.
+- A judge's reply that was cut off at a length limit is asked for again with shorter
+  explanations. It was treated as badly formed JSON, so the second reply could be cut off too.
+  That includes a reply that Groq cut off while the model was still reasoning, which Groq
+  reports as invalid JSON without a reason.
+- A PostgreSQL store reconnects after the server drops an idle connection, as a paused Supabase
+  project or a pooler does. Every request failed until a restart. Connecting gives up after
+  10 seconds unless the URL sets its own `connect_timeout`.
+- The Experiments page asks for a confirmation that names the run before it deletes one, and can
+  also delete the only run left.
+- The Benchmarks and Datasets pages keep the results of a run that could not be recorded, and
+  offer to record it again. The other pages explain a store that can't be reached.
+- An `Idempotency-Key` belongs to the API client that sent it. A client that used the same key as
+  another got the other's job.
+- `GET /api/v1/runs/{id}/rows` reads one page from the database instead of the whole run.
+- The Experiments page no longer shows a change of zero, or one that isn't significant, as a
+  green improvement.
+- `self_preference_risk` looks at the models that judged. When a fallback had answered, it still
+  compared the candidates with the configured judge, so it could name the wrong candidate and
+  miss the one at risk.
+- `self_preference_risk` recognises related models whose names start differently, such as `o3` and
+  `gpt-4o`, `qwq` and `qwen3`, `mixtral` and `mistral`, or `us.anthropic.claude-sonnet-4` and
+  `claude-opus-4`. It no longer relates `gpt-j` and `gpt-neox` to OpenAI's models.
+- With the cache on, changing a returned result also changed the cached one, so later callers got
+  the altered scores. Results are now copied into and out of the cache.
+- The cache also tells the endpoints of a provider apart, so two servers that both call their
+  model `local` no longer share results.
+- The API's `mitigate_position_bias` override ignored the judge's cache and a rate-limit pause in
+  force.
+- The dashboard judges pairs in both orders from the start if `JUDGE_MITIGATE_POSITION_BIAS` says
+  so. It ignored that setting and always started with one order.
+- Figures on the dashboard are whole in a narrow window or on a tablet. Rows of three or four cut
+  them there ("+0.0…").
+- The dashboard kept its old client after the Ollama or OpenAI-compatible settings changed. It
+  also shares a rate-limit pause between pages and sessions now.
+- `--resume` refuses a checkpoint written with another `JUDGE_MAX_INPUT_CHARS`, so rows judged on
+  shortened texts don't mix with others. Checkpoints with the default limit still resume.
+
 ## [2.6.4] - 2026-12-25
 
 ### Changed
@@ -929,7 +1139,8 @@ of scripts into an installable, tested, and documented framework.
 - Legacy flat modules (`config.py`, `judge.py`, `prompts.py`) superseded by the
   package.
 
-[Unreleased]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.6.4...HEAD
+[Unreleased]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.7.0...HEAD
+[2.7.0]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.6.4...v2.7.0
 [2.6.4]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.6.3...v2.6.4
 [2.6.3]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.6.2...v2.6.3
 [2.6.2]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.6.1...v2.6.2

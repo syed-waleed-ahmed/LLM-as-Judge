@@ -8,6 +8,7 @@ Callers decide whether to proceed (``report.ok``) or to skip invalid rows.
 
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
@@ -32,6 +33,7 @@ from .records import (
     dataset_fingerprint,
     infer_kind,
     kind_of,
+    read_human_score,
     record_fingerprint,
 )
 
@@ -80,9 +82,14 @@ class _NonScalarError(ValueError):
     pass
 
 
+def _is_missing(value: object) -> bool:
+    """None, or the NaN that pandas has in place of an empty cell."""
+    return value is None or (isinstance(value, float) and math.isnan(value))
+
+
 def _stringify(value: object) -> str | None:
     """Text for a field value; nested lists or objects are rejected, not stringified."""
-    if value is None:
+    if _is_missing(value):
         return None
     if isinstance(value, (dict, list, tuple, set)):
         raise _NonScalarError(type(value).__name__)
@@ -103,6 +110,7 @@ def load_dataset(
     kind: DatasetKind | None = None,
     settings: Settings | None = None,
     preview_rows: int = 5,
+    human_scale: tuple[float, float] | None = None,
 ) -> tuple[list[Record], DatasetReport]:
     """Load and validate a dataset from a file path or in-memory rows.
 
@@ -110,15 +118,22 @@ def load_dataset(
     list of record objects. ``kind`` is inferred from the columns if omitted.
     Rows without an ``id`` get their 0-based row index. Raises
     :class:`DatasetError` only when the source as a whole can't be read.
+
+    ``human_scale`` holds the lowest and highest score that people could give in the
+    ``human_score`` column, such as ``(1, 5)``. A score that doesn't fit it is an error. Without
+    it, scores have to lie between 0 and 1. If one doesn't, the whole column is left out with a
+    warning, because a 1 may then be the lowest score as well as the highest.
     """
     if not isinstance(source, (str, Path)):
-        return load_rows(source, kind=kind, settings=settings, preview_rows=preview_rows)
+        return load_rows(
+            source, kind=kind, settings=settings, preview_rows=preview_rows, human_scale=human_scale
+        )
     settings = settings or get_settings()
     _check_kind(kind)
     path = Path(source)
     fmt = detect_format(path).lstrip(".")
     raw = iter_rows(path, max_bytes=settings.max_dataset_bytes, max_rows=settings.max_dataset_rows)
-    return _validate(raw, fmt, str(path), kind, settings, preview_rows)
+    return _validate(raw, fmt, str(path), kind, settings, preview_rows, human_scale)
 
 
 def load_rows(
@@ -127,6 +142,7 @@ def load_rows(
     kind: DatasetKind | None = None,
     settings: Settings | None = None,
     preview_rows: int = 5,
+    human_scale: tuple[float, float] | None = None,
 ) -> tuple[list[Record], DatasetReport]:
     """Load and validate in-memory rows (dicts or record objects); never reads a file.
 
@@ -146,7 +162,7 @@ def load_rows(
         else r
         for r in rows
     ]
-    return _validate(raw, "python", "<in-memory>", kind, settings, preview_rows)
+    return _validate(raw, "python", "<in-memory>", kind, settings, preview_rows, human_scale)
 
 
 def _check_kind(kind: DatasetKind | None) -> None:
@@ -161,8 +177,11 @@ def _validate(
     kind: DatasetKind | None,
     settings: Settings,
     preview_rows: int,
+    human_scale: tuple[float, float] | None,
 ) -> tuple[list[Record], DatasetReport]:
     """Validate parsed rows and build the report (shared by files and in-memory rows)."""
+    if human_scale is not None and not human_scale[0] < human_scale[1]:
+        raise DatasetError("The human scale goes from its lowest score to its highest.")
     rows = [{str(k): v for k, v in r.items()} for r in raw]
     columns = list(dict.fromkeys(column for row in rows for column in row))
     mapping = canonical_columns(columns)
@@ -192,12 +211,38 @@ def _validate(
 
     issues: list[RowIssue] = []
     numbered: list[tuple[int, Record]] = []
+    unscaled: list[str] = []  # human scores left out, for want of a scale
     for number, row in enumerate(rows, start=1):
         values = {known[c]: v for c, v in row.items() if c in known}
+        given = values.pop("human_score", None)
+        if not _is_missing(given) and str(given).strip():
+            try:
+                values["human_score"] = read_human_score(given, human_scale or (0.0, 1.0))
+            except ValueError as exc:
+                if human_scale is None:
+                    unscaled.append(str(given))
+                else:
+                    issues.append(
+                        RowIssue(
+                            row=number, field="human_score", severity="error", message=str(exc)
+                        )
+                    )
+                    continue
         record, found = _read_row(number, values, kind, settings.max_input_chars)
         issues += found
         if record is not None:
             numbered.append((number, record))
+
+    if unscaled:
+        # The scores between 0 and 1 go too: a 1 is the best score on this scale, but may be
+        # the worst on the one that people used.
+        numbered = [(n, r.model_copy(update={"human_score": None})) for n, r in numbered]
+        message = (
+            f"The human_score column is left out: {len(unscaled)} value(s), such as "
+            f"'{unscaled[0][:40]}', are not a score between 0 and 1, pass or fail. If people "
+            "graded on another scale, name its lowest and highest score."
+        )
+        issues.append(RowIssue(row=0, field="human_score", severity="warning", message=message))
 
     report.duplicate_ids, found = _duplicate_ids(numbered)
     issues += found
@@ -312,9 +357,10 @@ def validate_dataset(
     *,
     kind: DatasetKind | None = None,
     settings: Settings | None = None,
+    human_scale: tuple[float, float] | None = None,
 ) -> DatasetReport:
     """Validate a dataset and return only the report."""
-    return load_dataset(source, kind=kind, settings=settings)[1]
+    return load_dataset(source, kind=kind, settings=settings, human_scale=human_scale)[1]
 
 
 def ensure_single_kind(records: Sequence[Record]) -> DatasetKind:

@@ -183,7 +183,15 @@ def current_judge(*, mitigate: bool | None = None, temperature: float | None = N
     if mitigate is None:
         mitigate = bool(st.session_state.get("mitigate_bias", False))
     live = judge_mode() == "live"
-    server = app_settings().model_copy(update={"temperature": temperature})
+    # A demo session keeps its runs in memory only, next to the texts on its pages, so its runs
+    # can hold the judged texts too.
+    server = app_settings()
+    server = server.model_copy(
+        update={
+            "temperature": temperature,
+            "store_inputs": server.store_inputs or server.demo_mode,
+        }
+    )
     fingerprint = hashlib.sha256(server.model_dump_json().encode()).hexdigest()
     judge = _shared_judge(live, fingerprint, server).with_settings(
         mitigate_position_bias=mitigate,

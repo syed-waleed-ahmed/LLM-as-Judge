@@ -186,6 +186,40 @@ def _row_values(run_id: str, outcome: RowOutcome, *, with_inputs: bool) -> tuple
     )
 
 
+_JUDGE = "r.judge_provider || '/' || r.judge_model"
+_SEARCHED = " || ' ' || ".join(
+    ("r.id", "r.name", "COALESCE(e.name, '')", "r.dataset_source", _JUDGE, "r.notes")
+)
+
+
+def _literal(text: str) -> str:
+    """``text`` for a LIKE pattern in which "%" and "_" match themselves."""
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _run_filter(
+    experiment: str | None,
+    kind: str | None,
+    status: str | None,
+    judge: str | None,
+    search: str,
+    since: datetime | None,
+) -> tuple[str, list[str]]:
+    """The WHERE clause (or nothing) for a list of runs, and its parameters."""
+    wanted = {"e.name": experiment, "r.kind": kind, "r.status": status, _JUDGE: judge}
+    clauses = [f"{column} = ?" for column, value in wanted.items() if value is not None]
+    params = [value for value in wanted.values() if value is not None]
+    for word in search.split():
+        clauses.append(f"LOWER({_SEARCHED}) LIKE LOWER(?) ESCAPE '\\'")
+        params.append(f"%{_literal(word)}%")
+    if since is not None:
+        # Stored times are UTC and have one format, so they sort as text.
+        since = since if since.tzinfo else since.replace(tzinfo=UTC)
+        clauses.append("r.created_at >= ?")
+        params.append(since.astimezone(UTC).isoformat(timespec="seconds"))
+    return (f" WHERE {' AND '.join(clauses)}" if clauses else ""), params
+
+
 class ExperimentStore:
     """A small, thread-safe repository of experiments and runs.
 
@@ -394,12 +428,10 @@ class ExperimentStore:
     def get_run(self, run_id: str) -> RunInfo | None:
         """Look up a run by id, or by a unique id prefix."""
         with self._tx() as db:
-            # Escape LIKE wildcards so "%" or "_" in user input match literally.
-            prefix = run_id.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             rows = db.execute(
                 f"{self._RUN_SELECT} WHERE r.id = ? OR r.id LIKE ? ESCAPE '\\' "
                 "ORDER BY (r.id = ?) DESC, r.id",
-                (run_id, f"{prefix}%", run_id),
+                (run_id, f"{_literal(run_id)}%", run_id),
             )
         if not rows:
             return None
@@ -414,29 +446,52 @@ class ExperimentStore:
         return run
 
     def list_runs(
-        self, *, experiment: str | None = None, limit: int = 50, offset: int = 0
+        self,
+        *,
+        experiment: str | None = None,
+        kind: str | None = None,
+        status: str | None = None,
+        judge: str | None = None,
+        search: str = "",
+        since: datetime | None = None,
+        limit: int = 50,
+        offset: int = 0,
     ) -> list[RunInfo]:
-        """Most recent runs first, optionally filtered by experiment."""
-        query = self._RUN_SELECT
-        params: list[Any] = []
-        if experiment is not None:
-            query += " WHERE e.name = ?"
-            params.append(experiment)
+        """The most recent runs that match every filter, newest first.
+
+        ``judge`` is ``provider/model``, as :meth:`list_judges` gives it. ``search`` finds runs
+        whose id, name, experiment, dataset, judge and notes hold every word, in any case.
+        """
+        where, params = _run_filter(experiment, kind, status, judge, search, since)
         # Insertion order (rowid / seq), unlike created_at with its 1 s resolution.
-        query += f" ORDER BY {self._backend.order_runs} DESC LIMIT ? OFFSET ?"
-        params += [limit, offset]
+        query = (
+            f"{self._RUN_SELECT}{where} ORDER BY {self._backend.order_runs} DESC LIMIT ? OFFSET ?"
+        )
         with self._tx() as db:
-            rows = db.execute(query, params)
+            rows = db.execute(query, [*params, limit, offset])
         return [self._run_from_row(r) for r in rows]
 
-    def count_runs(self, *, experiment: str | None = None) -> int:
+    def count_runs(
+        self,
+        *,
+        experiment: str | None = None,
+        kind: str | None = None,
+        status: str | None = None,
+        judge: str | None = None,
+        search: str = "",
+        since: datetime | None = None,
+    ) -> int:
+        """How many runs match the filters of :meth:`list_runs`."""
+        where, params = _run_filter(experiment, kind, status, judge, search, since)
         query = "SELECT COUNT(*) AS n FROM runs r LEFT JOIN experiments e ON e.id = r.experiment_id"
-        params: list[Any] = []
-        if experiment is not None:
-            query += " WHERE e.name = ?"
-            params.append(experiment)
         with self._tx() as db:
-            return int(db.execute(query, params)[0]["n"])
+            return int(db.execute(f"{query}{where}", params)[0]["n"])
+
+    def list_judges(self) -> list[str]:
+        """Every judge that a stored run names, as ``provider/model``."""
+        with self._tx() as db:
+            rows = db.execute(f"SELECT DISTINCT {_JUDGE} AS judge FROM runs r")  # nosec B608
+        return sorted(r["judge"] for r in rows)
 
     def statistics(self) -> dict[str, Any]:
         """Aggregate counts across the whole store."""

@@ -183,11 +183,14 @@ with sync_playwright() as p:
     shot(page, "05_benchmarks")
 
     # --- Experiments -------------------------------------------------------------------
-    nav(page, "Experiments")
+    nav(page, "Compare runs")
     check(
-        "experiments: verdict",
+        "compare: verdict",
         text_visible(page, r"No significant change|Regression detected|Improvement detected"),
     )
+    no_exceptions(page, "compare runs")
+    nav(page, "Experiments")
+    check("experiments: actions", text_visible(page, r"Select runs in the table"))
     check(
         "experiments: session-only notice",
         text_visible(page, r"runs live only in your browser session"),

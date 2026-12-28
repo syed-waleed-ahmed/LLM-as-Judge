@@ -39,9 +39,19 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   schema version 2 when it is opened, and a SQLite file is copied to `<file>.v1.bak` first.
   **Older versions of the library refuse an upgraded database**, so update every machine that
   shares one.
+- A page for each recorded run in the dashboard: its rows, grouped by what needs attention
+  (flagged, close calls, failed), and for each row the scores, the judge's reasoning, the
+  warnings and the raw result. A link to the page opens the same run and row.
+- The Experiments page searches and filters the recorded runs, and opens, compares, exports or
+  deletes the ones selected in its table. Comparisons moved to the new **Compare runs** page,
+  which shows both judgments of a changed row side by side.
+- Filters and search for recorded runs in `list_runs`, `count_runs` and `GET /api/v1/runs`, and
+  `row_deltas` and `row_flags` in `llm_judge.experiments`.
 
 ### Changed
 
+- The dashboard needs Streamlit 1.56 or newer, was 1.50.
+- The dashboard shows times in the visitor's timezone, was UTC.
 - A ranking that a fallback judged, wholly or partly, carries the `provider_fallback` warning and
   `metadata.fallback` itself. Only its matches did.
 - The dashboard draws output A on the left of the verdict line and of the margin histogram, as in
@@ -51,6 +61,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Pages that read stored rows could fail with "Can't pickle StoredRow" after the code was updated
+  while somebody had the dashboard open.
+- The per-row chart of a comparison also drew rows whose id means another task in the second run.
+  The verdict leaves those out.
 - A dataset job that was cancelled at the moment it started could report `cancelled` and run
   anyway, and a job that just finished could lack its `finished_at` for an instant.
 - Comparing two runs now warns when they differ in temperature, tie margin or input limit, and

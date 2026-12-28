@@ -14,6 +14,8 @@ _ACCENT_TEXT = (
     '[data-testid="stTab"][data-selected]',
     '[data-testid="stTab"][data-hovered]',
     '[data-testid="stSliderThumbValue"]',
+    '[data-variant="segmented_control"][data-selected]',
+    '[data-variant="pills"][data-selected]',
 )
 #: The dark theme's ``linkColor`` in .streamlit/config.toml.
 _DARK_LINK_COLOR = "#E79AA6"

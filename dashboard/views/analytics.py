@@ -13,8 +13,9 @@ import streamlit as st
 
 from dashboard import charts
 from dashboard.layout import chart_theme, end_page
+from dashboard.runs import rows_of
 from dashboard.session import app_settings, experiment_store
-from llm_judge.experiments import RunInfo, StoredRow
+from llm_judge.experiments import RunInfo
 
 settings = app_settings()
 store = experiment_store()
@@ -62,17 +63,6 @@ def _scales(run: RunInfo) -> dict[str, tuple[float, float]]:
 def _normalise(value: float, scale: tuple[float, float]) -> float:
     low, high = scale
     return (value - low) / (high - low) if high > low else 0.0
-
-
-@st.cache_data(show_spinner=False, max_entries=64)
-def _rows(run_id: str, _store_key: int) -> list[StoredRow]:
-    return store.get_rows(run_id)
-
-
-def rows_of(run: RunInfo) -> list[StoredRow]:
-    if settings.demo_mode:  # the cache is shared by all visitors and outlives their sessions
-        return store.get_rows(run.id)
-    return _rows(run.id, id(store))
 
 
 trends_tab, dist_tab, criteria_tab, bias_tab, ops_tab = st.tabs(

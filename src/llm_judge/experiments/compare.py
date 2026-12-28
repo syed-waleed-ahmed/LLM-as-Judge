@@ -212,7 +212,7 @@ def _fallback_warning(pairs: Sequence[tuple[StoredRow, StoredRow]]) -> list[str]
 
 def _short(value: object, limit: int = 60) -> str:
     """A compact rendering of a config value for warning messages."""
-    text = str(value)
+    text = {True: "on", False: "off"}[value] if isinstance(value, bool) else str(value)
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
@@ -234,12 +234,8 @@ def compare_runs(
     base_rows = {r.row_id: r for r in store.get_rows(baseline.id)}
     cand_rows = {r.row_id: r for r in store.get_rows(candidate.id)}
     shared = [rid for rid in base_rows if rid in cand_rows]
-    pairs = [
-        (base_rows[rid], cand_rows[rid])
-        for rid in shared
-        if base_rows[rid].task_hash == cand_rows[rid].task_hash
-    ]
-    deltas = [d for b, c in pairs if (d := _row_delta(b, c, kind)) is not None]
+    pairs = _same_task(base_rows, cand_rows)
+    deltas = _deltas(pairs, kind)
 
     comparison = RunComparison(
         baseline_id=baseline.id,
@@ -281,6 +277,30 @@ def compare_runs(
         _measure_change(comparison, deltas, seed)
         _list_moved_rows(comparison, deltas, row_threshold)
     return comparison
+
+
+def _same_task(
+    baseline: dict[str, StoredRow], candidate: dict[str, StoredRow]
+) -> list[tuple[StoredRow, StoredRow]]:
+    """The rows of both runs with the same id and the same task."""
+    return [
+        (row, candidate[rid])
+        for rid, row in baseline.items()
+        if rid in candidate and row.task_hash == candidate[rid].task_hash
+    ]
+
+
+def _deltas(pairs: Sequence[tuple[StoredRow, StoredRow]], kind: str) -> list[RowDelta]:
+    return [d for b, c in pairs if (d := _row_delta(b, c, kind)) is not None]
+
+
+def row_deltas(
+    baseline: Sequence[StoredRow], candidate: Sequence[StoredRow], kind: str
+) -> list[RowDelta]:
+    """The change of every row that :func:`compare_runs` counts, in the baseline's order."""
+    return _deltas(
+        _same_task({r.row_id: r for r in baseline}, {r.row_id: r for r in candidate}), kind
+    )
 
 
 def _row_delta(baseline: StoredRow, candidate: StoredRow, kind: str) -> RowDelta | None:

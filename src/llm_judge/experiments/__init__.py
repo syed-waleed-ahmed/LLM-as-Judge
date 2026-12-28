@@ -18,7 +18,8 @@ Quick start::
 from __future__ import annotations
 
 from .backends import StoreUnavailableError
-from .compare import RowDelta, RunComparison, compare_runs, confidence_interval
+from .compare import RowDelta, RunComparison, compare_runs, confidence_interval, row_deltas
+from .flags import row_flags, run_tie_margin
 from .recording import record_dataset_run, reproducibility_config
 from .report import run_report
 from .store import (
@@ -46,5 +47,8 @@ __all__ = [
     "confidence_interval",
     "record_dataset_run",
     "reproducibility_config",
+    "row_deltas",
+    "row_flags",
     "run_report",
+    "run_tie_margin",
 ]

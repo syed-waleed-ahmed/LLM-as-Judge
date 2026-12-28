@@ -56,8 +56,11 @@ navigation = st.navigation(
         ],
         "Analyze": [
             st.Page(f"{VIEWS}/experiments.py", title="Experiments", icon=":material/history:"),
+            st.Page(f"{VIEWS}/compare.py", title="Compare runs", icon=":material/compare_arrows:"),
             st.Page(f"{VIEWS}/analytics.py", title="Analytics", icon=":material/insights:"),
             st.Page(f"{VIEWS}/reliability.py", title="Reliability", icon=":material/verified:"),
+            # Opened from a run in a table, so it has no link of its own.
+            st.Page(f"{VIEWS}/run.py", title="Run", visibility="hidden"),
         ],
         "App": [
             st.Page(f"{VIEWS}/settings.py", title="Settings", icon=":material/settings:"),

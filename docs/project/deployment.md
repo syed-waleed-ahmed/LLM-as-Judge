@@ -114,7 +114,7 @@ exception or browser console error. See the script's docstring for setup.
    with bias mitigation on).
 3. Switch the sidebar to **Mock** and compare again. You should see a yellow
    "Mock judge (not an LLM)" badge.
-4. **Benchmarks:** run `safety`. **Experiments:** run it a second time and
+4. **Benchmarks:** run `safety`. **Compare runs:** run it a second time and
    compare the two runs. The verdict is usually "No significant change".
 5. **Settings** lists the demo limits that are in effect.
 

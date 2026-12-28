@@ -50,7 +50,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-ui = ["streamlit>=1.50", "plotly>=5.20", "pandas>=1.4"]
+ui = ["streamlit>=1.56", "plotly>=5.20", "pandas>=1.4"]
 yaml = ["pyyaml>=6.0"]
 # PostgreSQL / Supabase experiment store (JUDGE_DB_PATH=postgresql://...).
 postgres = ["psycopg[binary]>=3.1"]

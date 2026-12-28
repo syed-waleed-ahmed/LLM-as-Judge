@@ -15,12 +15,19 @@ import threading
 import types
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
 
 from llm_judge.config import Settings
-from llm_judge.datasets import DatasetRunner, PairwiseRecord, PointwiseRecord, ReferenceRecord
+from llm_judge.datasets import (
+    DatasetRunner,
+    PairwiseRecord,
+    PointwiseRecord,
+    ReferenceRecord,
+    RunReport,
+)
 from llm_judge.exceptions import ProviderError
 from llm_judge.experiments import (
     ExperimentError,
@@ -119,6 +126,49 @@ def test_runs_round_trip_with_rows_in_order(store):
     assert rows[0].models == {"A": "alpha", "B": "beta"}
     assert rows[0].result and rows[0].result["criteria"]
     assert isinstance(rows[0].overall_score_a, float)
+
+
+def test_runs_are_found_by_every_filter(store):
+    old = _record(store, "Nightly 100% check", experiment="Support bot")
+    graded = _record(
+        store,
+        "tone_v2",
+        [PointwiseRecord(id="1", task_description="Say hi", output="Hi there, how are you?")],
+        experiment="Tone",
+    )
+    loose = store.record_run(
+        RunReport(kind="pairwise", outcomes=[], total=2),
+        judge_provider="groq",
+        judge_model="openai/gpt-oss-120b",
+        config={},
+        name="half done",
+        notes="stopped at the quota",
+    )
+    everything = [loose.id, graded.id, old.id]
+
+    def found(**filters) -> list[str]:
+        ids = [r.id for r in store.list_runs(**filters)]
+        assert store.count_runs(**filters) == len(ids)
+        return ids
+
+    assert found() == found(search="  ") == everything
+    assert found(kind="pointwise") == [graded.id]
+    assert found(status="interrupted") == [loose.id]
+    assert found(judge="groq/openai/gpt-oss-120b") == [loose.id]
+    assert store.list_judges() == ["groq/openai/gpt-oss-120b", "mock/mock-heuristic-v1"]
+    # Every word, in any case and any field; the wildcards of LIKE are ordinary characters.
+    assert found(search="SUPPORT nightly") == [old.id]
+    assert found(search="quota gpt-oss") == [loose.id]
+    assert found(search="100%") == [old.id] and found(search="e_v") == [graded.id]
+    assert found(search="nightly tone") == [] and found(search="\\") == []
+    assert found(search=old.id) == [old.id]
+    assert found(kind="pairwise", search="support") == [old.id]
+    now = datetime.now(UTC)
+    assert found(since=now - timedelta(minutes=5)) == everything
+    assert found(since=now + timedelta(minutes=5)) == []
+    # Without a timezone it is UTC, and another timezone means the same moment.
+    assert found(since=(now - timedelta(minutes=5)).replace(tzinfo=None)) == everything
+    assert found(since=(now - timedelta(minutes=5)).astimezone(timezone(timedelta(hours=5))))
 
 
 def test_listing_counts_pagination_and_filters(store):

@@ -14,6 +14,7 @@ from llm_judge import (
     JudgeResult,
     PointwiseResult,
     RankingResult,
+    Usage,
     Winner,
 )
 from llm_judge.datasets import DatasetSummary
@@ -55,8 +56,9 @@ def render_judge_badge(metadata: dict[str, Any]) -> None:
 def render_warnings(warnings: Sequence[EvaluationWarning]) -> None:
     """Reliability flags, shown beside the scores (they never change them)."""
     for warning in warnings:
-        title = warning.code.replace("_", " ").capitalize()
-        st.warning(f"**{title}.** {plain(warning.message)}", icon=":material/flag:")
+        st.warning(
+            f"**{flag_name(warning.code)}.** {plain(warning.message)}", icon=":material/flag:"
+        )
 
 
 def _download(label: str, payload: Any, file_name: str, key: str) -> None:
@@ -87,8 +89,30 @@ def _order_margins(metadata: dict[str, Any]) -> list[tuple[str, float]]:
     return margins
 
 
-def render_verdict(result: JudgeResult) -> None:
-    """The overall verdict, drawn on a ruling line between the two outputs."""
+def flag_name(code: str) -> str:
+    """A warning's code as words: "Position inconsistent"."""
+    return code.replace("_", " ").capitalize()
+
+
+def _effort(metadata: dict[str, Any]) -> list[str]:
+    """How long a judgment took, and what it used if its judge reported that."""
+    notes = []
+    latency = metadata.get("latency_seconds")
+    if metadata.get("cache_hit"):
+        notes.append("Answered from the cache, without a judge call.")
+    elif isinstance(latency, int | float):
+        notes.append(f"Judged in {latency:g} s.")
+    usage = metadata.get("usage")
+    if isinstance(usage, dict) and usage.get("calls"):
+        notes.append(f"{Usage.model_validate(usage).describe()}.")
+    return notes
+
+
+def render_verdict(result: JudgeResult, key: str, tie_margin: float | None = None) -> None:
+    """The overall verdict, drawn on a ruling line between the two outputs.
+
+    A stored result brings the ``tie_margin`` it was judged with; otherwise it is the session's.
+    """
     verdict = {
         Winner.A: "Output A is preferred overall.",
         Winner.B: "Output B is preferred overall.",
@@ -96,11 +120,10 @@ def render_verdict(result: JudgeResult) -> None:
     }[result.overall_winner]
     st.subheader(verdict)
     a, b = result.overall_score_a, result.overall_score_b
-    latency = result.metadata.get("latency_seconds")
     if a is None or b is None:
         return
     margin = a - b
-    tie = session_settings().tie_margin
+    tie = session_settings().tie_margin if tie_margin is None else tie_margin
     marks = _order_margins(result.metadata)
     st.plotly_chart(
         charts.ruling_line(
@@ -119,27 +142,35 @@ def render_verdict(result: JudgeResult) -> None:
             marks=marks,
             a_minus_b=True,
         ),
-        key=f"verdict:{id(result)}",
+        key=f"{key}:verdict",
         config=charts.CHART_CONFIG,
     )
     notes = [
         f"Overall scores are weighted means on a 0-1 scale, and a difference within "
         f"{tie:g} counts as a tie."
     ]
-    if marks:
+    if marks and all(abs(x - margin) < 0.005 for _, x in marks):
+        notes.append("The margin is the same in both orders of the outputs.")
+    elif marks:
         notes.append(
             "The rings are the margin in each order: "
             + " and ".join(f"{charts.lead(x)} {name[0].lower()}{name[1:]}" for name, x in marks)
             + "."
         )
-    if isinstance(latency, int | float):
-        notes.append(f"Judged in {latency:g} s.")
-    st.caption(" ".join(notes))
+    st.caption(" ".join(notes + _effort(result.metadata)))
 
 
-def render_pairwise(result: JudgeResult, criteria: Sequence[Criterion], key: str) -> None:
-    render_judge_badge(result.metadata)
-    render_verdict(result)
+def render_pairwise(
+    result: JudgeResult,
+    criteria: Sequence[Criterion],
+    key: str,
+    tie_margin: float | None = None,
+    show_judge: bool = True,
+) -> None:
+    """A comparison. ``show_judge`` is off where the page has named the judge already."""
+    if show_judge:
+        render_judge_badge(result.metadata)
+    render_verdict(result, key, tie_margin)
     if result.overall_comment:
         st.markdown(plain(result.overall_comment))
     render_warnings(result.warnings)
@@ -172,9 +203,15 @@ def render_pairwise(result: JudgeResult, criteria: Sequence[Criterion], key: str
     _download("Download JSON", result.model_dump(mode="json"), "judgment.json", f"{key}:dl")
 
 
-def render_pointwise(result: PointwiseResult, key: str, criteria: Sequence[Criterion] = ()) -> None:
+def render_pointwise(
+    result: PointwiseResult,
+    key: str,
+    criteria: Sequence[Criterion] = (),
+    show_judge: bool = True,
+) -> None:
     """A graded output. Pass the criteria to show each score against its scale."""
-    render_judge_badge(result.metadata)
+    if show_judge:
+        render_judge_badge(result.metadata)
     title = "Reference grading" if result.mode == "reference" else "Pointwise grading"
     st.subheader(f"{title}: {result.overall_score:.2f} overall")
     tops = {c.name: c.scale_max for c in criteria}
@@ -185,6 +222,8 @@ def render_pointwise(result: PointwiseResult, key: str, criteria: Sequence[Crite
             plain(score.criterion),
             f"{score.score:g} of {top:g}" if top is not None else f"{score.score:g}",
         )
+    if notes := _effort(result.metadata):
+        st.caption(" ".join(notes))
     if result.feedback:
         st.info(plain(result.feedback), icon=":material/lightbulb:")
     if result.mode == "reference":
@@ -295,6 +334,8 @@ def render_summary(summary: DatasetSummary, key: str) -> None:
             config=charts.CHART_CONFIG,
         )
         st.dataframe([m.model_dump(exclude_none=True) for m in summary.models], hide_index=True)
+    if summary.usage is not None and summary.usage.calls:
+        st.caption(f"{summary.usage.describe()}.")
     if summary.warning_counts:
         counts = ", ".join(f"{k.replace('_', ' ')} x{v}" for k, v in summary.warning_counts.items())
         st.caption(f"Reliability warnings: {counts}")

@@ -201,7 +201,8 @@ A multi-page dashboard over the same engine:
 | **Benchmarks** | Run a bundled sample and see per-system statistics |
 | **RAG evaluation** | Faithfulness, answer relevance, context precision and recall, with claim-level verdicts |
 | **Agent evaluation** | Paste or upload a trace: deterministic checks plus a judged grade |
-| **Experiments** | Compare two recorded runs: verdict, confidence interval, per-row changes; download Markdown reports |
+| **Experiments** | Search and filter recorded runs. Open one to read the verdict, the reasoning and the flags of every row, or export and delete runs |
+| **Compare runs** | Two recorded runs of the same kind: verdict, confidence interval, changed rows with both judgments side by side, Markdown report |
 | **Analytics** | Across recorded runs: score trends, score distributions, per-criterion comparison, bias signals and operational reliability |
 | **Reliability** | Repeated-judgment consistency and agreement between judges |
 | **Settings** | Judge temperature and tie margin for your session, provider status and health checks, limits in effect, storage, cache and privacy controls |

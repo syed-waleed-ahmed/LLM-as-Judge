@@ -40,6 +40,12 @@ def _other_version(package: object, init: Path) -> bool:
     return source is not None and source.group(1) != getattr(package, "__version__", None)
 
 
+def _clear_caches() -> None:
+    """Drop cached engines, stores and rows: they are instances of forgotten classes."""
+    st.cache_resource.clear()
+    st.cache_data.clear()
+
+
 def reload_if_stale(root: Path) -> bool:
     """Forget modules imported from older files of this checkout; True if it did.
 
@@ -59,6 +65,9 @@ def reload_if_stale(root: Path) -> bool:
         init = root / "src" / "llm_judge" / "__init__.py"
         if loaded_from is None or not init.is_file():
             _sources[root] = current
+            # At the start of the process there is nothing to clear. Later, Streamlit's own
+            # watcher forgot the modules, and what was built with them has to go as well.
+            _clear_caches()
             return False
         if Path(loaded_from).resolve() != init.resolve():
             return False
@@ -70,7 +79,5 @@ def reload_if_stale(root: Path) -> bool:
                 del sys.modules[name]
         importlib.invalidate_caches()
         _sources[root] = current
-    # Cached engines and stores are instances of the classes just forgotten.
-    st.cache_resource.clear()
-    st.cache_data.clear()
+    _clear_caches()
     return True

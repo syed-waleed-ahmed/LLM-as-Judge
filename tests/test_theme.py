@@ -138,7 +138,7 @@ def test_the_primary_color_is_never_small_text_below_the_floor(mode, monkeypatch
     if contrast(colors["primaryColor"], page) >= 4.5:
         assert not styles
     else:
-        for part in ("stTab", "stSliderThumbValue", colors["linkColor"]):
+        for part in ("stTab", "stSliderThumbValue", "segmented_control", colors["linkColor"]):
             assert part in styles
         assert contrast(colors["linkColor"], page) >= 4.5
 

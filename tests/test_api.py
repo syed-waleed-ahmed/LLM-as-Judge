@@ -663,3 +663,23 @@ def test_the_mitigation_override_keeps_the_judges_cache_and_rate_limit_pause():
     judge._cooldown.extend(30)
     override = client.app.state.llm_judge.judge(True)  # type: ignore[attr-defined]
     assert override._cooldown.remaining() > 0
+
+
+def test_runs_can_be_filtered_and_searched():
+    store = ExperimentStore(":memory:")
+    client = _client(store=store)
+    for name in ("general_qa", "summarization"):
+        job = client.post(f"/api/v1/benchmarks/{name}/jobs", json={"experiment": name}).json()
+        _wait_for_job(client, job["id"])
+
+    def found(**params):
+        body = client.get("/api/v1/runs", params=params).json()
+        assert body["total"] == len(body["rows"])
+        return [r["experiment"] for r in body["rows"]]
+
+    assert found() == ["summarization", "general_qa"]
+    assert found(kind="pairwise") == ["summarization"]
+    assert found(q="GENERAL") == ["general_qa"]
+    assert found(judge="mock/mock-heuristic-v1", status="completed", since="2026-01-01T00:00:00Z")
+    assert found(since="2999-01-01T00:00:00Z") == []
+    assert client.get("/api/v1/runs", params={"kind": "nope"}).status_code == 422

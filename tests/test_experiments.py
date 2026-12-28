@@ -15,10 +15,13 @@ from llm_judge.exceptions import ProviderError
 from llm_judge.experiments import (
     ExperimentError,
     ExperimentStore,
+    StoredRow,
     compare_runs,
     confidence_interval,
     record_dataset_run,
     reproducibility_config,
+    row_deltas,
+    row_flags,
     run_report,
 )
 from llm_judge.judge import Judge
@@ -277,7 +280,7 @@ def test_comparability_and_task_mismatch_warnings(store):
         ({"temperature": 0.7}, "temperature (0.0 vs 0.7)"),
         ({"tie_margin": 0.1}, "tie margin (0.06 vs 0.1)"),
         ({"max_input_chars": 900}, "input limit (50000 vs 900)"),
-        ({"mitigate_position_bias": True}, "position-bias mitigation (False vs True)"),
+        ({"mitigate_position_bias": True}, "position-bias mitigation (off vs on)"),
     ],
 )
 def test_each_judging_setting_that_differs_is_named(store, change, label):
@@ -484,3 +487,55 @@ def test_cli_empty_database_and_unknown_run(mock_settings, tmp_path, capsys):
     assert "No runs" in capsys.readouterr().out
     assert main(["experiments", "show", "nope"]) == 2
     assert "No run with id" in capsys.readouterr().err
+
+
+def test_row_deltas_are_the_rows_that_a_comparison_counts(store):
+    """The dashboard drew a change for ids that mean another task in the second run."""
+    before = _pairwise_run(store, "before", ["Explain DNS", "Explain TLS"])
+    after = _pairwise_run(store, "after", ["Explain DNS", "Explain something else"])
+    deltas = row_deltas(store.get_rows(before.id), store.get_rows(after.id), "pairwise")
+    assert [d.row_id for d in deltas] == ["0"]
+    assert compare_runs(store, before.id, after.id).matched_rows == 1
+
+
+def _pairwise_run(store, name, tasks):
+    records = [
+        PairwiseRecord(id=str(i), task_description=task, output_a="A full answer.", output_b="No.")
+        for i, task in enumerate(tasks)
+    ]
+    return _record(store, records, name=name)
+
+
+@pytest.mark.parametrize(
+    ("scores", "codes", "flags"),
+    [
+        ((0.9, 0.2), [], []),
+        ((0.9, 0.2), ["possible_verbosity_bias"], ["possible_verbosity_bias"]),
+        ((0.50, 0.42), [], ["close_call"]),  # a win by 0.08
+        ((0.50, 0.50), [], ["close_call"]),  # a tie that 0.05 would break
+        ((0.60, 0.40), [], []),
+        (
+            (0.42, 0.50),
+            ["a", "position_inconsistent", "a"],
+            ["position_inconsistent", "close_call", "a"],
+        ),
+        ((None, None), [], []),
+    ],
+)
+def test_row_flags_put_the_strongest_reason_first(scores, codes, flags):
+    row = StoredRow(
+        row_id="1",
+        ok=True,
+        error=None,
+        task_hash="",
+        content_fingerprint="",
+        models={},
+        overall_winner=None,
+        overall_score=None,
+        overall_score_a=scores[0],
+        overall_score_b=scores[1],
+        flat={},
+        result={"warnings": [{"code": code, "message": ""} for code in codes]},
+    )
+    assert row_flags(row, tie_margin=0.05) == flags
+    assert row_flags(row.model_copy(update={"ok": False}), tie_margin=0.05) == []

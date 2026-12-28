@@ -11,6 +11,7 @@ pytest.importorskip("streamlit")
 pytest.importorskip("plotly")
 from streamlit.testing.v1 import AppTest
 
+from dashboard.runs import run_label, run_labels
 from llm_judge import Judge
 from llm_judge.config import Settings
 from llm_judge.datasets import DatasetRunner, PairwiseRecord, PointwiseRecord, load_sample
@@ -251,6 +252,72 @@ def test_an_answer_never_reaches_the_row_of_another_run(start, store, graded):
     assert store.list_reviews(other.id) == []
     assert any("was deleted" in w.value for w in at.warning)
     assert at.selectbox(key="rv:run").value == other.id
+
+
+@pytest.fixture
+def twins(store, monkeypatch) -> tuple[RunInfo, RunInfo]:
+    """Two runs of one dataset in the same minute, the older one first.
+
+    The browser returns the label of what was chosen. With one label for both, every click on
+    the page exchanged one run for the other.
+    """
+    monkeypatch.setattr("llm_judge.experiments.store._now", lambda: "2026-12-28T20:06:00+00:00")
+    older, newer = (_record(store, _pairs(6), _verdict(), name="twice") for _ in range(2))
+    return older, newer
+
+
+def test_an_answer_reaches_the_newer_of_two_runs_alike(start, store, twins):
+    _, newer = twins
+    first = random_order(newer, store.get_rows(newer.id))[0].row_id
+    at = start()
+    assert at.selectbox(key="rv:run").value == newer.id
+    at.button(key=f"rv:B:{newer.id}:{first}").click().run()
+    assert not at.exception, at.exception
+    assert at.selectbox(key="rv:run").value == newer.id
+    assert [review.row_id for review in store.list_reviews(newer.id)] == [first]
+
+
+def test_two_runs_alike_are_not_exchanged_in_a_comparison(start, twins):
+    older, newer = twins
+    at = start("compare")
+    assert (at.selectbox(key="cmp:base").value, at.selectbox(key="cmp:cand").value) == (
+        older.id,
+        newer.id,
+    )
+    at.button(key="cmp:swap").click().run()
+    at.slider(key="cmp:effect").set_value(0.05).run()  # now the browser has sent the labels
+    assert not at.exception, at.exception
+    assert at.selectbox(key="cmp:base").value == newer.id
+    assert at.selectbox(key="cmp:cand").value == older.id
+
+
+def test_two_runs_alike_are_not_exchanged_in_the_judge_agreement(start, twins):
+    older, newer = twins
+    at = start("reliability")
+    for _ in range(2):  # the second time, the browser has sent the labels
+        assert at.selectbox(key="rel:ra").value == newer.id
+        assert at.selectbox(key="rel:rb").value == older.id
+        at.run()
+        assert not at.exception, at.exception
+
+
+@pytest.mark.parametrize("key", ["an:dist", "an:crit"])
+def test_analytics_keeps_the_newer_of_two_runs_alike(start, twins, key):
+    _, newer = twins
+    at = start("analytics")
+    at.session_state["an:tab"] = {"an:dist": "Scores", "an:crit": "Criteria"}[key]
+    at.run()
+    assert at.selectbox(key=key).value == newer.id
+    at.run()
+    assert not at.exception, at.exception
+    assert at.selectbox(key=key).value == newer.id
+
+
+def test_the_label_of_a_run_stays_when_another_like_it_is_recorded(store, twins):
+    older, newer = twins
+    labels = run_labels(store.list_runs())
+    assert labels[older.id] == run_label(older) == run_labels([older])[older.id]
+    assert labels[newer.id] == f"{run_label(newer)} ({newer.id[-6:]})"
 
 
 def test_a_link_with_the_start_of_an_id_opens_that_run_or_none(start, store):

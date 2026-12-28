@@ -15,7 +15,7 @@ Prerequisites:
 Run:
   python scripts/e2e_dashboard.py [screenshot-dir]
 
-It makes about eight live judge calls. Set E2E_BASE_URL to target another server.
+It makes six live judge calls. Set E2E_BASE_URL to target another server.
 """
 
 import os
@@ -274,7 +274,7 @@ with sync_playwright() as p:
 
     # --- Analytics ---------------------------------------------------------------------
     nav(page, "Analytics")
-    check("analytics: tabs", text_visible(page, r"^Score distribution$"))
+    check("analytics: tabs", text_visible(page, r"^Scores$"))
     check("analytics: charts render", page.locator(".js-plotly-plot").count() >= 1)
     no_exceptions(page, "analytics")
     shot(page, "09a_analytics")

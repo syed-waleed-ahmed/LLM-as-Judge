@@ -6,6 +6,15 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- The dashboard mixed up two runs of the same name recorded in the same minute. The lists showed
+  the same label for both, and every click exchanged the newer run for the older one without a
+  word: on the Review page the row changed under the reviewer and the answer was lost, and
+  Compare runs, Analytics and Judge agreement could show the figures of the other run. The newer
+  one now carries the end of its id. Judge agreement could already do this in 2.6.4, for any two
+  runs of the same name and judge.
+
 ## [2.7.0] - 2026-12-28
 
 A judge can now be measured against people in every scoring mode. Each recorded verdict can be

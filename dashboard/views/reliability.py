@@ -12,7 +12,7 @@ from dashboard.judge_bar import judge_bar, run_button
 from dashboard.layout import chart_theme
 from dashboard.render import metric_row, render_judge_badge
 from dashboard.results import ask, saved_result
-from dashboard.runs import COMPARE_PAGE, RUN_PAGE, run_label
+from dashboard.runs import COMPARE_PAGE, RUN_PAGE, run_label, run_labels
 from dashboard.session import (
     app_settings,
     current_judge,
@@ -149,7 +149,7 @@ with agreement_tab:
             "dashboard/views/benchmarks.py", label="Run a benchmark", icon=":material/speed:"
         )
     else:
-        labels = {r.id: f"{run_label(r)}, {r.judge_provider}/{r.judge_model}" for r in runs}
+        labels = run_labels(runs, lambda r: f"{run_label(r)}, {r.judge_provider}/{r.judge_model}")
         left, right = st.columns(2)
         run_a = left.selectbox("Run A", list(labels), format_func=labels.__getitem__, key="rel:ra")
         kind = next(r.kind for r in runs if r.id == run_a)

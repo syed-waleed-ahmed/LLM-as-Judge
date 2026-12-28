@@ -198,6 +198,36 @@ def test_ruling_line_draws_the_verdict_against_its_band():
         )
 
 
+@pytest.mark.parametrize("width", [330, 700])  # of the chart: on a phone, and on a desktop
+def test_a_clear_win_is_drawn_whole_at_either_end_of_the_line(width):
+    """The label was centred on its point, so "A by 1.00" lost its first letter at the end."""
+    pytest.importorskip("plotly")
+    from dashboard import charts
+
+    for margin in [x / 50 for x in range(-50, 51)]:
+        fig = charts.ruling_line(
+            margin,
+            band=0.05,
+            extent=1.0,
+            theme=charts.LIGHT,
+            left_label="",
+            right_label="",
+            band_label="",
+            value_label=charts.lead(margin),
+            marks=[("Swapped", margin)],
+            a_minus_b=True,
+        )
+        label = next(a for a in fig.layout.annotations if a.text == f"<b>{charts.lead(margin)}</b>")
+        low, high = fig.layout.xaxis.range
+        sides = fig.layout.margin
+        inner = width - sides.l - sides.r
+        center = sides.l + (label.x - low) / (high - low) * inner + (label.xshift or 0)
+        half = len(charts.lead(margin)) * 4.2  # a bold character at this size is about 8.4 wide
+        assert center - half >= 0 and center + half <= width, margin
+        assert abs(margin) > 0.8 or not label.xshift  # right above its point everywhere else
+        assert all(trace.cliponaxis is False for trace in fig.data)  # nor is the point cut
+
+
 def test_output_a_stands_on_the_left_of_every_margin():
     """As in the forms: the verdict line used to put A on the right."""
     pytest.importorskip("plotly")

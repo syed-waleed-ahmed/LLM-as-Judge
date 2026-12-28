@@ -209,6 +209,8 @@ Before you upgrade:
   force.
 - The dashboard judges pairs in both orders from the start if `JUDGE_MITIGATE_POSITION_BIAS` says
   so. It ignored that setting and always started with one order.
+- The verdict line shows a clear win whole. At a margin near 1.00 the label lost its first or last
+  letter ("by 1.00"), and on a phone half of the point was cut off.
 - Figures on the dashboard are whole in a narrow window or on a tablet. Rows of three or four cut
   them there ("+0.0…").
 - The dashboard kept its old client after the Ollama or OpenAI-compatible settings changed. It

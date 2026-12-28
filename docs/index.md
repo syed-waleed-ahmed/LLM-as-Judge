@@ -21,7 +21,7 @@ The dashboard with the live Groq judge. Try it in the [live demo](https://llm-as
 
 ![RAG evaluation results](assets/screenshots/rag.png)
 
-![Experiments: comparing two runs](assets/screenshots/experiments.png)
+![Compare runs: two runs of one benchmark](assets/screenshots/experiments.png)
 
 ![Analytics: trends across runs](assets/screenshots/analytics.png)
 

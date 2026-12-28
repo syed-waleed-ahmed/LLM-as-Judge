@@ -562,6 +562,10 @@ def lead(margin: float) -> str:
     return f"{'A' if margin > 0 else 'B'} by {abs(margin):.2f}"
 
 
+#: Space left and right of the ruling line, in pixels.
+_RULING_SIDE = 14
+
+
 def ruling_line(
     value: float,
     *,
@@ -648,6 +652,7 @@ def ruling_line(
             "color": theme.ruling,
             "line": {"color": theme.hover_bg, "width": 2},
         },
+        cliponaxis=False,  # whole at the ends of the line too
         hovertemplate=f"{value_label}<extra></extra>",
         showlegend=False,
     )
@@ -663,14 +668,20 @@ def ruling_line(
                 "color": theme.ruling,
                 "line": {"width": 2},
             },
+            cliponaxis=False,
             hovertemplate=f"{mark_label}<extra></extra>",
             showlegend=False,
         )
     label = {"font": {"color": theme.text_secondary, "size": 13}, "showarrow": False}
+    # Centred above its point, the label would leave the chart near an end, so there it moves
+    # inwards, step by step, by the part of its half that doesn't fit in the side margin.
+    place = clamp(value) / extent
+    beyond = max(0.0, len(value_label) * 4.4 - _RULING_SIDE)
     fig.add_annotation(
         x=clamp(value),
         y=0.3,
         text=f"<b>{value_label}</b>",
+        xshift=-math.copysign(max(0.0, abs(place) - 0.8) / 0.2 * beyond, place),
         yanchor="bottom",
         font={"color": theme.text_primary, "size": 15},
         showarrow=False,
@@ -681,7 +692,7 @@ def ruling_line(
     ticks = [-extent, -extent / 2, 0.0, extent / 2, extent]
     fig.update_layout(
         height=140,
-        margin={"l": 14, "r": 14, "t": 4, "b": 24},
+        margin={"l": _RULING_SIDE, "r": _RULING_SIDE, "t": 4, "b": 24},
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
         font={"family": _FONT, "color": theme.text_secondary, "size": 13},

@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import logging
 
-from ..exceptions import ConfigurationError, ProviderError, ResponseParsingError
+from ..exceptions import (
+    ConfigurationError,
+    ProviderError,
+    ReplyCutOffError,
+    ResponseParsingError,
+)
 from .base import (
     RETRYABLE_STATUS,
     JudgeReply,
@@ -20,7 +25,8 @@ from .base import (
 
 logger = logging.getLogger(__name__)
 
-#: What JSON mode reports in place of the rejected text when the reply ran out of tokens.
+#: What Groq reports in place of the rejected text when the tokens ran out within the answer. If
+#: they ran out before it, while the model was reasoning, it reports an empty text.
 _CUT_OFF = "max completion tokens reached"
 
 
@@ -98,6 +104,13 @@ class GroqProvider(SchemaProvider):
                 rejected = _failed_generation(exc)
                 if _CUT_OFF in (rejected or str(exc)):
                     read_reply(self, None, server="Groq", finish_reason="length")
+                if rejected == "":
+                    raise ReplyCutOffError(
+                        "The judge's reply ended before any of its JSON was written, most likely "
+                        "because the model's reasoning reached its length limit. Shorten the "
+                        "texts, judge fewer criteria at once, or set JUDGE_REASONING_EFFORT=low.",
+                        reply=JudgeReply("", self.name, self.model, finish_reason="length"),
+                    ) from exc
                 # JSON mode rejected the model's output: a malformed reply, which the
                 # Judge answers with a repair retry rather than failing outright.
                 raise ResponseParsingError(

@@ -349,6 +349,37 @@ def test_groq_json_mode_reports_a_cut_off_reply_as_an_error():
     assert exc.value.raw_response is None  # that text is Groq's, not the judge's
 
 
+def test_groq_reports_a_reply_that_ended_while_the_model_was_reasoning():
+    """What Groq really sent when gpt-oss-120b used its whole limit on reasoning: unlike a cut
+    in the answer, the reason is nowhere. The judge was asked to mend JSON it never wrote."""
+
+    class JSONValidateFailed(Exception):
+        status_code = 400
+        body = {
+            "error": {
+                "message": "Failed to validate JSON. Please adjust your prompt. See "
+                "'failed_generation' for more details.",
+                "type": "invalid_request_error",
+                "code": "json_validate_failed",
+                "failed_generation": "",
+            }
+        }
+
+    asked = []
+
+    def create(**request):
+        asked.append(request)
+        raise JSONValidateFailed("Error code: 400 - json_validate_failed")
+
+    judge = Judge(_groq(create), _settings())
+    with pytest.raises(ReplyCutOffError, match="JUDGE_REASONING_EFFORT=low") as exc:
+        judge.evaluate_pointwise("t", "o")
+    assert exc.value.raw_response is None
+    first, second = asked
+    assert "one short sentence" in second["messages"][-1]["content"]
+    assert second["response_format"] == first["response_format"]  # the schema wasn't to blame
+
+
 def test_a_cut_off_reply_is_asked_for_again_with_shorter_texts():
     seen: list[list[dict[str, str]]] = []
 

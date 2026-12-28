@@ -47,7 +47,9 @@ result has zero calls. `DatasetSummary.usage` adds up the rows that succeeded.
 
 `result.metadata["fingerprints"]` lists the ids that the server gave for its
 model build (Groq's `system_fingerprint`), if it sends one. When a rerun with
-the same `JUDGE_SEED` gives other scores, a changed id is a likely reason.
+the same `JUDGE_SEED` gives other scores, another id is a possible reason. A
+different id doesn't mean that the model was updated: in our calls to Groq's
+`gpt-oss-120b`, the id often differed between two calls seconds apart.
 `measure_consistency` gives each sample its own seed, counted up from
 `JUDGE_SEED`, so its samples still vary.
 

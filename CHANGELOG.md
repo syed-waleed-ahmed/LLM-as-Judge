@@ -166,6 +166,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   what was left.
 - A judge's reply that was cut off at a length limit is asked for again with shorter
   explanations. It was treated as badly formed JSON, so the second reply could be cut off too.
+  That includes a reply that Groq cut off while the model was still reasoning, which Groq
+  reports as invalid JSON without a reason.
 - A PostgreSQL store reconnects after the server drops an idle connection, as a paused Supabase
   project or a pooler does. Every request failed until a restart. Connecting gives up after
   10 seconds unless the URL sets its own `connect_timeout`.
@@ -190,6 +192,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   model `local` no longer share results.
 - The API's `mitigate_position_bias` override ignored the judge's cache and a rate-limit pause in
   force.
+- The dashboard judges pairs in both orders from the start if `JUDGE_MITIGATE_POSITION_BIAS` says
+  so. It ignored that setting and always started with one order.
+- Figures on the dashboard are whole in a narrow window or on a tablet. Rows of three or four cut
+  them there ("+0.0…"), and a comparison's Swap button was cut at every width.
 - The dashboard kept its old client after the Ollama or OpenAI-compatible settings changed. It
   also shares a rate-limit pause between pages and sessions now.
 - `--resume` refuses a checkpoint written with another `JUDGE_MAX_INPUT_CHARS`, so rows judged on

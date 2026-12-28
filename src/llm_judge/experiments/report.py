@@ -29,6 +29,10 @@ _VERDICT_TEXT = {
 }
 
 
+#: Server fingerprints that a report lists one by one.
+_MAX_BUILDS = 3
+
+
 def _cell(value: object) -> str:
     """Render a table cell: no newlines or pipes, and a dash for missing values."""
     if value is None or value == "":
@@ -62,6 +66,8 @@ def _run_section(run: RunInfo) -> list[str]:
     usage = run.summary.get("usage")
     fingerprints: dict[str, int] = run.summary.get("fingerprints") or {}
     builds = ", ".join(f"`{build}`: {rows} row(s)" for build, rows in fingerprints.items())
+    if len(fingerprints) > _MAX_BUILDS:  # Groq gives another one on nearly every call
+        builds = f"{len(fingerprints)} different ones, no single build judged this run"
     lines += _table(
         ["Field", "Value"],
         [

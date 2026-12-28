@@ -22,6 +22,7 @@ from llm_judge.experiments import (
     record_dataset_run,
     run_report,
 )
+from llm_judge.experiments.report import _run_section
 from llm_judge.judge import Judge
 from llm_judge.models import Usage
 from llm_judge.parsing import extract_json_object
@@ -428,6 +429,11 @@ def test_the_models_builds_are_recorded(tmp_path):
         assert run.config["settings"]["seed"] == 1
         assert run.config["settings"]["reasoning_effort"] == "high"
         assert "`fp_1`: 3 row(s)" in run_report(store, run.id)
+        # Groq gives another id on nearly every call, which listed a build for every row.
+        many = {f"fp_{i}": 1 for i in range(40)}
+        run = run.model_copy(update={"summary": {**run.summary, "fingerprints": many}})
+        text = "\n".join(_run_section(run))
+        assert "| 40 different ones," in text and "fp_7" not in text
         eager = Judge(Seeds(PAIRWISE), _settings(seed=2, reasoning_effort="low"))
         other = record_dataset_run(store, _run(eager), eager)
         [warning] = compare_runs(store, run.id, other.id).warnings

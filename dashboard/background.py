@@ -8,6 +8,8 @@ restart of the server.
 
 from __future__ import annotations
 
+import contextlib
+import shutil
 import tempfile
 import threading
 import time
@@ -46,6 +48,9 @@ RUN_PAGES = {"ds": "dashboard/views/datasets.py", "bm": "dashboard/views/benchma
 #: A run that is done within this time shows its results without a progress bar in between.
 _QUICK_SECONDS = 1.0
 _CHECKPOINT_DAYS = 30
+#: Temporary folders of visits. Those of a killed server go after this many days.
+_VISIT_PREFIX = "llm-judge-visit-"
+_VISIT_DAYS = 1
 _starting = threading.Lock()
 
 
@@ -135,6 +140,19 @@ def _checkpoints_beside(folder: str) -> Path | None:
     return path
 
 
+@st.cache_resource(show_spinner=False)
+def _delete_abandoned_visits() -> None:
+    """Delete the folders of visits whose server was killed, once when a server starts.
+
+    A visit's own folder goes with the visit, but a killed process deletes nothing.
+    """
+    for folder in Path(tempfile.gettempdir()).glob(f"{_VISIT_PREFIX}*"):
+        with contextlib.suppress(OSError):  # another user's, or gone already
+            used = max(path.stat().st_mtime for path in (folder, *folder.iterdir()))
+            if used < time.time() - _VISIT_DAYS * 24 * 3600:
+                shutil.rmtree(folder)
+
+
 def _checkpoint_folder() -> tuple[Path, object]:
     """Next to the database, or a temporary folder where nothing may outlive the session.
 
@@ -146,8 +164,9 @@ def _checkpoint_folder() -> tuple[Path, object]:
         if folder := _checkpoints_beside(str(beside.absolute())):
             return folder, None
     if "checkpoints" not in st.session_state:
+        _delete_abandoned_visits()
         st.session_state["checkpoints"] = tempfile.TemporaryDirectory(
-            prefix="llm-judge-", ignore_cleanup_errors=True
+            prefix=_VISIT_PREFIX, ignore_cleanup_errors=True
         )
     temporary = st.session_state["checkpoints"]
     return Path(temporary.name), temporary

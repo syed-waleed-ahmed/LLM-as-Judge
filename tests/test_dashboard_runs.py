@@ -403,3 +403,29 @@ def test_old_checkpoints_are_removed_and_a_read_only_folder_is_avoided(tmp_path)
     blocked = tmp_path / "file"
     blocked.write_text("", encoding="utf-8")
     assert _checkpoints_beside(str(blocked)) is None
+
+
+def test_folders_of_a_killed_server_go_when_the_next_one_starts(tmp_path, monkeypatch):
+    import os
+    import tempfile
+
+    from dashboard.background import _delete_abandoned_visits
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    old, busy, new, other = (
+        tmp_path / name
+        for name in ("llm-judge-visit-a", "llm-judge-visit-b", "llm-judge-visit-c", "x")
+    )
+    days_ago = time.time() - 2 * 24 * 3600
+    for folder in (old, busy, new, other):
+        folder.mkdir()
+        (folder / "rows.jsonl").write_text("{}", encoding="utf-8")
+        if folder != new:
+            os.utime(folder / "rows.jsonl", (days_ago, days_ago))
+    (busy / "rows.jsonl").write_text("{}{}", encoding="utf-8")  # still being written
+    for folder in (old, busy, other):
+        os.utime(folder, (days_ago, days_ago))
+    st.cache_resource.clear()
+    _delete_abandoned_visits()
+    assert not old.exists()
+    assert busy.exists() and new.exists() and other.exists()

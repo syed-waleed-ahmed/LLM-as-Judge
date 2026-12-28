@@ -67,7 +67,8 @@ everyone is trusted alike:
 - **Dashboard.** It has no sign-in. Whoever can open it can read, review and delete
   the recorded runs, and a reviewer's name is what they typed. Put it behind your
   own login before you share it. In the public demo mode each visitor sees only
-  their own session.
+  their own session. Their dataset runs write to a temporary folder that goes with
+  the session; if the server is killed first, the next one deletes it after a day.
 - **Judge providers.** What you judge is sent to the provider you configured, and
   to each fallback or panel member. Use Ollama or the mock judge for texts that must
   not leave your machine.

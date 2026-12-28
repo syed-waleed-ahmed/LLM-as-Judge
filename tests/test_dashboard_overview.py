@@ -116,7 +116,7 @@ def test_the_overview_shows_recent_runs_and_what_in_them_needs_a_look(start, sto
     links = _links(at)
     assert links["**First \\*try\\***"] == f"id={run.id}"
     assert links["1 failed"] == f"id={run.id}&view=failed"
-    assert links["2 flagged"] == f"id={run.id}&view=flagged"
+    assert links["2 flagged"] == f"run={run.id}&queue=doubtful"
     figures = {m.label: m.value for m in at.metric}
     assert figures["Rows judged"] == "3" and figures["Rows without a verdict"] == "1"
     assert figures["Tokens"] == "2,100"

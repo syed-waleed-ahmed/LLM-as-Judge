@@ -75,6 +75,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `--pass-threshold` reports how often the judge passes what people pass, and corrects the pass
   rate of the rows without a label for the judge's errors. It is refused with too few labels or a
   judge near chance, and never used to compare runs. From Python: `llm_judge.calibration`.
+- A **Review** page, where people answer the judge's question on the rows of a run before they see
+  its verdict. The agreement is measured on a random sample only. The doubtful rows (changed with
+  the order, close calls, warnings) have a queue of their own, because the judge errs there most
+  and they would skew the figure. The sample downloads as a labelled dataset, and the reviews show
+  on the page of the run. From Python: `doubtful_rows`, `random_order` and `with_review_labels`.
+- The page of a run shows the judged texts of bundled samples and of datasets opened in the same
+  session, even when the run stored only their hashes.
 - `DatasetRunner.fingerprint(records)`, `Job.wait()` and `Judge.pause_remaining()`.
 - Filters and search for recorded runs in `list_runs`, `count_runs` and `GET /api/v1/runs`, and
   `row_deltas` and `row_flags` in `llm_judge.experiments`.

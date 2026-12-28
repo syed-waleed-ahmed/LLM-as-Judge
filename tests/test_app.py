@@ -47,6 +47,7 @@ PAGES = [
     "experiments",
     "run",
     "compare",
+    "review",
     "analytics",
     "reliability",
     "profiles",
@@ -229,7 +230,8 @@ def test_a_run_page_shows_the_reasoning_of_each_row(app):
     assert app.query_params["row"] == rows[3]
     app.button(key="run:previous").click().run()
     assert app.session_state[table]["selection"]["rows"] == [2]
-    assert any("only hashes" in c.value for c in app.caption)
+    task = {r.id: r.task_description for r in load_sample("safety")}[rows[2]]
+    assert any(m.value == plain(task) for m in app.markdown)  # a bundled sample is no secret
 
 
 def test_a_run_page_can_be_linked_down_to_the_row(app):
@@ -246,14 +248,18 @@ def test_a_run_page_can_be_linked_down_to_the_row(app):
 
 
 @pytest.mark.parametrize("stored", [False, True])
-def test_a_run_page_shows_the_texts_only_if_they_were_stored(request, monkeypatch, stored):
-    monkeypatch.setenv("JUDGE_STORE_INPUTS", str(stored))
-    app = request.getfixturevalue("app")
-    [run] = _record_benchmarks(app, "safety")
+def test_a_run_page_shows_the_texts_only_if_they_were_stored(app, stored):
+    judge = Judge(
+        FnProvider(lambda _: make_payload(make_entry("Helpfulness", 9, 2))),
+        Settings(_env_file=None, store_inputs=stored),
+    )
+    secret = PairwiseRecord(id="1", task_description="A private task", output_a="a", output_b="b")
+    with ExperimentStore("experiments.db") as store:
+        run = record_dataset_run(store, DatasetRunner(judge).run([secret]), judge)
     app.query_params["id"] = run.id
     _open(app, "run")
-    task = plain(load_sample("safety")[0].task_description)
-    assert any(m.value == task for m in app.markdown) is stored
+    assert any(m.value == "A private task" for m in app.markdown) is stored
+    assert any("only hashes" in c.value for c in app.caption) is not stored
 
 
 def test_rows_of_a_run_are_grouped_by_what_needs_attention(app):

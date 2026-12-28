@@ -24,6 +24,7 @@ from .flags import row_flags, run_tie_margin
 from .health import RunHealth, run_health
 from .recording import record_dataset_run, reproducibility_config
 from .report import run_report
+from .review import ReviewedRows, doubtful_rows, random_order, with_review_labels
 from .store import (
     Experiment,
     ExperimentError,
@@ -40,6 +41,7 @@ __all__ = [
     "ExperimentStore",
     "JudgeProfile",
     "Review",
+    "ReviewedRows",
     "RowDelta",
     "RunComparison",
     "RunHealth",
@@ -48,6 +50,8 @@ __all__ = [
     "StoredRow",
     "compare_runs",
     "confidence_interval",
+    "doubtful_rows",
+    "random_order",
     "record_dataset_run",
     "reproducibility_config",
     "row_deltas",
@@ -55,4 +59,5 @@ __all__ = [
     "run_health",
     "run_report",
     "run_tie_margin",
+    "with_review_labels",
 ]

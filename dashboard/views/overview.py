@@ -18,6 +18,7 @@ from dashboard.activity import (
 )
 from dashboard.judge_bar import judge_bar
 from dashboard.layout import align_links, end_page
+from dashboard.reviews import REVIEW_PAGE
 from dashboard.runs import (
     COMPARE_PAGE,
     EXPERIMENTS_PAGE,
@@ -162,11 +163,11 @@ def recent_runs(runs: Sequence[RunInfo]) -> None:
                     )
                 if waiting:
                     st.page_link(
-                        RUN_PAGE,
+                        REVIEW_PAGE,
                         label=f"{len(waiting)} flagged",
                         icon=":material/flag:",
                         help="Rows with a reliability warning that nobody has reviewed.",
-                        query_params={"id": run.id, "view": "flagged"},
+                        query_params={"run": run.id, "queue": "doubtful"},
                         width="content",
                     )
             facts = [headline(run), judge_name(run), local_time(run.created_at)]

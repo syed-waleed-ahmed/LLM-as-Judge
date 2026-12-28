@@ -20,6 +20,7 @@ from dashboard.render import (
     render_score_agreement,
     render_summary,
 )
+from dashboard.reviews import remember_texts
 from dashboard.session import app_settings, row_limit
 from dashboard.text import plain
 from llm_judge.calibration import measure_score_agreement
@@ -82,6 +83,8 @@ def _uploaded_file() -> _Upload | None:
                 file = _Upload(upload.file_id, upload.name, scale, *found)
             except LLMJudgeError as exc:
                 st.error(f"Can't read this file: {plain(str(exc).replace(path.name, upload.name))}")
+            else:
+                remember_texts(file.records)
         state["ds:file"] = file
     if file and (scale or any(i.field == "human_score" for i in file.report.issues)):
         _ask_for_scale(upload.file_id, scale)

@@ -203,6 +203,7 @@ A multi-page dashboard over the same engine:
 | **Agent evaluation** | Paste or upload a trace: deterministic checks plus a judged grade |
 | **Experiments** | Search and filter recorded runs. Open one to read the verdict, the reasoning and the flags of every row, or export and delete runs |
 | **Compare runs** | Two recorded runs of the same kind: verdict, confidence interval, changed rows with both judgments side by side, Markdown report |
+| **Review** | Answer the judge's question yourself on rows of a run, without seeing its verdict first. A random sample measures how often it agrees with people, and the doubtful rows are where to look for its mistakes |
 | **Analytics** | Across recorded runs: score trends and distributions, criteria, warnings, agreement with human labels over time, and what judging took (time, calls, tokens, cost, why rows failed) |
 | **Reliability** | Repeated-judgment consistency, and agreement between judges with a link to the rows where they differ |
 | **Judge profiles** | Name a setup (judge, model, temperature, both orders, tie margin, criteria, instructions) and pick it on any evaluation page. API keys are never part of one |
@@ -595,6 +596,26 @@ help. The correction is the Rogan-Gladen estimate with the interval of
 
 From Python, call
 `llm_judge.calibration.measure_score_agreement(report.outcomes)`.
+
+#### Reviewing in the dashboard
+
+Labels don't have to come with the dataset. The **Review** page shows the rows
+of a recorded run one by one and hides the judge's verdict until you have
+answered. It has two queues, and keeps them apart:
+
+- **Random sample.** Rows picked by chance, in one fixed order per run. Only
+  these count towards the agreement, so stop whenever you like: about 30 rows
+  give a rough figure, and 100 a useful one.
+- **Doubtful rows.** Verdicts that changed with the order of the outputs, close
+  calls and other warnings, the most doubtful first. The judge errs on these
+  most, so an agreement computed from them would be far too low.
+
+Several people can review the same sample, which shows how often they agree with
+each other. The reviewed sample downloads as a labelled dataset for
+`llm-judge validate`, to try another judge or prompt on the same labels.
+
+A run stores only hashes of its texts by default. To review it, open its dataset
+once more on that page, or set `JUDGE_STORE_INPUTS=true` before the run.
 
 #### The default judge
 

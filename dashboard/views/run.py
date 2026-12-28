@@ -14,6 +14,12 @@ from dashboard.render import (
     render_score_agreement,
     render_summary,
 )
+from dashboard.reviews import (
+    REVIEW_PAGE,
+    describe_review,
+    render_review_agreement,
+    texts_of,
+)
 from dashboard.runs import (
     COMPARE_PAGE,
     EXPERIMENTS_PAGE,
@@ -92,6 +98,8 @@ render_judge_badge(
 with st.container(horizontal=True, vertical_alignment="center"):
     if st.button("Compare with another run", key="run:compare", icon=":material/compare_arrows:"):
         st.switch_page(COMPARE_PAGE, query_params={"candidate": run.id})
+    if run.succeeded and st.button("Review rows", key="run:review", icon=":material/rate_review:"):
+        st.switch_page(REVIEW_PAGE, query_params={"run": run.id})
     st.download_button(
         "Report",
         lambda: run_report(store, run_id),
@@ -141,7 +149,10 @@ if run.kind != "pairwise":  # a single score has no other side to be close to
 
 health = health_of(run)
 labelled = health.labels or health.scores
-tabs = ["Rows", "Summary", *(["Agreement with people"] if labelled else []), "How it was judged"]
+reviews = store.list_reviews(run.id)
+tabs = ["Rows", "Summary", "How it was judged"]
+if labelled or reviews:
+    tabs.insert(2, "Agreement with people")
 rows_tab, summary_tab, *people_tab, setup_tab = st.tabs(tabs)
 
 with rows_tab:
@@ -209,7 +220,11 @@ with rows_tab:
             )
             st.markdown(f"Row {position + 1} of {len(ids)}", width="content")
         st.markdown(f"#### Row {plain(picked[0])}")
-        render_row(run, shown[position], key=f"run:row:{picked[0]}")
+        for review in reviews:
+            if review.row_id == picked[0]:
+                st.info(describe_review(review), icon=":material/rate_review:")
+        row = shown[position].model_copy(update={"inputs": texts_of(run).get(picked[0])})
+        render_row(run, row, key=f"run:row:{picked[0]}")
 
 with summary_tab:
     render_summary(summary_of(run), key="run:summary")
@@ -220,11 +235,20 @@ with summary_tab:
 
 for tab in people_tab:
     with tab:
+        if labelled:
+            st.markdown("#### Labels in the dataset")
         if health.labels:
             render_label_agreement(health.labels)
-        else:
+            st.caption(
+                "Cohen's kappa, position bias and length bias are in the report of "
+                "`llm-judge validate`, and on the Datasets page after a run: they need the texts."
+            )
+        elif health.scores:
             threshold = pass_threshold_input("run:pass")
             render_score_agreement(score_agreement_of(run, threshold))
+        if reviews:
+            st.markdown("#### Reviews")
+            render_review_agreement(run, rows, reviews, key="run:reviews")
 
 with setup_tab:
     criteria = run_criteria(run)

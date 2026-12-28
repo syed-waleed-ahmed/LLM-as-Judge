@@ -314,10 +314,6 @@ def render_label_agreement(found: LabelAgreement) -> None:
         f"{agreement.ci_low:.1%} to {agreement.ci_high:.1%}. Always answering "
         f"'{found.majority_label}' would match {found.majority_baseline:.1%}."
     )
-    st.caption(
-        "Cohen's kappa, position bias and length bias are in the report of `llm-judge validate`, "
-        "and on the Datasets page after a run: they need the texts."
-    )
 
 
 def render_score_agreement(report: ScoreAgreementReport) -> None:

@@ -87,11 +87,12 @@ def ask_for_texts(missing: int, *, all_of_them: bool) -> None:
 
 
 def show_criteria(criteria: list[Criterion]) -> None:
-    with st.expander("What to judge on"):
+    with st.expander("What to judge on", expanded=any(c.levels for c in criteria)):
         for criterion in criteria:
             st.markdown(
                 f"- **{plain(criterion.name)}**"
                 + (f": {plain(criterion.description)}" if criterion.description else "")
+                + "".join(f"\n    - {x.score}: {plain(x.description)}" for x in criterion.levels)
             )
         if run.config.get("instructions"):
             st.markdown(f"Instructions to the judge: {plain(run.config['instructions'])}")

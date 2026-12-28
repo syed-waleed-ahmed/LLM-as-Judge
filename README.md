@@ -196,7 +196,7 @@ A multi-page dashboard over the same engine:
 | Page | What it does |
 |---|---|
 | **Overview** | Recent runs with their failed rows and the flagged rows that nobody has reviewed, whether each experiment got better or worse since its last run, and the calls and tokens of the last 30 days. Without runs, where to begin |
-| **Playground** | Compare two outputs, grade one, check against a reference, or rank candidates. Describe your own criteria, their scales and weights, name the models behind the outputs, and save a result to the history |
+| **Playground** | Compare two outputs, grade one, check against a reference, or rank candidates. Describe your own criteria, their scales, weights and what the scores mean, name the models behind the outputs, and save a result to the history |
 | **Datasets** | Upload CSV/JSON/JSONL/YAML (or pick a sample), validate, evaluate, chart, download and record results; with a `human_winner` or `human_score` column, see how well the judge agrees with people. A run goes on while you use other pages, can be cancelled, and continues with the rows that are left |
 | **Benchmarks** | Run a bundled sample and see per-system statistics |
 | **RAG evaluation** | Faithfulness, answer relevance, context precision and recall, with claim-level verdicts |
@@ -250,6 +250,10 @@ llm-judge evaluate --task-file task.txt \
   --criteria "Helpfulness,Conciseness" --weights "Helpfulness=2" \
   --model-a gpt-4o --model-b llama-3.1-8b-instant
 
+# Read your own criteria from a file: descriptions, scales and what the scores mean
+llm-judge evaluate --task-file task.txt \
+  --output-a-file a.txt --output-b-file b.txt --criteria-file rubric.yaml
+
 # Read long inputs from files and emit raw JSON
 llm-judge evaluate --task-file task.txt \
   --output-a-file a.txt --output-b-file b.txt --json
@@ -275,6 +279,23 @@ llm-judge grade --task "When did Apollo 11 land?" \
 llm-judge rank --task "Write a tagline" --candidates-file candidates.json
 ```
 
+`rubric.yaml` (or `.json`) is a list of criteria. Everything but the name is
+optional, and a few described scores are enough: the judge uses the others for
+outputs that fall in between.
+
+```yaml
+- name: Correctness
+  description: Is every claim in the answer true?
+  scale_min: 1
+  scale_max: 5
+  weight: 2
+  levels:
+    1: The main claim is wrong
+    3: The main claim is right, a detail is wrong
+    5: Every claim is right
+- name: Helpfulness
+```
+
 `candidates.json` is either `{"id": "text", ...}` or a list of
 `{"id": ..., "output": ..., "model": ...}` objects.
 
@@ -298,9 +319,14 @@ print(result.overall_score_a)  # weighted, scale-normalised score (0-1)
 for warning in result.warnings:  # reliability signals worth a second look
     print(warning.code, warning.message)
 
-# Custom criteria can set their own scale and weight.
+# Custom criteria can set their own scale and weight, and say what the scores mean.
 coverage = Criterion(
-    name="Coverage", description="Covers every key point.", scale_min=0, scale_max=100, weight=2
+    name="Coverage",
+    description="Covers every key point.",
+    scale_min=0,
+    scale_max=5,
+    weight=2,
+    levels={0: "Misses all of them", 3: "Has the main ones", 5: "Has every one"},
 )
 judge.evaluate("...", "...", "...", [resolve_criterion("Helpfulness"), coverage])
 

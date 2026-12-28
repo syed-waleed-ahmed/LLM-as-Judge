@@ -82,6 +82,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   on the page of the run. From Python: `doubtful_rows`, `random_order` and `with_review_labels`.
 - The page of a run shows the judged texts of bundled samples and of datasets opened in the same
   session, even when the run stored only their hashes.
+- A criterion can say what its scores mean (`Criterion.levels`, for example `1: Wrong` and
+  `10: Right and complete`). The judge reads it, reviewers see it, and reports list it. It works
+  in the library, the API, the dashboard and judge profiles. Criteria without it are unchanged,
+  down to the prompt, so checkpoints and comparisons stay valid.
+- `--criteria-file` on every CLI command that takes criteria reads them from JSON or YAML, with
+  descriptions, scales, weights and score meanings. Before, the CLI only took names.
 - `DatasetRunner.fingerprint(records)`, `Job.wait()` and `Judge.pause_remaining()`.
 - Filters and search for recorded runs in `list_runs`, `count_runs` and `GET /api/v1/runs`, and
   `row_deltas` and `row_flags` in `llm_judge.experiments`.
@@ -96,6 +102,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `metadata.fallback` itself. Only its matches did.
 - The dashboard draws output A on the left of the verdict line and of the margin histogram, as in
   its forms, and names who leads (`A by 0.20`) instead of a signed number.
+- `llm-judge batch` and `benchmark` refuse `--weights` without criteria. They used to ignore it.
 - The background job queue moved from `llm_judge.api.jobs` to `llm_judge.jobs`, so it works
   without the API's dependencies. The old import path still works.
 

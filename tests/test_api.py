@@ -153,11 +153,14 @@ def test_inline_criteria_with_scale_and_weight(client):
     assert [c["criterion"] for c in body["criteria"]] == ["Helpfulness", "Coverage"]
     assert body["metadata"]["position_bias_mitigated"] is True
 
-    bad = client.post(
-        "/api/v1/evaluate/pairwise",
-        json={**PAIR, "criteria": [{"name": "X", "scale_min": 5, "scale_max": 5}]},
-    )
-    assert bad.status_code == 422 and bad.json()["error"]["code"] == "invalid_input"
+    rubric = {"name": "X", "scale_max": 5, "levels": {"1": "Wrong", "5": "Right"}}
+    good = client.post("/api/v1/evaluate/pairwise", json={**PAIR, "criteria": [rubric]})
+    assert good.status_code == 200
+    for mistake in ({"scale_min": 5, "scale_max": 5}, {"levels": {"11": "Beyond the scale"}}):
+        bad = client.post(
+            "/api/v1/evaluate/pairwise", json={**PAIR, "criteria": [{"name": "X", **mistake}]}
+        )
+        assert bad.status_code == 422 and bad.json()["error"]["code"] == "invalid_input"
 
 
 def test_error_envelope_and_request_ids(client):

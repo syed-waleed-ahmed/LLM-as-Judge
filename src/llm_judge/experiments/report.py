@@ -112,6 +112,10 @@ def _config_section(run: RunInfo) -> list[str]:
             for c in criteria
         ],
     )
+    for c in criteria:
+        if levels := c.get("levels"):
+            meanings = "; ".join(f"{level['score']}: {level['description']}" for level in levels)
+            lines += ["", f"Scores of {c.get('name')}: {meanings}"]
     instructions = config.get("instructions")
     if instructions:
         lines += ["", "Judge instructions:", ""]

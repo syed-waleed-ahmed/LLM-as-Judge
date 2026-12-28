@@ -12,6 +12,7 @@ from .. import config
 from .. import judge as judge_module
 from ..config import Settings
 from ..criteria import resolve_criterion
+from ..datasets.io import iter_rows
 from ..judge import Judge
 from ..models import Criterion
 
@@ -33,6 +34,26 @@ def add_instructions_options(p: argparse.ArgumentParser) -> None:
         help='Optional guidance for the judge, e.g. "Penalise answers without sources."',
     )
     p.add_argument("--instructions-file", default=None, help="Read the guidance from a file.")
+
+
+def add_criteria_options(p: argparse.ArgumentParser, *, default: str) -> None:
+    p.add_argument(
+        "--criteria",
+        default=None,
+        help=f"Comma-separated criteria names, presets or your own. Default: {default}.",
+    )
+    p.add_argument(
+        "--criteria-file",
+        default=None,
+        help="Read the criteria from a .json or .yaml file instead: a list of objects with a "
+        "name and, optionally, description, scale_min, scale_max, weight and levels (what the "
+        "scores mean).",
+    )
+    p.add_argument(
+        "--weights",
+        default=None,
+        help='Relative criterion weights, e.g. "Helpfulness=2,Conciseness=1".',
+    )
 
 
 def add_task_options(p: argparse.ArgumentParser) -> None:
@@ -103,16 +124,54 @@ def _parse_weights(raw: str | None) -> dict[str, float]:
     return weights
 
 
-def build_criteria(raw_criteria: str, raw_weights: str | None) -> list[Criterion]:
-    """Resolve criteria names and apply any ``--weights``."""
-    names = parse_criteria(raw_criteria)
-    weights = _parse_weights(raw_weights)
-    unknown = [n for n in weights if n not in names]
+def _criteria_from_file(path: str) -> list[Criterion]:
+    criteria = []
+    for number, row in enumerate(iter_rows(path, max_bytes=1_000_000, max_rows=100), start=1):
+        name = str(row.get("name") or "")
+        try:
+            base = resolve_criterion(name).model_dump() if name else {}
+            unknown = sorted(set(row) - set(Criterion.model_fields))
+            if unknown:
+                raise CliError(f"{path}: criterion {number} has unknown fields: {unknown}")
+            given = {key: value for key, value in row.items() if value is not None}
+            criteria.append(Criterion.model_validate({**base, **given}))
+        except PydanticValidationError as exc:
+            problem = exc.errors()[0]
+            field = ".".join(str(part) for part in problem["loc"])
+            raise CliError(
+                f"{path}: criterion {number}: {field + ': ' if field else ''}{problem['msg']}"
+            ) from None
+    if not criteria:
+        raise CliError(f"{path} holds no criteria")
+    return criteria
+
+
+def given_criteria(args: argparse.Namespace) -> list[Criterion] | None:
+    """The criteria of ``--criteria`` or ``--criteria-file``, or None to leave them to the library.
+
+    Its defaults depend on the data.
+    """
+    if args.criteria or args.criteria_file:
+        return chosen_criteria(args, "")
+    if args.weights:
+        raise CliError("--weights needs --criteria or --criteria-file")
+    return None
+
+
+def chosen_criteria(args: argparse.Namespace, default: str) -> list[Criterion]:
+    """The criteria of a command, by default those named in ``default``, with any ``--weights``."""
+    if args.criteria and args.criteria_file:
+        raise CliError("use either --criteria or --criteria-file")
+    if args.criteria_file:
+        found = {c.name: c for c in _criteria_from_file(args.criteria_file)}
+    else:
+        found = {name: resolve_criterion(name) for name in parse_criteria(args.criteria or default)}
+    weights = _parse_weights(args.weights)
+    unknown = [n for n in weights if n not in found]
     if unknown:
-        raise CliError(f"--weights names criteria not in --criteria: {unknown}")
+        raise CliError(f"--weights names criteria that are not used: {unknown}")
     criteria: list[Criterion] = []
-    for name in names:
-        criterion = resolve_criterion(name)
+    for name, criterion in found.items():
         if name in weights:
             try:
                 criterion = Criterion.model_validate(

@@ -156,7 +156,7 @@ result.
 - **New provider:** implement the protocol, then register it with
   `register_provider` or the `llm_judge.providers` entry-point group.
 - **New criterion:** pass a `Criterion(name, description, scale_min,
-  scale_max, weight)` anywhere criteria are accepted.
+  scale_max, weight, levels)` anywhere criteria are accepted.
 - **New evaluation mode:** build on `Judge.complete_and_parse` (repair
   retries), `Judge.validate_text`, `scoring.match_criteria` and the boundary
   helpers in `prompts.py`. Follow `pointwise.py` or `rag.py` as a template.

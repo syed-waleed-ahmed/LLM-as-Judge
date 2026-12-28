@@ -24,7 +24,9 @@ judge = Judge(provider=..., settings=...)
 | `judge.evaluate_agent(trace, criteria=None, *, candidate_model=None)` | `AgentResult` | Agent trajectory checks and grade |
 
 Criteria may be preset names, custom names, or `Criterion(name, description,
-scale_min=1, scale_max=10, weight=1.0)` objects.
+scale_min=1, scale_max=10, weight=1.0, levels=())` objects. `levels` says what
+scores mean, as `{1: "Wrong", 10: "Right and complete"}`: up to 11 scores, each
+in at most 300 characters. Over the API it is an object with the scores as keys.
 
 Each method has an async twin with the same arguments and result:
 `aevaluate`, `aevaluate_pointwise`, `aevaluate_reference`, `arank`,
@@ -97,7 +99,7 @@ Global options: `--provider {groq,ollama,openai_compatible,mock}` and
 
 | Command | Purpose |
 |---|---|
-| `llm-judge evaluate` | Pairwise comparison (`--weights`, `--model-a/-b`, `--mitigate-bias`, `--json`) |
+| `llm-judge evaluate` | Pairwise comparison (`--criteria-file` for criteria with descriptions, scales and score meanings, `--weights`, `--model-a/-b`, `--mitigate-bias`, `--json`) |
 | `llm-judge grade` | Pointwise grade; with `--reference`, reference grading |
 | `llm-judge rank` | Rank candidates from `--candidates-file` (`--strategy round_robin\|pointwise`) |
 | `llm-judge rag` | RAG evaluation (`--question`, `--context` repeated or `--contexts-file`, `--answer`, `--reference`) |

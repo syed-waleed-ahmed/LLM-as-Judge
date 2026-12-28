@@ -262,6 +262,11 @@ with setup_tab:
                     "scale": f"{c.scale_min:g} to {c.scale_max:g}",
                     "weight": c.weight,
                 }
+                | (
+                    {"scores": "; ".join(f"{x.score}: {x.description}" for x in c.levels)}
+                    if c.levels
+                    else {}
+                )
                 for c in criteria
             ],
             hide_index=True,

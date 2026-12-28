@@ -15,16 +15,18 @@ Every result carries :data:`RESULT_SCHEMA_VERSION`. Backwards-compatible
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from enum import Enum
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     BaseModel,
     BeforeValidator,
     ConfigDict,
     Field,
+    SerializerFunctionWrapHandler,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -201,11 +203,31 @@ class Winner(str, Enum):  # noqa: UP042 - StrEnum would change str(Winner.A) for
         return Winner.TIE
 
 
+def _one_line(value: object) -> object:
+    return " ".join(value.split()) if isinstance(value, str) else value
+
+
+class ScoreLevel(BaseModel):
+    """What one score on a criterion's scale means."""
+
+    model_config = ConfigDict(frozen=True)
+
+    score: int
+    description: Annotated[str, BeforeValidator(_one_line)] = Field(
+        ..., min_length=1, max_length=300
+    )
+
+
 class Criterion(BaseModel):
     """A single dimension to evaluate outputs against.
 
     ``weight`` controls the criterion's share of the overall score. Weights are
     relative: ``[2, 1]`` and ``[4, 2]`` give identical results.
+
+    ``levels`` optionally says what scores mean, as ``{1: "Wrong", 10: "Right and
+    complete"}`` or a list of :class:`ScoreLevel`. A few scores are enough.
+    Without levels, the criterion and its prompt are what they were before levels
+    existed, so old checkpoints and comparisons stay valid.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -215,6 +237,21 @@ class Criterion(BaseModel):
     scale_min: int = Field(default=1, ge=0)
     scale_max: int = Field(default=10, le=100)
     weight: float = Field(default=1.0, gt=0, le=100)
+    levels: tuple[ScoreLevel, ...] = Field(default=(), max_length=11)
+
+    @field_validator("levels", mode="before")
+    @classmethod
+    def _levels_by_score(cls, value: object) -> object:
+        if isinstance(value, Mapping):
+            return [{"score": score, "description": text} for score, text in value.items()]
+        return () if value is None else value
+
+    @model_serializer(mode="wrap")
+    def _without_empty_levels(self, serialize: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data: dict[str, Any] = serialize(self)
+        if not data.get("levels"):
+            data.pop("levels", None)
+        return data
 
     @model_validator(mode="after")
     def _check_scale(self) -> Criterion:
@@ -222,6 +259,14 @@ class Criterion(BaseModel):
             raise ValueError(
                 f"scale_max ({self.scale_max}) must be greater than "
                 f"scale_min ({self.scale_min}) for criterion '{self.name}'."
+            )
+        scores = [level.score for level in self.levels]
+        if len(set(scores)) < len(scores):
+            raise ValueError(f"A score of criterion '{self.name}' is described twice.")
+        if any(not self.scale_min <= score <= self.scale_max for score in scores):
+            raise ValueError(
+                f"The described scores of criterion '{self.name}' must lie between "
+                f"{self.scale_min} and {self.scale_max}."
             )
         return self
 

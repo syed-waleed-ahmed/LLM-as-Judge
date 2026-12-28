@@ -10,7 +10,7 @@ from pydantic import ValidationError as PydanticValidationError
 
 from ...criteria import resolve_criterion
 from ...datasets import DatasetKind, Record, RowOutcome, load_rows
-from ...models import Criterion
+from ...models import Criterion, ScoreLevel
 from ..errors import ApiError
 from ..schemas import CriterionInput, RowResult
 from ..state import AppState
@@ -34,6 +34,7 @@ def _to_criterion(item: CriterionInput) -> Criterion:
             scale_min=item.scale_min,
             scale_max=item.scale_max,
             weight=item.weight,
+            levels=tuple(ScoreLevel(score=s, description=d) for s, d in item.levels.items()),
         )
     except PydanticValidationError as exc:
         raise ApiError(

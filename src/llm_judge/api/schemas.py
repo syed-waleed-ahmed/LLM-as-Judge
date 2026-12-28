@@ -26,6 +26,12 @@ class CriterionInput(_Strict):
     scale_min: int = Field(default=1, ge=0)
     scale_max: int = Field(default=10, le=100)
     weight: float = Field(default=1.0, gt=0, le=100)
+    levels: dict[int, str] = Field(
+        default_factory=dict,
+        max_length=11,
+        description="What scores mean, by score. A few are enough.",
+        examples=[{"1": "Wrong or off topic", "5": "Right but incomplete", "10": "Complete"}],
+    )
 
 
 CriterionName = Annotated[str, StringConstraints(min_length=1, max_length=120)]

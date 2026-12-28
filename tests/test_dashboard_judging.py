@@ -153,6 +153,34 @@ def test_a_criterion_reaches_the_judge_as_it_was_described(live):
     assert "Politeness" in prompt and "0" in prompt and "5" in prompt
 
 
+def test_the_judge_is_told_what_the_scores_mean(live):
+    at = _open(live(), "playground")
+    _fill_comparison(at)
+    box = at.text_area(key="pw:levels:Helpfulness")
+    box.set_value("1: No help\n10: Solves it: completely").run()
+    at.button(key="pw:run").click().run()
+    assert not at.exception and not at.error
+    assert "  1: No help\n  10: Solves it: completely\n" in live.built[-1].prompts[0]
+
+
+@pytest.mark.parametrize(
+    "text,problem",
+    [
+        ("good answers get a ten", "is not a score, a colon"),
+        ("5: fair\n5: good", "described twice"),
+        ("11: beyond the scale", "between 1 and 10"),
+    ],
+)
+def test_score_meanings_that_cannot_be_used_are_explained(live, text, problem):
+    at = _open(live(), "playground")
+    _fill_comparison(at)
+    at.text_area(key="pw:levels:Helpfulness").set_value(text).run()
+    assert not at.exception
+    assert any(problem in e.value for e in at.error)
+    at.button(key="pw:run").click().run()
+    assert not at.subheader  # nothing was judged on half a rubric
+
+
 def test_a_scale_that_ends_before_it_starts_is_explained(live):
     at = _open(live(), "playground")
     _fill_comparison(at)

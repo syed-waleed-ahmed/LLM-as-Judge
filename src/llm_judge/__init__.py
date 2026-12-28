@@ -49,6 +49,7 @@ from .models import (
     RankedCandidate,
     RankingResult,
     ReferenceMetrics,
+    ScoreLevel,
     Usage,
     Winner,
 )
@@ -66,6 +67,7 @@ __all__ = [
     "PointwiseResult",
     "PointwiseScore",
     "ReferenceMetrics",
+    "ScoreLevel",
     "RankingResult",
     "Usage",
     "RankedCandidate",

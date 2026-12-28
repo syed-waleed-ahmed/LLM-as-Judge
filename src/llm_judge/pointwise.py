@@ -35,7 +35,7 @@ from .models import (
     ReferenceMetrics,
 )
 from .parsing import extract_json_object
-from .prompts import PROMPT_VERSION, guidance_block, new_boundary, scale_phrase
+from .prompts import PROMPT_VERSION, criteria_block, guidance_block, new_boundary, scale_phrase
 from .providers.base import ChatMessage, judge_identity
 from .providers.embeddings import EmbeddingProvider, cosine_similarity
 from .reply_schemas import pointwise_schema
@@ -62,9 +62,6 @@ def build_pointwise_system_prompt(
     instructions: str | None = None,
 ) -> str:
     """System prompt for grading one output (optionally against a reference)."""
-    criteria_block = "\n".join(
-        f"- {c.name}: {c.description} Scale: {scale_phrase(c)}." for c in criteria
-    )
     entries = ",\n".join(
         "    {\n"
         f'      "criterion": {json.dumps(c.name)},\n'
@@ -94,7 +91,7 @@ def build_pointwise_system_prompt(
         "You are an impartial, rigorous evaluation judge. You grade a single candidate "
         "output produced for a task, scoring it on every criterion below.\n\n"
         "Criteria:\n"
-        f"{criteria_block}\n\n"
+        f"{criteria_block(criteria)}\n\n"
         f"{guidance_block(instructions)}"
         f"{reference_rules}"
         "Untrusted content:\n"

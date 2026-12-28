@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 import streamlit as st
+from pydantic import ValidationError as PydanticValidationError
 
 from llm_judge import (
     CRITERIA_PRESETS,
@@ -103,7 +104,21 @@ def _details(criterion: Criterion) -> dict[str, Any]:
         "low": criterion.scale_min,
         "high": criterion.scale_max,
         "weight": float(criterion.weight),
+        "levels": "\n".join(f"{level.score}: {level.description}" for level in criterion.levels),
     }
+
+
+def _read_levels(text: str) -> dict[int, str]:
+    """What the scores mean, from lines such as "5: Right but incomplete"."""
+    levels: dict[int, str] = {}
+    for line in filter(None, (line.strip() for line in text.splitlines())):
+        score, _, meaning = line.partition(":")
+        if not score.strip().isdecimal() or not meaning.strip():
+            raise ValueError(f"'{line[:60]}' is not a score, a colon and what it means")
+        if int(score) in levels:
+            raise ValueError(f"{int(score)} is described twice")
+        levels[int(score)] = meaning.strip()
+    return levels
 
 
 def criteria_picker(
@@ -157,8 +172,8 @@ def criteria_picker(
         return criteria
     with st.expander("Descriptions, scales and weights"):
         st.caption(
-            "The judge reads the descriptions. A weight is a criterion's share of the overall "
-            "score relative to the others."
+            "The judge reads the descriptions, and what the scores mean if you say so. A weight "
+            "is a criterion's share of the overall score relative to the others."
         )
         for base in bases.values():
             if criterion := _criterion_details(key, base):
@@ -188,16 +203,35 @@ def _criterion_details(key: str, base: Criterion) -> Criterion | None:
     lowest = low.number_input("Lowest", 0, 99, step=1, key=keys["low"])
     highest = high.number_input("Highest", 1, 100, step=1, key=keys["high"])
     share = weight.number_input("Weight", 0.1, 100.0, step=0.5, format="%g", key=keys["weight"])
+    meanings = st.text_area(
+        f"What the scores of {base.name} mean (optional)",
+        key=keys["levels"],
+        height=110,
+        max_chars=2000,
+        placeholder="1: Wrong or off topic\n5: Right but incomplete\n10: Right and complete",
+        help="One score per line. A few are enough: the judge uses the others for outputs in "
+        "between. It makes scores easier to interpret and to repeat.",
+    )
     if highest <= lowest:
         st.error(f"The highest score of {plain(base.name)} must be above its lowest.")
         return None
-    return Criterion(
-        name=base.name,
-        description=description.strip() or base.description,
-        scale_min=lowest,
-        scale_max=highest,
-        weight=share,
-    )
+    try:
+        return Criterion.model_validate(
+            {
+                "name": base.name,
+                "description": description.strip() or base.description,
+                "scale_min": lowest,
+                "scale_max": highest,
+                "weight": share,
+                "levels": _read_levels(meanings),
+            }
+        )
+    except PydanticValidationError as exc:
+        problem = exc.errors()[0]["msg"].removeprefix("Value error, ")
+    except ValueError as exc:
+        problem = str(exc)
+    st.error(f"What the scores of {plain(base.name)} mean can't be used: {plain(problem)}")
+    return None
 
 
 def rows_editor(key: str, default: list[dict[str, str]]) -> list[dict[str, Any]]:

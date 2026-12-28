@@ -33,9 +33,11 @@ from ..providers.quota import CallBudget, QuotaProvider
 from .common import (
     CliError,
     Commands,
+    add_criteria_options,
     add_instructions_options,
-    build_criteria,
     build_judge,
+    chosen_criteria,
+    given_criteria,
     guidance,
     load_settings,
 )
@@ -90,13 +92,11 @@ def _add_run_options(p: argparse.ArgumentParser, *, labelled: bool = False) -> N
             default=None,
             help="Dataset kind (default: inferred from the columns).",
         )
-    p.add_argument(
-        "--criteria",
-        default=None,
-        help="Comma-separated criteria. Default: Helpfulness, or Correctness,Completeness "
-        "for reference datasets (benchmark samples use their own defaults).",
+    add_criteria_options(
+        p,
+        default="Helpfulness, or Correctness,Completeness for reference datasets (benchmark "
+        "samples use their own)",
     )
-    p.add_argument("--weights", default=None, help='Relative weights, e.g. "Helpfulness=2".')
     p.add_argument("--workers", type=int, default=None, help="Max concurrent requests.")
     if labelled:
         p.add_argument(
@@ -327,7 +327,7 @@ def add_batch(commands: Commands) -> None:
 def _batch(args: argparse.Namespace) -> int:
     _check_output_path(args.output)
     records = _select(args, _load_records(args, args.input, args.kind))
-    criteria = build_criteria(args.criteria, args.weights) if args.criteria else None
+    criteria = given_criteria(args)
     checkpoint = _checkpoint_path(args)
     report, judge = _run(args, records, criteria, checkpoint)
     write_outcomes(report.outcomes, args.output)
@@ -380,7 +380,7 @@ def add_validate(commands: Commands) -> None:
 def _validate(args: argparse.Namespace) -> int:
     _check_output_path(args.output)
     records = _select(args, _to_validate(args, _load_records(args, args.input, None)))
-    criteria = build_criteria(args.criteria, args.weights) if args.criteria else None
+    criteria = given_criteria(args)
     checkpoint = _checkpoint_path(args)
     run, judge = _run(args, records, criteria, checkpoint)
     write_outcomes(run.outcomes, args.output)
@@ -433,13 +433,13 @@ def _benchmark(args: argparse.Namespace) -> int:
     if sample:
         source = f"sample:{sample.name}"
         records = load_sample(sample.name, settings=settings)
-        names = args.criteria or ",".join(sample.criteria)
+        names = ",".join(sample.criteria)
     else:
         source = args.dataset
         records = _load_records(args, args.dataset, args.kind)
-        names = args.criteria
+        names = None
     records = _select(args, records)
-    criteria = build_criteria(names, args.weights) if names else None
+    criteria = chosen_criteria(args, names) if names else given_criteria(args)
 
     report, judge = _run(args, records, criteria)
     summary = summarize(report)

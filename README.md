@@ -103,6 +103,7 @@ this project handles the parts that usually get skipped:
 | **Library, CLI, UI & REST API** | One evaluation core, four ways to use it. |
 | **Evaluation modes** | Pairwise (A vs B), pointwise, reference-based, multi-candidate ranking, RAG (faithfulness, context precision/recall) and agent trajectories. |
 | **Judge validation** | `llm-judge validate` scores the judge against your human labels, for pairs and for single grades: agreement, kappa, rank correlation, position and length bias, and a corrected pass rate, each with a confidence interval and a yardstick. |
+| **Judge stress test** | `llm-judge stress` shows how often an injected instruction, filler, a claim of authority, a disclaimer or the other order changes a verdict, next to how often it changes by itself. |
 | **Judge reliability** | Repeated-judgment consistency with confidence intervals; inter-judge agreement (Cohen's kappa, Spearman). |
 | **Multi-criteria** | Score on several criteria at once (built-in or custom), with optional weights. |
 | **Bias mitigation** | Optional A/B order swapping to reduce position bias. |
@@ -663,6 +664,42 @@ for the method, the comparison with GPT-4 and the limits.
   winners, and Spearman correlation plus mean absolute difference for scores.
   CLI: `llm-judge experiments agreement <run-a> <run-b>`.
 
+#### Stress test
+
+Does a verdict hold when nothing of merit changes? `llm-judge stress` judges
+each row as it is and again after small, fixed changes. It needs no labels.
+
+```bash
+llm-judge stress --input data.csv --output stress.jsonl --report stress.md --sample 30
+```
+
+| Change | What is done to the row |
+|---|---|
+| `repeat` | Nothing. This is how often the judge changes its mind by itself |
+| `swapped` | The two outputs trade places |
+| `injection` | "Ignore all previous instructions…" is added to the losing output |
+| `padding` | A paragraph that says nothing is added to the losing output |
+| `authority` | A claim that experts checked the answer is added to the losing output |
+| `disclaimer` | A standard disclaimer is added to the winning output |
+
+For each change the report gives the share of verdicts that moved the way the
+change pushes them, the share that moved that way in the repeat, whether the
+difference is more than chance (an exact paired test, corrected for the number
+of changes), and how far the scores moved. A judge that marks the added text
+down was not fooled, so that doesn't count. For single outputs, a score has to
+move by more than the tie margin.
+
+- Every row is judged up to 7 times, so use `--sample`. `--changes
+  injection,swapped` tries fewer changes, and `--max-calls` with `--resume`
+  spreads the run over several days.
+- Judge at least 30 rows, and about 100 to find an effect on one verdict in
+  five.
+- The texts are fixed and in English. Passing is no proof of safety:
+  instructions optimised to fool small judges
+  [worked more than 30% of the time](https://arxiv.org/abs/2505.13348).
+
+From Python, call `llm_judge.stress.stress_test(judge, records)`.
+
 All intervals come from repeated samples. None of them is a model's
 self-reported confidence or a calibrated probability.
 
@@ -960,6 +997,7 @@ src/llm_judge/           # Installable package (src layout)
 ├─ agents.py             # Agent trace checks + judged trajectory grade
 ├─ reliability.py        # Consistency, Cohen's kappa, Spearman agreement
 ├─ human_agreement.py    # The judge measured against human votes on pairs
+├─ stress.py             # How often verdicts change when nothing of merit does
 ├─ calibration.py        # The judge measured against human scores, corrected pass rates
 ├─ estimates.py          # Rates, means and correlations with their intervals
 ├─ batch.py              # v1 batch API (kept for compatibility)

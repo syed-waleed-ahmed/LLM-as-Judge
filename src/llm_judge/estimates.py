@@ -32,7 +32,9 @@ class Estimate(BaseModel):
 
 
 def estimate(value: float, low: float, high: float) -> Estimate:
-    return Estimate(value=round(value, 4), ci_low=round(low, 4), ci_high=round(high, 4))
+    # Adding 0.0 turns -0.0 into 0.0, which would print as "-0.000".
+    value, low, high = (round(number, 4) + 0.0 for number in (value, low, high))
+    return Estimate(value=value, ci_low=low, ci_high=high)
 
 
 def rate(items: Sequence[tuple[float, int]]) -> Estimate:

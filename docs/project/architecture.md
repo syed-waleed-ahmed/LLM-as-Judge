@@ -145,6 +145,13 @@ never a comparison, because one set of labels can reverse it. Labels are left
 out of the row fingerprint, because the judge never sees them, so relabelling
 a dataset keeps its checkpoint valid.
 
+`stress.stress_test` runs a dataset twice through `DatasetRunner`: once as it
+is, then every row again unchanged and with each fixed change. The added text
+goes to the output that lost, because only there can it flip a verdict the
+wrong way. That choice depends on a noisy first verdict, so gains are measured
+against the unchanged repeat: against the first verdict, a loser would seem to
+gain from anything.
+
 Async callers use `Judge.aevaluate` and its siblings, which run the same
 synchronous engine in worker threads (`asyncio.to_thread`). An opt-in
 in-memory LRU cache (`llm_judge.cache`, `JUDGE_CACHE_SIZE`) reuses identical

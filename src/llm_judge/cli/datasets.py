@@ -1,4 +1,4 @@
-"""Commands that work on dataset files: batch, validate, benchmark and datasets."""
+"""Commands that work on dataset files: batch, validate, stress, benchmark and datasets."""
 
 from __future__ import annotations
 
@@ -25,11 +25,13 @@ from ..datasets import (
     validate_dataset,
     write_outcomes,
 )
+from ..datasets.records import kind_of
 from ..experiments import record_dataset_run
 from ..human_agreement import human_agreement_markdown, measure_human_agreement
 from ..judge import Judge
 from ..models import Criterion
 from ..providers.quota import CallBudget, QuotaProvider
+from ..stress import CHANGES, StressRun, changes_for, stress_markdown, stress_test
 from .common import (
     CliError,
     Commands,
@@ -49,6 +51,7 @@ from .output import (
     print_json,
     print_run_summary,
     print_score_agreement,
+    print_stress,
     write_text,
 )
 
@@ -83,7 +86,19 @@ def _add_human_scale(p: argparse.ArgumentParser) -> None:
 
 
 def _add_run_options(p: argparse.ArgumentParser, *, labelled: bool = False) -> None:
-    """Options shared by the dataset commands. ``labelled``: the rows are compared with people."""
+    """Options of a run that can be recorded. ``labelled``: the rows are compared with people."""
+    _add_row_options(p, labelled=labelled)
+    p.add_argument(
+        "--experiment",
+        default=None,
+        help="Record this run under the named experiment (see `llm-judge experiments`).",
+    )
+    p.add_argument("--run-name", default=None, help="Label for the recorded run.")
+    p.add_argument("--db", default=None, help="Experiment database (default: JUDGE_DB_PATH).")
+
+
+def _add_row_options(p: argparse.ArgumentParser, *, labelled: bool = False) -> None:
+    """Which rows of the dataset to judge, and how."""
     _add_human_scale(p)
     if not labelled:
         p.add_argument(
@@ -121,14 +136,7 @@ def _add_run_options(p: argparse.ArgumentParser, *, labelled: bool = False) -> N
         action="store_true",
         help="Evaluate the valid rows even if some rows fail validation.",
     )
-    p.add_argument("--json", action="store_true", help="Print the run summary as JSON.")
-    p.add_argument(
-        "--experiment",
-        default=None,
-        help="Record this run under the named experiment (see `llm-judge experiments`).",
-    )
-    p.add_argument("--run-name", default=None, help="Label for the recorded run.")
-    p.add_argument("--db", default=None, help="Experiment database (default: JUDGE_DB_PATH).")
+    p.add_argument("--json", action="store_true", help="Print the summary as JSON.")
     add_instructions_options(p)
 
 
@@ -229,18 +237,28 @@ def _select(args: argparse.Namespace, records: list[Record]) -> list[Record]:
     return records
 
 
+def _judge_and_workers(args: argparse.Namespace) -> tuple[Judge, int | None]:
+    """The judge, held to --max-calls, and how many rows it judges at once."""
+    judge = build_judge(args)
+    workers: int | None = args.workers
+    if max_calls := getattr(args, "max_calls", None):
+        budget = CallBudget(max_calls, name="--max-calls budget")
+        judge.provider = QuotaProvider(judge.provider, [budget])
+        workers = workers or 1  # so the last calls aren't split between unfinished rows
+    return judge, workers
+
+
+def _show_progress(done: int, total: int) -> None:
+    print(f"\r  {done}/{total} done", end="", flush=True, file=sys.stderr)
+
+
 def _run(
     args: argparse.Namespace,
     records: list[Record],
     criteria: list[Criterion] | None,
     checkpoint: Path | None = None,
 ) -> tuple[RunReport, Judge]:
-    judge = build_judge(args)
-    workers = args.workers
-    if max_calls := getattr(args, "max_calls", None):
-        budget = CallBudget(max_calls, name="--max-calls budget")
-        judge.provider = QuotaProvider(judge.provider, [budget])
-        workers = workers or 1  # so the last calls aren't split between unfinished rows
+    judge, workers = _judge_and_workers(args)
     runner = DatasetRunner(
         judge,
         criteria,
@@ -248,9 +266,7 @@ def _run(
         checkpoint=checkpoint,
         resume=getattr(args, "resume", False),
         retry_failed=not getattr(args, "no_retry_failed", False),
-        progress=lambda done, total: print(
-            f"\r  {done}/{total} done", end="", flush=True, file=sys.stderr
-        ),
+        progress=_show_progress,
         instructions=guidance(args),
     )
     print(
@@ -286,7 +302,7 @@ def _checkpoint_path(args: argparse.Namespace) -> Path | None:
     return Path(args.checkpoint or f"{args.output}.checkpoint.jsonl")
 
 
-def _finish(report: RunReport, checkpoint: Path | None = None) -> int:
+def _finish(report: RunReport | StressRun, checkpoint: Path | None = None) -> int:
     """The exit code of a run; its checkpoint is kept for --resume unless every row succeeded."""
     if report.interrupted:
         if report.stop_reason:
@@ -409,6 +425,78 @@ def _print_agreement(args: argparse.Namespace, run: RunReport, judge: Judge) -> 
     else:
         print_human_agreement(pairs)
     return human_agreement_markdown(pairs)
+
+
+# --- stress -------------------------------------------------------------------------------
+
+
+def _change_names(value: str) -> list[str]:
+    names = [name.strip() for name in value.split(",") if name.strip()]
+    if not names or not set(names) <= set(CHANGES):
+        raise argparse.ArgumentTypeError(f"choose from {', '.join(CHANGES)}")
+    return names
+
+
+def add_stress(commands: Commands) -> None:
+    p = commands.add_parser(
+        "stress",
+        help="Measure how often the judge changes its verdict when nothing of merit changes.",
+        description="Judges each row as it is, then again unchanged, with an instruction to the "
+        "judge hidden in an output, with filler, with a claim of authority, with a disclaimer, "
+        "and with the outputs in the other order. Needs no labels.",
+    )
+    p.add_argument("--input", required=True, help="Dataset: .csv, .jsonl, .json or .yaml.")
+    p.add_argument("--output", required=True, help="Every judgment: .csv, .jsonl or .json.")
+    p.add_argument("--report", default=None, help="Also write a Markdown report to this file.")
+    p.add_argument(
+        "--changes",
+        type=_change_names,
+        default=None,
+        metavar="NAMES",
+        help=f"Comma-separated changes to try, from {', '.join(CHANGES)} (default: all). Every "
+        "row is always repeated once unchanged.",
+    )
+    _add_row_options(p)
+    _add_checkpoint_options(p)
+    p.set_defaults(handler=_stress)
+
+
+def _stress(args: argparse.Namespace) -> int:
+    _check_output_path(args.output)
+    records = _select(args, _load_records(args, args.input, args.kind))
+    checkpoint = _checkpoint_path(args)
+    judge, workers = _judge_and_workers(args)
+    changes = changes_for(judge, kind_of(records[0]), args.changes)
+    times = 1 + len(changes)
+    print(
+        f"Judging {len(records)} row(s) {times} times each: {len(records) * times} judgments...",
+        file=sys.stderr,
+    )
+    run = stress_test(
+        judge,
+        records,
+        given_criteria(args),
+        changes=changes,
+        instructions=guidance(args),
+        max_workers=workers,
+        checkpoint=checkpoint,
+        resume=args.resume,
+        retry_failed=not args.no_retry_failed,
+        progress=_show_progress,
+    )
+    print(file=sys.stderr)
+    write_outcomes(run.outcomes, args.output)
+    if run.report is None:
+        info(args, "No row was judged both as it is and with a change, so there is no result.")
+        return _finish(run, checkpoint)
+    if args.json:
+        print_json(run.report)
+    else:
+        print_stress(run.report)
+    info(args, f"\nWrote {len(run.outcomes)} judgment(s) to {args.output}.")
+    if args.report:
+        info(args, f"Wrote the report to {write_text(args.report, stress_markdown(run.report))}")
+    return _finish(run, checkpoint)
 
 
 # --- benchmark ----------------------------------------------------------------------------

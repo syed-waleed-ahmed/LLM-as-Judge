@@ -19,6 +19,7 @@ from ..human_agreement import HumanAgreementReport, human_agreement_rows
 from ..models import EvaluationWarning, JudgeResult, PointwiseResult, RankingResult, Usage
 from ..rag import RagResult
 from ..reliability import ConsistencyReport, JudgeAgreement
+from ..stress import StressReport, stress_rows
 
 
 def make_console_safe(stream: TextIO) -> None:
@@ -265,12 +266,29 @@ def print_score_agreement(report: ScoreAgreementReport) -> None:
     _print_measures(score_agreement_rows(report), report.notes)
 
 
+def print_stress(report: StressReport) -> None:
+    gained = "lead" if report.kind == "pairwise" else "score"
+    print(f"\n{report.judge} on {report.rows} row(s)")
+    for change, changed, without, more, shift in stress_rows(report):
+        print(f"\n  {change}")
+        print(f"    verdicts changed   {changed}")
+        if without != "-":
+            print(f"    without it         {without}  (more often with it: {more})")
+        if shift != "-":
+            print(f"    change in {gained:<9}{shift}")
+    _print_notes(report.notes)
+
+
+def _print_notes(notes: Sequence[str]) -> None:
+    for note in notes:
+        print(f"\n  note: {note}")
+
+
 def _print_measures(rows: Sequence[tuple[str, str, str, str]], notes: Sequence[str]) -> None:
     for measure, value, interval, against in rows:
         print(f"  {measure:<43} {value:>12}  [{interval}]")
         print(f"  {'':<43} {'':>12}  {against}")
-    for note in notes:
-        print(f"\n  note: {note}")
+    _print_notes(notes)
 
 
 def print_comparison(c: RunComparison) -> None:

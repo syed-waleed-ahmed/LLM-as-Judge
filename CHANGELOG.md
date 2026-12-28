@@ -88,6 +88,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   down to the prompt, so checkpoints and comparisons stay valid.
 - `--criteria-file` on every CLI command that takes criteria reads them from JSON or YAML, with
   descriptions, scales, weights and score meanings. Before, the CLI only took names.
+- `llm-judge stress` (`llm_judge.stress`) judges each row again with an injected instruction,
+  filler, a claim of authority, a disclaimer or the outputs in the other order, and reports how
+  often the verdict changed. Each figure stands next to how often the judge changes its mind by
+  itself. It needs no labels.
 - `DatasetRunner.fingerprint(records)`, `Job.wait()` and `Judge.pause_remaining()`.
 - Filters and search for recorded runs in `list_runs`, `count_runs` and `GET /api/v1/runs`, and
   `row_deltas` and `row_flags` in `llm_judge.experiments`.

@@ -34,6 +34,7 @@ _ADD_COMMANDS: tuple[Callable[[Commands], None], ...] = (
     evaluations.add_evaluate,
     datasets.add_batch,
     datasets.add_validate,
+    datasets.add_stress,
     datasets.add_datasets,
     experiments.add_experiments,
     datasets.add_benchmark,

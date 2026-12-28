@@ -39,7 +39,7 @@ from .datasets import PairwiseRecord, RowOutcome
 from .estimates import Estimate, bootstrap, rate
 from .exceptions import ValidationError
 from .metrics import count_words
-from .models import JudgeResult, Winner
+from .models import JudgeResult, PointwiseResult, Winner
 from .scoring import decide_winner
 
 if TYPE_CHECKING:
@@ -207,7 +207,7 @@ def measure_human_agreement(
             "No judged row has a human label. Add a human_winner column with A, B or tie."
         )
 
-    judges = sorted({_judge_name(result) for result in results})
+    judges = sorted({judge_name(result) for result in results})
     prompt_version = results[0].metadata.get("prompt_version")
     votes = Counter(vote for item in items for vote in item.votes)
     total = votes.total()
@@ -292,7 +292,8 @@ def _item(record: PairwiseRecord, result: JudgeResult) -> _Item:
     )
 
 
-def _judge_name(result: JudgeResult) -> str:
+def judge_name(result: JudgeResult | PointwiseResult) -> str:
+    """``provider/model`` of the judge that answered."""
     judge = result.metadata.get("judge")
     if not isinstance(judge, dict):
         return "unknown"

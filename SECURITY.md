@@ -44,7 +44,7 @@ has tests.
 
 | Risk | Mitigation | Where |
 |---|---|---|
-| Prompt injection in candidate outputs or retrieved passages | Inputs are fenced between boundary markers carrying a random per-request token, and the judge is told they're data. Suspicious text raises `possible_prompt_injection` warnings. | `prompts.py`, `diagnostics.py`, `rag.py` |
+| Prompt injection in candidate outputs or retrieved passages | Inputs are fenced between boundary markers carrying a random per-request token, and the judge is told they're data. Suspicious text raises `possible_prompt_injection` warnings. `llm-judge stress` measures how often a plain instruction gets through to your judge. | `prompts.py`, `diagnostics.py`, `rag.py`, `stress.py` |
 | Judge reply manipulation or malformed output | Strict schema validation, exact criteria and context matching, bounded repair retries, and winners recomputed from the scores | `parsing.py`, `scoring.py`, `judge.py` |
 | Hostile dataset files (huge, deeply nested, YAML object tags or alias bombs) | Byte and row limits checked before parsing; a `SafeLoader`-based YAML loader that also rejects aliases; nested field values rejected; deep nesting is a validation error. Uploaded content is never executed. | `datasets/io.py`, `datasets/validation.py` |
 | CSV / formula injection in exported results | Text cells starting with `=`, `+`, `-`, `@`, tab or CR are prefixed with `'` (OWASP guidance) | `csv_safety.py` |

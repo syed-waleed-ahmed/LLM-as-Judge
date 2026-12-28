@@ -76,6 +76,7 @@ instructions.
 | `llm_judge.calibration` | `measure_score_agreement(outcomes_or_stored_rows, pass_threshold=None)`, `agreement_with_scores(rows)` for a recorded run, `corrected_rate(passed, sensitivity=, specificity=)`, `score_agreement_markdown`, `score_agreement_rows`, `ScoreAgreementReport` |
 | `llm_judge.human_agreement` | `measure_human_agreement(outcomes)`, `agreement_with_labels(rows)` for a recorded run, `human_agreement_markdown`, `human_agreement_rows`, `HumanAgreementReport` |
 | `llm_judge.reliability` | `measure_consistency`, `judge_agreement`, `cohen_kappa`, `spearman` |
+| `llm_judge.stress` | `stress_test(judge, records, criteria=None, changes=None, checkpoint=None)` judges each row again after changes without merit, and returns a `StressRun` (`report`, `outcomes`); `CHANGES`, `changes_for`, `stress_markdown`, `stress_rows`, `StressReport`, `StressFinding` |
 | `llm_judge.providers` | `LLMProvider` (implement `complete_json`) or `RequestProvider` (`complete_request(JudgeRequest) -> JudgeReply`, which adds tokens), `GroqProvider`, `OllamaProvider`, `OpenAICompatibleProvider`, `MockProvider`, `QuotaProvider`, `CallBudget`, `build_provider`, `register_provider`, `provider_names` |
 | `llm_judge.agents` | `AgentTrace`, `AgentStep`, `ToolSpec`, `check_trace`, `render_trace` |
 | `llm_judge.rag` | `RagResult`, `average_precision` |
@@ -107,6 +108,7 @@ Global options: `--provider {groq,ollama,openai_compatible,mock}` and
 | `llm-judge consistency` | Repeated-judgment consistency (`--samples`, `--temperature`) |
 | `llm-judge batch` | Dataset evaluation with checkpoints (`--resume`, `--max-calls`, `--sample`, `--limit`, `--skip-invalid`, `--experiment`) |
 | `llm-judge validate` | Measure the judge against the `human_winner` labels of a pairwise dataset or the `human_score` labels of a graded one (`--report` for Markdown, `--single-order` for pairs, `--human-scale` and `--pass-threshold` for grades, and the `batch` options) |
+| `llm-judge stress` | Measure how often verdicts change with an injected instruction, filler, a claim of authority, a disclaimer, the other order, or nothing at all (`--changes`, `--report` for Markdown, and the `batch` options except `--experiment`) |
 | `llm-judge benchmark` | Run a bundled sample or a dataset file and print per-model statistics |
 | `llm-judge datasets` | `validate`, `samples`, `export` |
 | `llm-judge experiments` | `list`, `runs`, `show`, `compare` (`--fail-on-regression`), `agreement`, `report` (Markdown, optional `--baseline`), `export`, `delete` |

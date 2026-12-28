@@ -422,7 +422,21 @@ def render_summary(summary: DatasetSummary, key: str) -> None:
             key=f"{key}:models",
             config=charts.CHART_CONFIG,
         )
-        st.dataframe([m.model_dump(exclude_none=True) for m in summary.models], hide_index=True)
+        # Only what this kind of dataset has: outputs judged on their own win and lose nothing.
+        numbers = (
+            {"wins": "Wins", "losses": "Losses", "ties": "Ties", "win_rate": "Win rate"}
+            if pairwise
+            else {"mean_overall_score": "Mean overall score"}
+        )
+        names = {"model": "Model", "rows": "Rows", **numbers}
+        st.dataframe(
+            [{label: getattr(m, name) for name, label in names.items()} for m in summary.models],
+            hide_index=True,
+            column_config={
+                label: st.column_config.NumberColumn(format="%.3f")
+                for label in ("Win rate", "Mean overall score")
+            },
+        )
     if summary.usage is not None and summary.usage.calls:
         st.caption(f"{summary.usage.describe()}.")
     if summary.warning_counts:

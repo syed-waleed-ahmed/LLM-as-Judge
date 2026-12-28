@@ -140,6 +140,8 @@ def test_benchmark_runs_are_recorded_and_comparable(app):
     app.button(key="bm:run").click().run()
     assert not app.exception
     assert any("not an LLM" in c.value for c in app.caption)
+    # The first benchmark grades outputs on their own, so there is nothing to win.
+    assert list(app.dataframe[0].value.columns) == ["Model", "Rows", "Mean overall score"]
     app.button(key="bm:run").click().run()  # a second run to compare against
 
     _open(app, "compare")

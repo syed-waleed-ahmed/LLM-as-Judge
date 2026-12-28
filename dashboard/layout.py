@@ -31,16 +31,32 @@ def chart_theme() -> charts.Theme:
     return charts.theme_for(mode)
 
 
-def render_readable_accents() -> None:
-    """Lighten the accents that Streamlit writes in the primary color on the dark theme.
+def render_accessible_styles() -> None:
+    """Correct what Streamlit's own styles leave hard to see.
 
-    White button labels need a primary color this dark, and as small text on the dark page
-    it's below 4.5:1 (tests/test_theme.py). The link color is its readable neighbour. On the
-    light theme the two are the same color.
+    A table's toolbar shows only under the mouse, also while the keyboard is in it.
+
+    On the dark theme, Streamlit writes some accents in the primary color. White button labels
+    need a primary color this dark, and as small text on the dark page it's below 4.5:1
+    (tests/test_theme.py). The link color is its readable neighbour. On the light theme the two
+    are the same color.
     """
+    rules = ['.stApp [data-testid="stElementToolbar"]:focus-within { opacity: 1; }']
     if chart_theme() is charts.DARK:
         selectors = ", ".join(f".stApp {accent}" for accent in _ACCENT_TEXT)
-        st.html(f"<style>{selectors} {{ color: {_DARK_LINK_COLOR}; }}</style>")
+        rules.append(f"{selectors} {{ color: {_DARK_LINK_COLOR}; }}")
+    st.html(f"<style>{' '.join(rules)}</style>")
+
+
+def align_links() -> None:
+    """Start the text of this page's links where the text above and below them starts.
+
+    A page link has padding for its hover color, which indents it by that much.
+    """
+    st.html(
+        '<style>[data-testid="stMain"] [data-testid="stPageLink-NavLink"] '
+        "{ transform: translateX(-0.5rem); }</style>"
+    )
 
 
 def render_sidebar_status() -> None:

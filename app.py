@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent
 reload_if_stale(ROOT)  # before anything below imports the package
 
 from dashboard.inputs import keep_inputs  # noqa: E402
-from dashboard.layout import render_readable_accents, render_sidebar_status  # noqa: E402
+from dashboard.layout import render_accessible_styles, render_sidebar_status  # noqa: E402
 from dashboard.session import keep_judge_choices, package_version_mismatch  # noqa: E402
 from dashboard.text import plain  # noqa: E402
 from llm_judge.experiments import StoreUnavailableError  # noqa: E402
@@ -72,7 +72,7 @@ navigation = st.navigation(
 )
 keep_inputs(navigation.url_path)
 keep_judge_choices()
-render_readable_accents()
+render_accessible_styles()
 try:
     navigation.run()
 except StoreUnavailableError as exc:

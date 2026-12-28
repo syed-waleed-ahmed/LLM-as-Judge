@@ -19,7 +19,7 @@ from dashboard.runs import (
     run_table,
 )
 from dashboard.session import app_settings, experiment_store
-from dashboard.tables import chosen_rows, selectable_table
+from dashboard.tables import KEYBOARD_HINT, chosen_rows, selectable_table
 
 #: Runs one table lists. The filters reach the ones before them.
 _LISTED = 200
@@ -179,6 +179,7 @@ with actions:
     st.markdown(
         f"{len(selected)} selected" if selected else "Select runs in the table's first column.",
         width="content",
+        help=KEYBOARD_HINT,
     )
     if filtered:
         st.button("Clear filters", key="ex:clear", type="tertiary", on_click=clear_filters)

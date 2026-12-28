@@ -11,6 +11,7 @@ from dashboard.inputs import kept
 from dashboard.judge_bar import judge_bar, run_button
 from dashboard.layout import chart_theme
 from dashboard.results import forget_results, run_safely, save_result, saved_result
+from dashboard.runs import COMPARE_PAGE, RUN_PAGE, run_label
 from dashboard.session import (
     app_settings,
     current_judge,
@@ -142,7 +143,7 @@ with agreement_tab:
             "dashboard/views/benchmarks.py", label="Run a benchmark", icon=":material/speed:"
         )
     else:
-        labels = {r.id: f"{r.name} [{r.kind}] {r.judge_provider}/{r.judge_model}" for r in runs}
+        labels = {r.id: f"{run_label(r)}, {r.judge_provider}/{r.judge_model}" for r in runs}
         left, right = st.columns(2)
         run_a = left.selectbox("Run A", list(labels), format_func=labels.__getitem__, key="rel:ra")
         kind = next(r.kind for r in runs if r.id == run_a)
@@ -163,5 +164,21 @@ with agreement_tab:
                 c3.metric("Mean |score difference|", f"{agreement.mean_absolute_difference:.3f}")
             for note in agreement.notes:
                 st.caption(note)
+            if agreement.matched_rows:
+                with st.container(horizontal=True):
+                    st.page_link(
+                        COMPARE_PAGE,
+                        label="See the rows where they differ",
+                        icon=":material/compare_arrows:",
+                        query_params={"baseline": run_a, "candidate": run_b},
+                        width="content",
+                    )
+                    for name, run_id in (("A", run_a), ("B", run_b)):
+                        st.page_link(
+                            RUN_PAGE,
+                            label=f"Open run {name}",
+                            query_params={"id": run_id},
+                            width="content",
+                        )
         elif run_a is not None:
             st.caption(f"Record another {kind} run to compare with this one.")

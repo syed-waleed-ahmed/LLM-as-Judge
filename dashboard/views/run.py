@@ -135,12 +135,17 @@ if run.kind != "pairwise":  # a single score has no other side to be close to
 rows_tab, summary_tab, setup_tab = st.tabs(["Rows", "Summary", "How it was judged"])
 
 with rows_tab:
+    state = st.session_state
+    asked = st.query_params.get("view")
+    if "run:view" not in state or state.get("page_opened"):
+        state["run:view"] = asked if asked in views else "all"
+    elif state["run:view"] not in views:  # a close call, and now a run of another kind
+        state["run:view"] = "all"
     view = (
         st.segmented_control(
             "Show",
             list(views),
             format_func=lambda name: f"{views[name][0]} ({len(views[name][1])})",
-            default="all",
             required=True,
             key="run:view",
             help="Flagged rows carry a reliability warning. In a close call, a small change of "
@@ -150,11 +155,15 @@ with rows_tab:
         )
         or "all"
     )
+    if view != "all":
+        st.query_params["view"] = view
+    else:
+        st.query_params.pop("view", None)
     shown = views[view][1]
     ids = [r.row_id for r in shown]
     table_key = f"run:rows:{run.id}"
     linked = st.query_params.get("row")
-    if st.session_state.get("page_opened") and linked in ids:
+    if state.get("page_opened") and linked in ids:
         choose_rows(table_key, [linked])
     picked = chosen_rows(table_key, ids)
     if not shown:

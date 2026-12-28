@@ -125,9 +125,9 @@ def test_the_primary_color_is_never_small_text_below_the_floor(mode, monkeypatch
     monkeypatch.setattr(layout, "chart_theme", lambda: charts.theme_for(mode))
 
     def script():
-        from dashboard.layout import render_readable_accents
+        from dashboard.layout import render_accessible_styles
 
-        render_readable_accents()
+        render_accessible_styles()
 
     at = AppTest.from_function(script, default_timeout=60)
     at.run()
@@ -135,8 +135,9 @@ def test_the_primary_color_is_never_small_text_below_the_floor(mode, monkeypatch
     styles = "".join(element.proto.body for element in at.get("html"))
     colors = THEME[mode]
     page = colors["backgroundColor"]
+    assert '[data-testid="stElementToolbar"]:focus-within' in styles  # for keyboard users
     if contrast(colors["primaryColor"], page) >= 4.5:
-        assert not styles
+        assert " color:" not in styles
     else:
         for part in ("stTab", "stSliderThumbValue", "segmented_control", colors["linkColor"]):
             assert part in styles

@@ -439,10 +439,14 @@ def test_analytics_charts_recorded_runs(app):
     _open(app, "analytics")
     assert not app.exception
     assert app.selectbox(key="an:scope").value == "All runs"
-    assert app.selectbox(key="an:dist").value and app.selectbox(key="an:crit").value
-    charts = app.get("plotly_chart")
-    assert len(charts) >= 4  # trend, distribution, criteria and bias charts
-    assert any(m.label == "Rows" for m in app.metric)
+    assert len(app.get("plotly_chart")) == 1  # the trend: only the open tab is worked out
+    for tab, chooser in (("Scores", "an:dist"), ("Criteria", "an:crit"), ("Warnings", None)):
+        app.session_state["an:tab"] = tab
+        app.run()
+        assert not app.exception
+        assert len(app.get("plotly_chart")) == 1, tab
+        assert chooser is None or app.selectbox(key=chooser).value
+        assert any(m.label == "Rows" for m in app.metric) == (tab == "Scores")
 
 
 def test_analytics_draws_the_criterion_means_of_both_outputs(app):
@@ -450,6 +454,8 @@ def test_analytics_draws_the_criterion_means_of_both_outputs(app):
     app.selectbox(key="bm:name").select("summarization").run()
     app.button(key="bm:run").click().run()
     _open(app, "analytics")
+    app.session_state["an:tab"] = "Criteria"
+    app.run()
     figures = [json.loads(chart.proto.spec) for chart in app.get("plotly_chart")]
     figure = next(f for f in figures if f["layout"].get("barmode") == "group")
     # The mock judge scores every sample above the bottom of its scale.
@@ -816,10 +822,14 @@ def test_other_results_stay_when_the_judge_is_changed(app, page, button):
     assert [(m.label, m.value) for m in app.metric] == metrics
 
 
-def test_demo_rows_never_enter_the_cache_all_visitors_share(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("page", "tab"), [("overview", None), ("analytics", "Scores"), ("analytics", "Time and tokens")]
+)
+def test_demo_rows_never_enter_the_cache_all_visitors_share(tmp_path, monkeypatch, page, tab):
     at = _demo_app(tmp_path, monkeypatch)
     _open(at, "benchmarks")
     at.button(key="bm:run").click().run()
+    at.button(key="bm:run").click().run()  # two runs, so the overview compares them
     reads: list[str] = []
     original = ExperimentStore.get_rows
 
@@ -828,7 +838,12 @@ def test_demo_rows_never_enter_the_cache_all_visitors_share(tmp_path, monkeypatc
         return original(self, run_id, *args, **kwargs)
 
     monkeypatch.setattr(ExperimentStore, "get_rows", get_rows)
-    _open(at, "analytics")
+    _open(at, page)
+    if tab:
+        at.session_state["an:tab"] = tab
+        at.run()
+    reads.clear()
+    at.run()
     first = len(reads)
     assert first
     at.run()

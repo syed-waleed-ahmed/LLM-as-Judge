@@ -60,6 +60,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   left. The file is deleted once the complete run is recorded, or after 30 days. In the public
   demo it lasts for the session.
 - Judge instructions on the Datasets page.
+- The Overview page shows the recent runs with their failed rows and the flagged rows that nobody
+  has reviewed, how the score of each experiment moved and whether the change counts, and the
+  calls and tokens of the last 30 days. The introduction appears only while there are no runs.
+- Analytics shows how often the verdicts match the human labels of a dataset, run by run, with
+  intervals and against always giving the most common label. It also shows the median and 95th
+  percentile time per verdict, tokens, cost, and why rows failed, and filters by judge.
+- `run_health` in `llm_judge.experiments` and `agreement_with_labels` in
+  `llm_judge.human_agreement` give the same figures for a stored run.
 - `DatasetRunner.fingerprint(records)`, `Job.wait()` and `Judge.pause_remaining()`.
 - Filters and search for recorded runs in `list_runs`, `count_runs` and `GET /api/v1/runs`, and
   `row_deltas` and `row_flags` in `llm_judge.experiments`.
@@ -79,6 +87,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The toolbar of a table was invisible to someone who reached it with the keyboard. Pages also
+  say how to select a row without a mouse.
 - Leaving the Datasets or Benchmarks page while it judged threw away what had been judged. An
   uploaded dataset was forgotten too.
 - A stopped dataset run still judged up to one row per worker that had not begun yet.

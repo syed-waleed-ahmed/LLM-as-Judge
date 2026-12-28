@@ -20,6 +20,8 @@ from .text import plain
 RUN_PAGE = "dashboard/views/run.py"
 COMPARE_PAGE = "dashboard/views/compare.py"
 EXPERIMENTS_PAGE = "dashboard/views/experiments.py"
+#: The experiments that this dashboard fills by itself.
+PLAYGROUND, BENCHMARKS = "playground", "benchmarks"
 STATUS_NAMES = {
     "completed": "Completed",
     "completed_with_errors": "Completed with errors",
@@ -57,6 +59,11 @@ def time_column(label: str = "Recorded") -> Any:
     return st.column_config.DatetimeColumn(
         label, format="D MMM YYYY, HH:mm", timezone=str(visitor_timezone()), width=150
     )
+
+
+def run_label(run: RunInfo) -> str:
+    """One line that tells a run from others of the same name, for a list to choose from."""
+    return f"{run.name} [{run.kind}] {local_time(run.created_at)}"
 
 
 def judge_name(run: RunInfo) -> str:

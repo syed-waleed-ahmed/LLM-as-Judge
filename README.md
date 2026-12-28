@@ -195,7 +195,7 @@ A multi-page dashboard over the same engine:
 
 | Page | What it does |
 |---|---|
-| **Overview** | Which judge is active, session and stored-run statistics, recent runs |
+| **Overview** | Recent runs with their failed rows and the flagged rows that nobody has reviewed, whether each experiment got better or worse since its last run, and the calls and tokens of the last 30 days. Without runs, where to begin |
 | **Playground** | Compare two outputs, grade one, check against a reference, or rank candidates. Describe your own criteria, their scales and weights, name the models behind the outputs, and save a result to the history |
 | **Datasets** | Upload CSV/JSON/JSONL/YAML (or pick a sample), validate, evaluate, chart, download and record results; with a `human_winner` column, see how well the judge agrees with people. A run goes on while you use other pages, can be cancelled, and continues with the rows that are left |
 | **Benchmarks** | Run a bundled sample and see per-system statistics |
@@ -203,8 +203,8 @@ A multi-page dashboard over the same engine:
 | **Agent evaluation** | Paste or upload a trace: deterministic checks plus a judged grade |
 | **Experiments** | Search and filter recorded runs. Open one to read the verdict, the reasoning and the flags of every row, or export and delete runs |
 | **Compare runs** | Two recorded runs of the same kind: verdict, confidence interval, changed rows with both judgments side by side, Markdown report |
-| **Analytics** | Across recorded runs: score trends, score distributions, per-criterion comparison, bias signals and operational reliability |
-| **Reliability** | Repeated-judgment consistency and agreement between judges |
+| **Analytics** | Across recorded runs: score trends and distributions, criteria, warnings, agreement with human labels over time, and what judging took (time, calls, tokens, cost, why rows failed) |
+| **Reliability** | Repeated-judgment consistency, and agreement between judges with a link to the rows where they differ |
 | **Judge profiles** | Name a setup (judge, model, temperature, both orders, tie margin, criteria, instructions) and pick it on any evaluation page. API keys are never part of one |
 | **Settings** | Judge temperature and tie margin for your session, provider status and health checks, limits in effect, storage, cache and privacy controls |
 | **About** | How the results stay honest, privacy, how to run it yourself |

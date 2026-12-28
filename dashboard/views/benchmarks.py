@@ -8,11 +8,10 @@ from dashboard.background import dataset_run, record_controls
 from dashboard.inputs import kept
 from dashboard.judge_bar import judge_bar
 from dashboard.render import render_summary
+from dashboard.runs import BENCHMARKS
 from dashboard.session import judge_mode, row_limit, session_settings
 from llm_judge.datasets import SAMPLE_DATASETS, load_sample, summarize
 from llm_judge.providers.base import provider_name
-
-EXPERIMENT = "benchmarks"
 
 st.title("Benchmarks")
 st.caption(
@@ -31,7 +30,7 @@ name = st.selectbox(
 sample = SAMPLE_DATASETS[name]
 st.markdown(f"{sample.description}  \nCriteria: {', '.join(sample.criteria)}")
 records = load_sample(name)[: row_limit()]
-st.caption(f"{len(records)} row(s). Each run is recorded in the '{EXPERIMENT}' experiment.")
+st.caption(f"{len(records)} row(s). Each run is recorded in the '{BENCHMARKS}' experiment.")
 
 judge_label = session_settings().provider if judge_mode() == "live" else "mock"
 run = dataset_run(
@@ -42,7 +41,7 @@ run = dataset_run(
     label="Run benchmark",
     name=f"{name} · {judge_label}",
     source=f"sample:{name}",
-    experiment=EXPERIMENT,
+    experiment=BENCHMARKS,
 )
 if run is not None and run.report is not None and run.report.succeeded:
     if provider_name(run.judge.provider) == "mock":
@@ -52,4 +51,4 @@ if run is not None and run.report is not None and run.report.succeeded:
             icon=":material/science:",
         )
     render_summary(summarize(run.report), key="bm")
-    record_controls("bm", run, EXPERIMENT)
+    record_controls("bm", run, BENCHMARKS)

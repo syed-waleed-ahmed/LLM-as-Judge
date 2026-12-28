@@ -32,6 +32,7 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from statistics import fmean
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, Field
 
@@ -40,6 +41,9 @@ from .exceptions import ValidationError
 from .metrics import count_words
 from .models import JudgeResult, Winner
 from .scoring import decide_winner
+
+if TYPE_CHECKING:
+    from .experiments import StoredRow
 
 LABELS = ("A", "B", "tie")
 DEFAULT_RESAMPLES = 2000
@@ -145,6 +149,18 @@ class HumanAgreementReport(BaseModel):
     notes: list[str] = Field(default_factory=list)
 
 
+class LabelAgreement(BaseModel):
+    """How often the verdicts of a recorded run match its human labels."""
+
+    rows: int
+    votes: int
+    #: Share of all human votes (ties included) that the verdict matches.
+    agreement: Estimate
+    #: The most common human label, and the agreement of always answering it.
+    majority_label: str
+    majority_baseline: float
+
+
 @dataclass(frozen=True)
 class _Item:
     votes: tuple[str, ...]
@@ -236,6 +252,31 @@ def measure_human_agreement(
     )
     report.notes = _notes(report, mock=any(name.startswith("mock/") for name in judges))
     return report
+
+
+def agreement_with_labels(rows: Sequence[StoredRow]) -> LabelAgreement | None:
+    """The first figure of :func:`measure_human_agreement`, for the rows of a recorded run.
+
+    None when no judged row has a label. The other figures need the texts, which a run
+    doesn't store by default.
+    """
+    matches: list[tuple[float, int]] = []
+    votes = Counter[str]()
+    for row in rows:
+        labels = str(row.flat.get("human_winner") or "").split("|")
+        if row.ok and row.overall_winner and labels != [""]:
+            matches.append((labels.count(row.overall_winner), len(labels)))
+            votes.update(labels)
+    if not matches:
+        return None
+    majority_label = max(LABELS, key=lambda label: votes[label])
+    return LabelAgreement(
+        rows=len(matches),
+        votes=votes.total(),
+        agreement=_rate(matches),
+        majority_label=majority_label,
+        majority_baseline=round(votes[majority_label] / votes.total(), 4),
+    )
 
 
 def _item(record: PairwiseRecord, result: JudgeResult) -> _Item:

@@ -7,9 +7,9 @@ import streamlit as st
 from dashboard import charts
 from dashboard.inspector import render_row_change
 from dashboard.layout import chart_theme, end_page
-from dashboard.runs import local_time, rows_of
+from dashboard.runs import rows_of, run_label
 from dashboard.session import experiment_store
-from dashboard.tables import chosen_rows, selectable_table
+from dashboard.tables import KEYBOARD_HINT, chosen_rows, selectable_table
 from dashboard.text import plain
 from llm_judge.experiments import RunInfo, compare_runs, row_deltas, run_report
 
@@ -37,8 +37,7 @@ if not any(kinds.count(kind) > 1 for kind in set(kinds)):
 
 
 def label(run_id: str) -> str:
-    run = runs[run_id]
-    return f"{run.name} [{run.kind}] {local_time(run.created_at)}"
+    return run_label(runs[run_id])
 
 
 def others(run: RunInfo) -> list[str]:
@@ -218,7 +217,7 @@ selectable_table(
     },
 )
 if not picked:
-    st.caption("Select a row to read both judgments side by side.")
+    st.caption("Select a row to read both judgments side by side.", help=KEYBOARD_HINT)
     end_page()
 row_id = picked[0]
 st.markdown(f"#### Row {plain(row_id)}")

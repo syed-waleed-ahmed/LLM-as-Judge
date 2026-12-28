@@ -318,6 +318,21 @@ def score_histogram(values: Sequence[float], *, theme: Theme, x_title: str) -> g
     return fig
 
 
+def _run_axis(fig: go.Figure, count: int) -> None:
+    """Runs along the x axis, by their number in the table. Hovering tells the name.
+
+    Names don't fit: the runs of one experiment often share everything but the last word.
+    """
+    fig.update_xaxes(
+        showgrid=False,
+        title_text="Run number, as in the table",
+        range=[0.5, count + 0.5],
+        dtick=max(1, math.ceil(count / 12)),
+        tick0=1,
+        tickformat="d",
+    )
+
+
 def trend_lines(
     x_labels: Sequence[str],
     series: Sequence[tuple[str, Sequence[float | None]]],
@@ -338,18 +353,19 @@ def trend_lines(
     for (name, values), color in zip(series, colors, strict=False):
         fig.add_trace(
             go.Scatter(
-                x=list(x_labels),
+                x=list(range(1, len(x_labels) + 1)),
                 y=list(values),
+                customdata=list(x_labels),
                 name=name,
                 mode="lines+markers",
                 line={"color": color, "width": 2},
                 marker={"color": color, "size": 8, "line": {"color": theme.hover_bg, "width": 2}},
                 connectgaps=False,
-                hovertemplate=f"{name}<br>%{{x}}: %{{y:.3f}}<extra></extra>",
+                hovertemplate=f"{name}<br>%{{customdata}}: %{{y:.3f}}<extra></extra>",
             )
         )
     _layout(fig, theme, height=280, legend=len(series) > 1)
-    fig.update_xaxes(type="category", showgrid=False, title_text="")
+    _run_axis(fig, len(x_labels))
     low, high = value_range
     fig.update_yaxes(
         range=[low, high],
@@ -359,6 +375,88 @@ def trend_lines(
         automargin=True,
     )
     fig.update_layout(margin={"l": 56})
+    return fig
+
+
+def interval_trend(
+    x_labels: Sequence[str],
+    points: Sequence[tuple[float, float, float]],
+    *,
+    theme: Theme,
+    name: str,
+    y_title: str,
+    number: str,
+    reference: tuple[str, Sequence[float]] | None = None,
+    value_range: tuple[float, float] | None = None,
+) -> go.Figure:
+    """One figure per run with a bar from its low to its high end: ``(value, low, high)``.
+
+    The marks are the judge's own, so they wear its ink. ``reference`` is what each value
+    should be read against, as a short neutral line. ``number`` is a d3 format such as ".0%".
+    """
+    x = list(range(1, len(x_labels) + 1))
+    fig = go.Figure()
+    if reference is not None:
+        label, values = reference
+        fig.add_trace(
+            go.Scatter(
+                x=x,
+                y=list(values),
+                name=label,
+                mode="markers",
+                marker={
+                    "symbol": "line-ew",
+                    "size": 26,
+                    "line": {"color": theme.neutral, "width": 2},
+                },
+                customdata=list(x_labels),
+                hovertemplate=f"{label}<br>%{{customdata}}: %{{y:{number}}}<extra></extra>",
+            )
+        )
+    fig.add_trace(
+        go.Scatter(
+            x=x,
+            y=[value for value, _, _ in points],
+            name=name,
+            mode="markers",
+            cliponaxis=False,
+            marker={
+                "symbol": "diamond",
+                "size": 11,
+                "color": theme.ruling,
+                "line": {"color": theme.hover_bg, "width": 2},
+            },
+            error_y={
+                "type": "data",
+                "symmetric": False,
+                "array": [high - value for value, _, high in points],
+                "arrayminus": [value - low for value, low, _ in points],
+                "color": theme.ruling,
+                "thickness": 2,
+                "width": 0,
+            },
+            customdata=[
+                [label, low, high] for label, (_, low, high) in zip(x_labels, points, strict=True)
+            ],
+            hovertemplate=(
+                f"{name}<br>%{{customdata[0]}}: %{{y:{number}}} (%{{customdata[1]:{number}}} to "
+                f"%{{customdata[2]:{number}}})<extra></extra>"
+            ),
+        )
+    )
+    _layout(fig, theme, height=280, legend=reference is not None)
+    _run_axis(fig, len(x_labels))
+    fig.update_yaxes(
+        showgrid=True,
+        title_text=y_title,
+        tickformat=number,
+        ticksuffix="",
+        automargin=True,
+        range=value_range or [0, 1.1 * max((high for _, _, high in points), default=1) or 1],
+    )
+    fig.update_layout(margin={"l": 56})
+    if reference is not None:
+        fig.update_layout(legend={"entrywidth": 220})
     return fig
 
 

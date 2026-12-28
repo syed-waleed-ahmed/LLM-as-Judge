@@ -7,6 +7,8 @@ from typing import Any, Literal
 
 import streamlit as st
 
+#: How to select a row without a mouse, which the table itself doesn't say.
+KEYBOARD_HINT = "With the keyboard, move with the arrow keys and press Shift+Space."
 #: Rows a table shows before it scrolls.
 _VISIBLE_ROWS = 10
 _ROW_PX, _HEADER_PX = 35, 38

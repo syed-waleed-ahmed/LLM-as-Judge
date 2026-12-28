@@ -14,11 +14,9 @@ from llm_judge.datasets.runner import RowOutcome
 from llm_judge.experiments import record_dataset_run
 
 from .results import record_safely
-from .runs import RUN_PAGE
+from .runs import PLAYGROUND, RUN_PAGE
 from .session import experiment_store, stored_texts_note
 
-#: The experiment that collects these runs.
-EXPERIMENT = "playground"
 _NAME_CHARS = 60
 
 
@@ -52,14 +50,14 @@ def save_to_history(
                 experiment_store(),
                 report,
                 saved["judge"],
-                experiment=EXPERIMENT,
+                experiment=PLAYGROUND,
                 name=_name(record.task_description),
             )
         )
 
     if info := saved.get("info"):
         with st.container(horizontal=True, vertical_alignment="center"):
-            st.caption(f"Saved in the '{EXPERIMENT}' experiment.", width="content")
+            st.caption(f"Saved in the '{PLAYGROUND}' experiment.", width="content")
             st.page_link(
                 RUN_PAGE,
                 label="Open the run",

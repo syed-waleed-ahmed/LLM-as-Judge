@@ -8,6 +8,7 @@ Callers decide whether to proceed (``report.ok``) or to skip invalid rows.
 
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
@@ -81,9 +82,14 @@ class _NonScalarError(ValueError):
     pass
 
 
+def _is_missing(value: object) -> bool:
+    """None, or the NaN that pandas has in place of an empty cell."""
+    return value is None or (isinstance(value, float) and math.isnan(value))
+
+
 def _stringify(value: object) -> str | None:
     """Text for a field value; nested lists or objects are rejected, not stringified."""
-    if value is None:
+    if _is_missing(value):
         return None
     if isinstance(value, (dict, list, tuple, set)):
         raise _NonScalarError(type(value).__name__)
@@ -209,7 +215,7 @@ def _validate(
     for number, row in enumerate(rows, start=1):
         values = {known[c]: v for c, v in row.items() if c in known}
         given = values.pop("human_score", None)
-        if given is not None and str(given).strip():
+        if not _is_missing(given) and str(given).strip():
             try:
                 values["human_score"] = read_human_score(given, human_scale or (0.0, 1.0))
             except ValueError as exc:

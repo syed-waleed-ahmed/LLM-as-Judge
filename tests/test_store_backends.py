@@ -300,6 +300,34 @@ def test_an_older_database_is_upgraded_with_its_data(store, tmp_path):
         assert not old.execute("SELECT * FROM sqlite_master WHERE name = 'reviews'").fetchall()
 
 
+def test_a_second_upgrade_makes_a_copy_of_its_own(tmp_path):
+    """Somebody went back to the old version and its copy, and recorded more there."""
+    path = tmp_path / "runs.db"
+    counts = []
+    for name in ("first", "second"):
+        with ExperimentStore(path) as store:
+            _record(store, name)
+            _as_version_1(store)
+        ExperimentStore(path).close()
+    for copy in ("runs.db.v1.bak", "runs.db.v1-2.bak"):
+        with contextlib.closing(sqlite3.connect(tmp_path / copy)) as old:
+            counts.append(old.execute("SELECT COUNT(*) FROM runs").fetchone()[0])
+    assert counts == [1, 2]
+    assert not list(tmp_path.glob("*.part"))
+
+
+def test_the_search_ignores_case_beyond_ascii(store):
+    run = _record(store, "ÜBER Alles")
+    assert [r.id for r in store.list_runs(search="über alles")] == [run.id]
+
+
+@pytest.mark.parametrize("day,found", [(datetime.min, 1), (datetime.max, 0)])
+def test_the_first_and_last_day_of_the_calendar_are_dates_too(store, day, found):
+    _record(store, "run")
+    zone = timezone(timedelta(hours=14 if day == datetime.min else -14))
+    assert store.count_runs(since=day.replace(tzinfo=zone)) == found
+
+
 def test_a_new_database_needs_no_copy(tmp_path):
     for _ in range(2):
         ExperimentStore(tmp_path / "runs.db").close()

@@ -157,6 +157,7 @@ def test_yaml_criteria_take_their_scores_as_numbers(tmp_path, mock_settings, cap
         ([{"name": "X", "level": {"1": "typo"}}], (), "unknown fields: ['level']"),
         ([{"name": "X"}], ("--criteria", "Y"), "either --criteria or --criteria-file"),
         ([{"name": "X"}], ("--weights", "Y=2"), "not used: ['Y']"),
+        ([{"name": "X"}, {"name": "X", "weight": 2}], (), "names a criterion more than once"),
     ],
 )
 def test_a_criteria_file_with_a_mistake_says_where(grade, content, options, problem):

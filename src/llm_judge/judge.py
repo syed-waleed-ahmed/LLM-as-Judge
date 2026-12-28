@@ -678,8 +678,6 @@ class Judge:
                     raise
                 logger.warning("Judge reply rejected (attempt %d/%d): %s", attempt, attempts, exc)
                 conversation = list(messages)
-                if raw is None:  # the schema itself may be what this model can't get right
-                    schema = None
                 if isinstance(exc, ReplyCutOffError):
                     # Echoing the reply would only leave less room for the next one.
                     last = conversation[-1]
@@ -688,6 +686,8 @@ class Judge:
                         "content": f"{last['content']}\n\n{SHORTER_REPLY_PROMPT}",
                     }
                     continue
+                if raw is None:  # the schema itself may be what this model can't get right
+                    schema = None
                 if rejected:
                     conversation.append(
                         {"role": "assistant", "content": rejected[:_MAX_ECHO_CHARS]}

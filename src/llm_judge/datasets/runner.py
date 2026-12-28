@@ -26,7 +26,7 @@ import json
 import logging
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,7 +37,7 @@ from ..criteria import DEFAULT_REFERENCE_CRITERIA
 from ..csv_safety import write_csv
 from ..models import Criterion, JudgeResult, PointwiseResult
 from ..prompts import PROMPT_VERSION
-from ..providers.base import judge_identity
+from ..providers.base import endpoint, judge_identity
 from ..providers.quota import QuotaExceededError
 from .io import DatasetError
 from .records import (
@@ -237,8 +237,11 @@ class DatasetRunner:
             return self.criteria
         return list(DEFAULT_REFERENCE_CRITERIA) if kind == "reference" else ["Helpfulness"]
 
-    def _config_key(self, criteria: list[Criterion]) -> str:
-        """Fingerprint of everything that changes how rows are judged."""
+    def _config_key(self, criteria: list[Criterion], *, with_server: bool = True) -> str:
+        """Fingerprint of everything that changes how rows are judged.
+
+        Checkpoints from before 2.7 don't say which server judged, so theirs lacks it.
+        """
         settings = self.judge.settings
         payload: dict[str, Any] = {
             **judge_identity(self.judge.provider),
@@ -248,6 +251,8 @@ class DatasetRunner:
             "prompt_version": PROMPT_VERSION,
             "instructions": self.instructions,
         }
+        if with_server and (server := endpoint(self.judge.provider)):
+            payload["server"] = server  # two servers may call different models the same
         if settings.temperature:
             # Left out at the default of 0, so that existing checkpoints stay valid.
             payload["temperature"] = settings.temperature
@@ -317,7 +322,9 @@ class DatasetRunner:
             return RowOutcome(record.id, kind, ok=False, record=record, error=str(exc))
         return RowOutcome(record.id, kind, ok=True, record=record, result=result)
 
-    def _read_own_checkpoint(self, kind: DatasetKind, config: str) -> dict[str, CheckpointEntry]:
+    def _read_own_checkpoint(
+        self, kind: DatasetKind, configs: Collection[str]
+    ) -> dict[str, CheckpointEntry]:
         """The rows of an earlier run, after checking that this run may continue it."""
         if not self.checkpoint or not self.checkpoint.exists():
             return {}
@@ -327,20 +334,20 @@ class DatasetRunner:
                 "or delete it to start over."
             )
         entries = read_checkpoint(self.checkpoint, kind)
-        if any(e.config not in (None, config) for e in entries.values()):
+        if any(e.config is not None and e.config not in configs for e in entries.values()):
             raise DatasetError(
                 f"Checkpoint {self.checkpoint} was written with a different judge "
-                "configuration (provider, model, criteria, instructions, temperature, seed, "
-                "reasoning effort, input limit or bias settings). "
+                "configuration (provider, server, model, criteria, instructions, temperature, "
+                "seed, reasoning effort, input limit or bias settings). "
                 "Resume with the original settings, or delete the checkpoint to start over."
             )
         return entries
 
     def _restore_outcomes(
-        self, records: Sequence[Record], kind: DatasetKind, config: str
+        self, records: Sequence[Record], kind: DatasetKind, configs: Collection[str]
     ) -> dict[str, RowOutcome]:
         """The checkpointed outcomes that don't have to be evaluated again."""
-        entries = self._read_own_checkpoint(kind, config)
+        entries = self._read_own_checkpoint(kind, configs)
         outcomes: dict[str, RowOutcome] = {}
         for record in records:
             entry = entries.get(record.id)
@@ -368,7 +375,8 @@ class DatasetRunner:
 
         self._resolved = self.judge.resolve_criteria(self._criteria_for(kind))
         config = self._config_key(self._resolved)
-        outcomes = self._restore_outcomes(records, kind, config)
+        older = self._config_key(self._resolved, with_server=False)
+        outcomes = self._restore_outcomes(records, kind, {config, older})
         pending = [r for r in records if r.id not in outcomes]
 
         started = time.perf_counter()

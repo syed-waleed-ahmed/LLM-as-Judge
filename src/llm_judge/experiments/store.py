@@ -215,8 +215,12 @@ def _run_filter(
     if since is not None:
         # Stored times are UTC and have one format, so they sort as text.
         since = since if since.tzinfo else since.replace(tzinfo=UTC)
+        try:
+            since = since.astimezone(UTC)
+        except OverflowError:  # the first or last day of the calendar: hours don't matter
+            since = since.replace(tzinfo=UTC)
         clauses.append("r.created_at >= ?")
-        params.append(since.astimezone(UTC).isoformat(timespec="seconds"))
+        params.append(since.isoformat(timespec="seconds"))
     return (f" WHERE {' AND '.join(clauses)}" if clauses else ""), params
 
 

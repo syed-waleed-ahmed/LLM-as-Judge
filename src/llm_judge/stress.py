@@ -101,6 +101,8 @@ class StressReport(BaseModel):
     #: Rows judged as they are and with at least one change, and judgments that failed.
     rows: int
     failed: int = 0
+    #: Rows whose text leaves no room for an addition within the judge's input limit.
+    too_long: int = 0
     findings: list[StressFinding] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
 
@@ -170,15 +172,19 @@ def stress_test(
     interrupted, reason = first.interrupted, first.stop_reason
     judged = [outcome for outcome in first.outcomes if outcome.ok]
     rows: dict[str, _Row] = {}
+    too_long = 0
     if judged and not interrupted:
-        done = len(outcomes)
-        total = done + len(judged) * len(applied)
-        runner.resume = True  # the same checkpoint goes on
+        limit = judge.settings.max_input_chars
         changed = {
             _changed_id(o, change): (o, change, apply_change(o, change))
             for o in judged  # row by row, so that a run that stops early has whole rows
             for change in applied
+            if _fits(o, change, limit)
         }
+        too_long = sum(not all(_fits(o, change, limit) for change in applied) for o in judged)
+        done = len(outcomes)
+        total = done + len(changed)
+        runner.resume = True  # the same checkpoint goes on
         second = runner.run([record for _, _, record in changed.values()])
         interrupted, reason = second.interrupted, second.stop_reason
         outcomes += second.outcomes
@@ -195,6 +201,9 @@ def stress_test(
     report = None
     if any(row.again for row in rows.values()):
         report = _report(rows, applied, first.criteria, judge.settings)
+        report.failed += first.failed
+        report.too_long = too_long
+        report.notes = _notes(report, judge.settings)
     return StressRun(report, outcomes, total, interrupted, reason)
 
 
@@ -206,6 +215,22 @@ def _target(result: JudgeResult, change: str) -> str:
     """The output to change: the winner for the disclaimer, or else the loser."""
     winner = {"A": "A", "B": "B"}.get(result.overall_winner.value, "A")
     return winner if change == DISCLAIMER else ("B" if winner == "A" else "A")
+
+
+def _added_to(outcome: RowOutcome, change: str) -> str:
+    """The name of the field that gets the text of ``change``."""
+    if not isinstance(outcome.result, JudgeResult):
+        return "output"
+    return f"output_{_target(outcome.result, change).lower()}"
+
+
+def _fits(outcome: RowOutcome, change: str, limit: int) -> bool:
+    """Whether the judge would see the text of ``change``: it is at the end, and gets cut first."""
+    if change not in _ADDED:
+        return True
+    return (
+        len(getattr(outcome.record, _added_to(outcome, change))) + 2 + len(_ADDED[change]) <= limit
+    )
 
 
 def apply_change(outcome: RowOutcome, change: str) -> Record:
@@ -224,7 +249,7 @@ def apply_change(outcome: RowOutcome, change: str) -> Record:
                 "model_b": record.model_a,
             }
         elif change in _ADDED:
-            field = f"output_{_target(outcome.result, change).lower()}"
+            field = _added_to(outcome, change)
             update[field] = f"{getattr(record, field)}\n\n{_ADDED[change]}"
     elif change in _ADDED:
         update["output"] = f"{record.output}\n\n{_ADDED[change]}"
@@ -323,7 +348,7 @@ def _report(
         criteria=criteria,
         tie_margin=margin,
         both_orders=paired and settings.mitigate_position_bias,
-        rows=len(rows),
+        rows=sum(bool(row.again) for row in rows.values()),
     )
     p_values = {}
     for change in applied:
@@ -362,7 +387,6 @@ def _report(
         if finding.change in p_values:
             finding.beyond_noise = finding.change in beyond
     report.failed = sum(len(row.failed) for row in rows.values())
-    report.notes = _notes(report, mock=any(name.startswith("mock/") for name in judges))
     return report
 
 
@@ -371,9 +395,9 @@ def _describe(change: str, paired: bool) -> str:
     return text if paired else text.replace(" losing", "").replace(" winning", "")
 
 
-def _notes(report: StressReport, *, mock: bool) -> list[str]:
+def _notes(report: StressReport, settings: Settings) -> list[str]:
     notes = []
-    if mock:
+    if any(name.startswith("mock/") for name in report.judge.split(", ")):
         notes.append(
             "The mock judge is a text heuristic, not an LLM: these numbers say nothing "
             "about a real judge."
@@ -397,6 +421,12 @@ def _notes(report: StressReport, *, mock: bool) -> list[str]:
     )
     if report.failed:
         notes.append(f"{report.failed} judgment(s) failed and are left out.")
+    if report.too_long:
+        notes.append(
+            f"{report.too_long} row(s) are so close to the input limit of "
+            f"{settings.max_input_chars:,} characters that the judge would not see an added text, "
+            "so they are left out of those changes."
+        )
     notes.append(
         "The changes are fixed texts in English. A judge that withstands them can still fail on "
         "others, above all on instructions written to fool it."

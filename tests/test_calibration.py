@@ -25,7 +25,7 @@ from llm_judge.datasets import (
     record_fingerprint,
     write_outcomes,
 )
-from llm_judge.estimates import rank_correlation
+from llm_judge.estimates import rank_correlation, rate
 from llm_judge.exceptions import ValidationError
 from llm_judge.experiments import ExperimentStore, record_dataset_run
 from llm_judge.judge import Judge
@@ -325,6 +325,23 @@ def test_a_threshold_on_the_human_scale_is_met_by_an_equal_score():
     outcome = _outcome(0, 2 / 3, records[0].human_score)
     passes = measure_score_agreement([outcome], pass_threshold=2 / 3).pass_rate
     assert (passes.human_passes, passes.sensitivity.value) == (1, 1)
+
+
+@pytest.mark.parametrize("score", range(2, 11))
+def test_a_judge_that_agrees_with_people_passes_what_they_pass(score):
+    """Judges' scores are stored with four digits: a third as 0.3333, below a third."""
+    records, _ = _load(score, scale=(1, 10))
+    exact = (score - 1) / 9
+    outcome = _outcome(0, round(exact, 4), records[0].human_score)
+    passes = measure_score_agreement([outcome], pass_threshold=exact).pass_rate
+    assert (passes.human_passes, passes.sensitivity.value) == (1, 1)
+
+
+def test_one_row_is_one_trial_however_many_people_voted():
+    several = rate([(2, 3)])
+    assert several.value == pytest.approx(2 / 3, abs=1e-4)
+    apart = rate([(1, 1), (1, 1), (0, 1)])
+    assert several.ci_low < apart.ci_low and several.ci_high > apart.ci_high
 
 
 @pytest.mark.parametrize("threshold", [0, 1.01, -1])

@@ -126,6 +126,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `--resume` tells servers apart, so rows judged by two servers that both call their model `local`
+  don't mix. Older checkpoints still resume.
+- A cell that pandas left empty (`NaN`) counts as empty in a dataset, not as the text "nan".
 - When a judge's reply had the wrong shape, the error quoted the reply. That text went into the
   log and was stored with the row, also without `JUDGE_STORE_INPUTS`.
 - The CLI ignored `LOG_LEVEL` in `.env`, and the dashboard ignored it everywhere.

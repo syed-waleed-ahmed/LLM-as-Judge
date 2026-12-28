@@ -154,7 +154,14 @@ class SchemaProvider(RequestProvider):
         except ResponseParsingError:  # an answer, although not a good one
             self._strict_json = False
             raise
-        # A second refusal was raised above: then the schema wasn't what the server minded.
+        except ProviderError as exc:
+            if exc.status not in _REFUSED_STATUS:
+                raise
+            # The schema wasn't what the server minded, so its first answer says more. The second
+            # may only say that it has no JSON mode.
+            raise ProviderError(
+                f"{refusal} (Without a schema: {exc})", status=refusal.status
+            ) from exc
         self._strict_json = False
         logger.info("%s takes no reply schema; using JSON mode. (%s)", self.model, refusal)
         return reply

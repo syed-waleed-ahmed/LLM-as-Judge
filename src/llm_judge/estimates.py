@@ -47,9 +47,9 @@ def rate(items: Sequence[tuple[float, int]]) -> Estimate:
     trials = sum(n for _, n in items)
     share = sum(hits for hits, _ in items) / trials
     effective = float(len(items))
-    if 0 < share < 1:
+    if 0 < share < 1 and len(items) > 1:  # one item can't show how much items vary
         spread = sum((hits - share * n) ** 2 for hits, n in items)
-        variance = spread / trials**2 * len(items) / max(1, len(items) - 1)
+        variance = spread / trials**2 * len(items) / (len(items) - 1)
         effective = min(trials, share * (1 - share) / variance) if variance else float(trials)
     z2 = Z**2 / effective
     centre = (share + z2 / 2) / (1 + z2)

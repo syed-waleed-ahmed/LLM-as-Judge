@@ -130,7 +130,7 @@ def test_a_job_continues_after_a_crash(folder, store, tmp_path):
         job_id = first.submit()
         assert first.holding.wait(20)
         # What is on the disk at this moment is what a killed server leaves behind.
-        shutil.copytree(folder, copy, ignore=shutil.ignore_patterns("*.lock"))
+        shutil.copytree(folder, copy, ignore=shutil.ignore_patterns("*.lock*"))
     with Server(copy, ExperimentStore(":memory:")) as second:
         assert second.ended(job_id)["status"] == "completed"
     assert second.judged == ["a2", "a3"]
@@ -183,6 +183,40 @@ def test_a_cancelled_job_does_not_come_back(folder, store, server_stops_first):
         job = second.get(job_id)
         assert (job["status"], second.get(job_id, "/rows")["total"]) == ("cancelled", 2)
     assert second.judged == []
+
+
+def test_a_crash_during_a_cancellation_keeps_the_judged_rows(folder, store, tmp_path):
+    copy = tmp_path / "after-the-crash"
+    with Server(folder, store, hold_after=2) as first:
+        job_id = first.submit()
+        assert first.holding.wait(20)
+        first.client.delete(f"/api/v1/jobs/{job_id}")
+        shutil.copytree(folder, copy, ignore=shutil.ignore_patterns("*.lock*"))
+    with Server(copy, ExperimentStore(":memory:")) as second:
+        assert second.get(job_id)["status"] == "cancelled"
+        assert [row["id"] for row in second.get(job_id, "/rows")["rows"]] == ["r0", "r1"]
+
+
+def test_a_file_that_cannot_be_deleted_goes_at_the_next_start(folder, store, monkeypatch):
+    """Windows refuses to delete a file that is being read."""
+    with Server(folder, store) as first:
+        job_id = first.submit()
+        first.ended(job_id)
+        jobs = first.app.state.llm_judge.jobs
+        jobs.max_retained = 1
+        real = type(folder).unlink
+
+        def busy(path, missing_ok=False):
+            if path.suffix == ".jsonl":
+                raise PermissionError("in use")
+            real(path, missing_ok=missing_ok)
+
+        monkeypatch.setattr(type(folder), "unlink", busy)
+        assert first.ended(first.submit("second"))["status"] == "completed"
+        monkeypatch.undo()
+        assert (folder / f"{job_id}.jsonl").exists()
+    with Server(folder, store):
+        assert not (folder / f"{job_id}.jsonl").exists()
 
 
 def test_a_job_is_not_continued_by_another_judge(folder, store):

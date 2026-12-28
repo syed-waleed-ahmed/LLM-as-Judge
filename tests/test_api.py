@@ -147,6 +147,11 @@ def test_json_log_lines_of_a_request_share_its_id(client, capsys):
     assert PAIR["output_a"] not in json.dumps(lines)
 
 
+def test_a_page_far_beyond_the_end_is_empty(client):
+    page = client.get("/api/v1/runs", params={"offset": 2**70}).json()
+    assert page["rows"] == []
+
+
 # --- evaluation --------------------------------------------------------------------------------
 
 

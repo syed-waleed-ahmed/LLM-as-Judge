@@ -114,8 +114,12 @@ class JobFolder:
         )
 
     def delete(self, job_id: str) -> None:
+        """Forget a job. A file that is being read (on Windows) goes when a server starts next."""
         for path in (self._file(job_id), self.checkpoint(job_id)):
-            path.unlink(missing_ok=True)
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning("Can't delete %s yet (%s).", path, type(exc).__name__)
 
     def load(self) -> list[StoredJob]:
         """The jobs of earlier servers, oldest first. Files that can't be read are left alone."""
@@ -129,17 +133,21 @@ class JobFolder:
                 self.delete(path.stem)
                 continue
             jobs.append(stored)
+        for path in self.path.glob("*.jsonl"):
+            if not self._file(path.stem).exists():
+                self.delete(path.stem)
         return sorted(jobs, key=lambda job: job.created_ns)
 
     def results(self, stored: StoredJob) -> list[StoredResult]:
         """The judged rows of a job that has ended."""
         path = self.checkpoint(stored.info.id)
-        if not stored.row_ids or not path.exists():
+        if not path.exists():
             return []
         entries = read_checkpoint(path, stored.info.kind)
+        # A server that died while it cancelled the job had no time to note the order.
         return [
             StoredResult(row_id, entry.ok, entry.error, entry.evaluation(stored.info.kind))
-            for row_id in stored.row_ids
+            for row_id in stored.row_ids or entries
             if (entry := entries.get(row_id))
         ]
 

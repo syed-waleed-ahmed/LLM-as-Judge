@@ -17,6 +17,7 @@ from ..schemas import CriterionInput, RowResult
 from ..state import AppState
 
 _MAX_PAGE = 200
+_MAX_OFFSET = 10**12  # far beyond any store, and still a number that every database takes
 
 
 def to_criteria(items: Sequence[str | CriterionInput] | None) -> list[Criterion | str] | None:
@@ -69,4 +70,4 @@ def to_row_result(outcome: JobRow) -> RowResult:
 
 def clamp_page(offset: int, limit: int) -> tuple[int, int]:
     """Bring the paging parameters of a request into their valid range."""
-    return max(0, offset), max(1, min(limit, _MAX_PAGE))
+    return min(max(0, offset), _MAX_OFFSET), max(1, min(limit, _MAX_PAGE))

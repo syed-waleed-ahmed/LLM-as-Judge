@@ -338,9 +338,13 @@ def _weighted_kappa(
 # --- pass rates ---------------------------------------------------------------------------
 
 
+#: Scores are rounded to four digits, so 1/3 is stored as 0.3333 and must still reach 1/3.
+_ROUNDING = 6e-5
+
+
 def _pass_rate(items: Sequence[_Item], unlabelled: Sequence[float], threshold: float) -> PassRate:
     def passes(score: float) -> bool:
-        return score >= threshold - 1e-6  # the labels are stored with six digits
+        return score >= threshold - _ROUNDING
 
     judged: dict[bool, list[bool]] = {True: [], False: []}  # the judge's passes by people's
     for item in items:

@@ -456,6 +456,46 @@ def test_resume_refuses_a_different_judge_configuration(
     assert report.resumed == 2 and report.succeeded == 3
 
 
+def test_the_same_model_name_on_another_server_is_another_judge(
+    tmp_path, hermetic_settings, single_criterion_payload
+):
+    """Many local servers call whatever they serve "local"."""
+
+    def runner(url: str | None, **options) -> DatasetRunner:
+        provider = FakeProvider(single_criterion_payload, model="local")
+        if url:
+            provider.base_url = url
+        return DatasetRunner(Judge(provider, hermetic_settings), **options)
+
+    rows = pairwise_records(3)
+    first, second = runner("http://a/v1"), runner("http://b/v1")
+    assert first.fingerprint(rows) != second.fingerprint(rows)
+    checkpoint = tmp_path / "run.jsonl"
+    runner("http://a/v1", checkpoint=checkpoint).run(rows[:2])
+    with pytest.raises(DatasetError, match="provider, server, model"):
+        runner("http://b/v1", checkpoint=checkpoint, resume=True).run(rows)
+    assert runner("http://a/v1", checkpoint=checkpoint, resume=True).run(rows).resumed == 2
+
+    # A checkpoint from before the server was noted can still be resumed.
+    older = tmp_path / "older.jsonl"
+    runner(None, checkpoint=older).run(rows[:2])
+    assert runner("http://a/v1", checkpoint=older, resume=True).run(rows).resumed == 2
+
+
+@pytest.mark.parametrize("scale", [None, (0, 1)])
+def test_a_cell_that_pandas_left_empty_is_empty(scale):
+    empty = float("nan")
+    rows = [
+        {"task_description": "t", "output": "a", "model": "m", "human_score": 0.8},
+        {"task_description": "t", "output": "b", "model": empty, "human_score": empty},
+    ]
+    records, report = load_dataset(rows, human_scale=scale)
+    assert [(r.model, r.human_score) for r in records] == [("m", "0.8"), (None, None)]
+    assert not report.issues
+    _, report = load_dataset([{"task_description": "t", "output": empty}], kind="pointwise")
+    assert "missing required field(s): output" in report.issues[0].message
+
+
 def test_a_torn_checkpoint_line_does_not_break_later_resumes(
     tmp_path, hermetic_settings, single_criterion_payload
 ):

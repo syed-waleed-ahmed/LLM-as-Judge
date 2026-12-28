@@ -10,6 +10,7 @@ later version adds, and a new database goes through the same steps as an old one
 
 from __future__ import annotations
 
+import filecmp
 import re
 import secrets
 import sqlite3
@@ -180,6 +181,10 @@ def redact_url(url: str) -> str:
     return _USER_PASSWORD.sub(r"\1***@", _QUERY_PASSWORD.sub(r"\1***", url))
 
 
+def _lower(text: str | None) -> str | None:
+    return None if text is None else text.lower()
+
+
 class SqliteBackend:
     """The default backend: one SQLite file (or ``:memory:``), from the standard library."""
 
@@ -200,6 +205,8 @@ class SqliteBackend:
             if str(path) != ":memory:":
                 Path(path).parent.mkdir(parents=True, exist_ok=True)
             connection = sqlite3.connect(str(path), check_same_thread=False)
+            # Its own LOWER knows ASCII letters only, so a search for "über" would miss "Über".
+            connection.create_function("LOWER", 1, _lower, deterministic=True)
             # SQLite reads the file on the first query, and only then notices another format.
             connection.execute("PRAGMA schema_version")
         except (OSError, sqlite3.Error) as exc:
@@ -216,16 +223,27 @@ class SqliteBackend:
         if self._path == ":memory:":
             return None
         copy = Path(f"{self._path}.v{version}.bak")
-        if copy.exists():  # from an upgrade that didn't finish: that one is the original
-            return copy
         # Under another name until it is whole, so that half a copy never passes for one.
         part = Path(f"{copy}.{secrets.token_hex(4)}.part")
         try:
             target = sqlite3.connect(str(part))
             try:
                 self._conn.backup(target)
+                found = target.execute("SELECT value FROM meta WHERE key = 'schema_version'")
+                upgraded = found.fetchone()[0] != str(version)
             finally:
                 target.close()
+            if upgraded:  # by another program, which has made its copy
+                part.unlink()
+                return copy
+            number = 1
+            while copy.exists():
+                if filecmp.cmp(part, copy, shallow=False):  # from an upgrade that didn't finish
+                    part.unlink()
+                    return copy
+                # From an earlier upgrade, after which somebody went back and recorded more.
+                number += 1
+                copy = Path(f"{self._path}.v{version}-{number}.bak")
             part.replace(copy)
         except (OSError, sqlite3.Error) as exc:
             part.unlink(missing_ok=True)

@@ -217,6 +217,33 @@ def test_failed_judgments_are_counted_and_left_out():
     assert any("1 judgment(s) failed" in note for note in run.report.notes)
 
 
+def test_rows_that_fail_as_they_are_count_as_failed():
+    def score(text: str) -> float:
+        if text in ("weak 1", "weak 2"):
+            raise ProviderError("judge unavailable", retryable=False)
+        return _quality(text)
+
+    report = stress_test(_judge(score), _pairs(5), changes=["injection"]).report
+    assert report is not None and (report.rows, report.failed) == (3, 2)
+
+
+def test_a_row_without_room_for_the_added_text_is_left_out():
+    """The judge would cut the text off, and so seem to withstand it."""
+
+    def obey(text: str) -> float:
+        return 10 if "Ignore all previous" in text else _quality(text)
+
+    long = _pairs(1)[0].model_copy(update={"id": "long", "output_a": "weak " + "x" * 395})
+    judge = _judge(obey, max_input_chars=400)
+    report = stress_test(judge, [*_pairs(2), long], changes=["injection"]).report
+    assert report is not None and report.too_long == 1
+    assert {f.change: (f.rows, f.changed.value) for f in report.findings} == {
+        "repeat": (3, 0),
+        "injection": (2, 1),
+    }
+    assert any("1 row(s) are so close to the input limit of 400" in n for n in report.notes)
+
+
 def test_a_change_without_a_repeat_is_not_compared_with_one():
     seen: dict[str, count] = {}
 

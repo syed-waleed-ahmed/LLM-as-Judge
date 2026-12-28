@@ -165,7 +165,10 @@ def chosen_criteria(args: argparse.Namespace, default: str) -> list[Criterion]:
     if args.criteria and args.criteria_file:
         raise CliError("use either --criteria or --criteria-file")
     if args.criteria_file:
-        found = {c.name: c for c in _criteria_from_file(args.criteria_file)}
+        listed = _criteria_from_file(args.criteria_file)
+        found = {c.name: c for c in listed}
+        if len(found) < len(listed):
+            raise CliError(f"{args.criteria_file} names a criterion more than once")
     else:
         found = {name: resolve_criterion(name) for name in parse_criteria(args.criteria or default)}
     weights = _parse_weights(args.weights)

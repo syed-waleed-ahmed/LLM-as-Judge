@@ -11,7 +11,7 @@ import pytest
 
 from llm_judge.config import Settings
 from llm_judge.criteria import resolve_criterion
-from llm_judge.exceptions import ProviderError, ResponseParsingError
+from llm_judge.exceptions import ProviderError, ReplyCutOffError, ResponseParsingError
 from llm_judge.judge import Judge
 from llm_judge.models import Criterion
 from llm_judge.pointwise import build_pointwise_system_prompt, parse_pointwise_reply
@@ -254,6 +254,22 @@ def test_strict_replies_can_be_turned_off():
     assert "response_format" not in sent[0]
 
 
+def test_when_both_ways_are_refused_the_first_reason_is_given_too():
+    """A text that is too long, on a server that has no plain JSON mode."""
+
+    def refuse(format_: object) -> httpx.Response:
+        text = "no such format" if format_ == JSON_MODE else "the text is too long"
+        return httpx.Response(400, json={"error": text})
+
+    provider, formats = _server("openai_compatible", refuse)
+    with pytest.raises(ProviderError, match="too long.*Without a schema.*no such format") as error:
+        provider.complete_request(JudgeRequest(MESSAGES, SCHEMA))
+    assert error.value.status == 400 and not error.value.retryable
+    with pytest.raises(ProviderError):  # it wasn't about the schema, so that is still sent
+        provider.complete_request(JudgeRequest(MESSAGES, SCHEMA))
+    assert formats[2] == _strict("openai_compatible")
+
+
 # --- the judge ------------------------------------------------------------------------------------
 
 
@@ -265,3 +281,7 @@ def test_the_judge_keeps_the_schema_for_a_repair_unless_the_provider_rejected_th
     theirs = _Strict(ResponseParsingError("rejected by the server"), PAIRWISE)
     Judge(theirs, _settings()).evaluate("t", "a", "b", "Helpfulness")
     assert theirs.schemas == [expected, None]
+    # The schema isn't why a reply gets too long, and some servers have no other JSON mode.
+    long = _Strict(ReplyCutOffError("cut off"), PAIRWISE)
+    Judge(long, _settings()).evaluate("t", "a", "b", "Helpfulness")
+    assert long.schemas == [expected, expected]

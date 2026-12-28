@@ -119,6 +119,13 @@ class CheckpointEntry:
     error: str | None
     config: str | None = None
 
+    def evaluation(self, kind: DatasetKind) -> EvaluationResult | None:
+        """The stored result as an object again."""
+        if self.result is None:
+            return None
+        model = JudgeResult if kind == "pairwise" else PointwiseResult
+        return model.model_validate(self.result)
+
 
 def _drop_torn_tail(path: Path) -> None:
     """Remove a partially written last line, so appended lines start on a fresh line."""
@@ -346,10 +353,7 @@ class DatasetRunner:
                 )
             if not entry.ok and self.retry_failed:
                 continue
-            result: EvaluationResult | None = None
-            if entry.result is not None:
-                model = JudgeResult if kind == "pairwise" else PointwiseResult
-                result = model.model_validate(entry.result)
+            result = entry.evaluation(kind)
             outcomes[record.id] = RowOutcome(
                 record.id, kind, entry.ok, record, result=result, error=entry.error, resumed=True
             )

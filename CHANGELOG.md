@@ -102,6 +102,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `LOG_FORMAT=json` logs one JSON object per line. Each evaluation adds a line with its id, the
   judge, the calls, tokens and seconds it took, and how it ended, but none of its texts. The id is
   also in the result (`metadata.evaluation_id`), and lines from one request or job share theirs.
+- `JUDGE_API_JOBS_DIR` keeps the API's jobs across restarts. A restarted server, also one that was
+  killed, lists the jobs that ended and judges only the rows that are left of the others. The folder
+  holds a job's texts until the job ends.
 - `GET /api/v1/system/status` counts evaluations, failures by type, tokens and jobs since the
   server started. In Python, `Judge.activity()` does.
 

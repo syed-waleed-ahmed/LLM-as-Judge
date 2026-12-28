@@ -33,6 +33,7 @@ class AppState:
         self.api_keys = parse_keys(settings.api_keys)
         self.limiter = RateLimiter(settings.api_rate_limit_per_minute)
         self.slots = threading.BoundedSemaphore(settings.api_max_concurrent)
+        #: Its folder is opened when the server starts, see ``resume_jobs`` in ``routes.jobs``.
         self.jobs = JobManager(max_running=1, max_queued=settings.api_max_queued_jobs)
         self._health: tuple[float, ProviderHealthOut] | None = None
 

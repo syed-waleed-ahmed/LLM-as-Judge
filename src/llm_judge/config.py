@@ -137,6 +137,9 @@ class Settings(BaseSettings):
     api_max_batch_rows: int = Field(default=50, ge=1, alias="JUDGE_API_MAX_BATCH_ROWS")
     api_max_job_rows: int = Field(default=1_000, ge=1, alias="JUDGE_API_MAX_JOB_ROWS")
     api_max_queued_jobs: int = Field(default=10, ge=1, alias="JUDGE_API_MAX_QUEUED_JOBS")
+    # Optional folder that keeps jobs across restarts. It holds the rows of a job, texts
+    # included, until the job ends. Empty: jobs live in memory only.
+    api_jobs_dir: str = Field(default="", alias="JUDGE_API_JOBS_DIR")
     api_cors_origins: str = Field(default="", alias="JUDGE_API_CORS_ORIGINS")
 
     # Public demo safeguards for the Streamlit dashboard (JUDGE_DEMO_MODE=true on a

@@ -34,6 +34,7 @@ from ..judge import Judge
 from ..logging_config import log_context, log_event
 from . import routes
 from .errors import add_error_handlers, error_response
+from .routes.jobs import resume_jobs
 from .schemas import ErrorResponse
 from .security import (
     BodySizeLimitMiddleware,
@@ -59,6 +60,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        resume_jobs(state)
         yield
         state.jobs.shutdown()
 

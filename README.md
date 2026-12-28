@@ -458,6 +458,10 @@ Protections, all configurable:
 - **Size limit.** Request bodies over the limit get a 413.
 - **Concurrency cap.** Excess load gets a 503, so free-tier quotas aren't exhausted silently.
 
+Jobs live in memory. With `JUDGE_API_JOBS_DIR`, a restarted server still knows
+them and judges only the rows that are left. The folder holds a job's rows,
+texts included, until the job ends, and its results for up to 30 days.
+
 Every error uses one JSON envelope with a request id. `serve` binds to localhost
 by default and warns when exposed without API keys.
 
@@ -898,6 +902,7 @@ All settings are read from the environment (or `.env`). See
 | `JUDGE_API_MAX_CONCURRENT` | `4` | Concurrent evaluations before 503. |
 | `JUDGE_API_MAX_BATCH_ROWS` / `JUDGE_API_MAX_JOB_ROWS` | `50` / `1000` | Row limits for sync batches and jobs. |
 | `JUDGE_API_MAX_QUEUED_JOBS` | `10` | Waiting jobs before 429. |
+| `JUDGE_API_JOBS_DIR` | – | Folder that keeps jobs across restarts, for one server at a time. It holds the texts of a job until the job ends. |
 | `JUDGE_API_CORS_ORIGINS` | — | Comma-separated allowed origins (CORS off if unset). |
 | `JUDGE_DEMO_MODE` | `false` | Public-demo safeguards in the dashboard (quotas, caps, session-only storage). |
 | `JUDGE_DEMO_SESSION_CALLS` / `JUDGE_DEMO_DAILY_CALLS` | `25` / `90` | Live judge calls per visitor session / per day. |
@@ -1129,9 +1134,10 @@ dashboard in a real browser (see its docstring).
   characters in Chinese, Japanese and Thai, which are written without spaces.
   Other languages written that way, such as Lao, Khmer and Burmese, aren't split,
   so token F1 is too low for them.
-- **Single-node jobs.** REST API jobs run in an in-process queue that doesn't
-  survive a restart, and nothing scales horizontally. Recorded runs can live in
-  PostgreSQL or Supabase, so they can outlive a single machine.
+- **Single-node jobs.** REST API jobs run in an in-process queue, and nothing
+  scales horizontally. They survive a restart only with `JUDGE_API_JOBS_DIR`.
+  Recorded runs can live in PostgreSQL or Supabase, so they can outlive a single
+  machine.
 - **The REST API isn't hosted publicly.** Run it locally or on your own
   server.
 

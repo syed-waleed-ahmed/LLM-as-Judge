@@ -75,7 +75,8 @@ instructions.
 
 | Module | Key entry points |
 |---|---|
-| `llm_judge.jobs` | `JobManager` (a bounded background queue for dataset runs, with `submit`, `get`, `list`, `cancel` and `shutdown`) and `Job` (`info`, `wait`, `cancel`) |
+| `llm_judge.jobs` | `JobManager` (a bounded background queue for dataset runs, with `submit`, `get`, `list`, `cancel`, `restore` and `shutdown`) and `Job` (`info`, `rows`, `wait`, `cancel`) |
+| `llm_judge.job_files` | `JobFolder(path)`, for a `JobManager(folder=...)` whose jobs survive a restart |
 | `llm_judge.datasets` | `load_dataset`, `load_rows` (in-memory rows only, for untrusted input), `validate_dataset`, `DatasetRunner` (its `fingerprint(records)` names the rows and how they are judged, for example for a checkpoint), `write_outcomes`, `summarize`, `load_sample`, `sample_records`, `split_records` |
 | `llm_judge.experiments` | `ExperimentStore(location)` (a SQLite path, `:memory:` or a `postgresql://` URL; `.backend`, and `.location` with the password redacted; `save_review`, `list_reviews`, `save_profile`, `list_profiles`; `list_runs` and `count_runs` filter and search), `record_dataset_run`, `compare_runs`, `row_deltas`, `row_flags` (why a row deserves a look), `run_health` (flagged rows, failures by cause, time per verdict and agreement with labels, from a run's stored rows), `doubtful_rows`, `random_order` and `with_review_labels` (which rows a person should review, and the reviews of the random sample as labels), `run_report`, `confidence_interval` |
 | `llm_judge.calibration` | `measure_score_agreement(outcomes_or_stored_rows, pass_threshold=None)`, `agreement_with_scores(rows)` for a recorded run, `corrected_rate(passed, sensitivity=, specificity=)`, `score_agreement_markdown`, `score_agreement_rows`, `ScoreAgreementReport` |
@@ -172,6 +173,13 @@ Errors use one envelope:
 When a call budget or the provider's daily quota runs out, a batch returns the
 rows it finished and a `stop_reason`. A job ends as `failed` with that reason in
 `error`, and its finished rows stay available.
+
+With `JUDGE_API_JOBS_DIR`, jobs survive a restart of the server, also one that
+was killed: jobs that ended are still listed with their results, and the others
+go on with the rows that are left. If the server comes back with another judge
+or other settings, a job that has judged rows fails instead, because its rows
+wouldn't compare. An experiment gets a run once, except when the server dies
+between recording it and noting that the job ended.
 
 The pairwise, pointwise, reference, rank, batch, job and benchmark-job bodies
 accept an optional `instructions` string: guidance for the judge, as described

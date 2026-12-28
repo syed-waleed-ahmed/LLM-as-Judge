@@ -9,7 +9,8 @@ from typing import Any
 from pydantic import ValidationError as PydanticValidationError
 
 from ...criteria import resolve_criterion
-from ...datasets import DatasetKind, Record, RowOutcome, load_rows
+from ...datasets import DatasetKind, Record, load_rows
+from ...jobs import JobRow
 from ...models import Criterion, ScoreLevel
 from ..errors import ApiError
 from ..schemas import CriterionInput, RowResult
@@ -61,7 +62,7 @@ def to_records(
     return records
 
 
-def to_row_result(outcome: RowOutcome) -> RowResult:
+def to_row_result(outcome: JobRow) -> RowResult:
     """The response form of one evaluated row."""
     return RowResult(id=outcome.id, ok=outcome.ok, error=outcome.error, result=outcome.result)
 

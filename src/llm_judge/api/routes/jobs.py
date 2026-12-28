@@ -2,21 +2,40 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Callable, Sequence
+from functools import partial
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, Request, Response
 
-from ...datasets import DatasetRunner, Record, RunReport, kind_of
+from ...datasets import (
+    SAMPLE_DATASETS,
+    DatasetError,
+    DatasetRunner,
+    Record,
+    RunReport,
+    kind_of,
+    load_sample,
+)
 from ...experiments import record_dataset_run
-from ...jobs import IdempotencyConflictError, Job, JobInfo, QueueFullError
+from ...job_files import JobFolder
+from ...jobs import (
+    IdempotencyConflictError,
+    Job,
+    JobInfo,
+    JobWork,
+    QueueFullError,
+    new_job_id,
+)
 from ..errors import ApiError
 from ..schemas import BenchmarkJobRequest, CriterionInput, JobRequest, RowsPage
 from ..state import AppState, State, require_admin
 from .common import clamp_page, to_criteria, to_records, to_row_result
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 def _client_key(
@@ -30,35 +49,50 @@ def _client_key(
 IdempotencyKey = Annotated[str | None, Depends(_client_key)]
 
 
-def submit_job(
-    state: AppState,
-    response: Response,
-    records: list[Record],
-    request: JobRequest | BenchmarkJobRequest,
-    *,
-    criteria: Sequence[str | CriterionInput] | None,
-    source: str,
-    payload: dict[str, Any],
-    idempotency_key: str | None,
-) -> JobInfo:
-    """Queue ``records`` as a job and set the response status: 202, or 200 for a replay."""
+def _work(state: AppState, job_id: str, payload: dict[str, Any]) -> JobWork:
+    """What a job has to do, from its request. A job goes on after a restart the same way."""
     settings = state.settings
+    request: JobRequest | BenchmarkJobRequest
+    criteria: Sequence[str | CriterionInput] | None
+    if name := payload.get("benchmark"):
+        fields = {key: value for key, value in payload.items() if key != "benchmark"}
+        request, sample = BenchmarkJobRequest.model_validate(fields), SAMPLE_DATASETS[name]
+        records = load_sample(name, settings=settings)
+        criteria, source = request.criteria or sample.criteria, f"sample:{name}"
+    else:
+        request = JobRequest.model_validate(payload)
+        records = to_records(state, request.rows, request.kind)
+        criteria, source = request.criteria, "api:jobs"
     if len(records) > settings.api_max_job_rows:
         raise ApiError(413, "too_many_rows", f"At most {settings.api_max_job_rows} rows per job.")
     judge = state.judge(request.mitigate_position_bias)
     resolved = to_criteria(criteria)
+    checkpoint = state.jobs.checkpoint(job_id)
+    continued = checkpoint is not None and checkpoint.exists()
 
     def run(
         rows: list[Record], stop: threading.Event, progress: Callable[[int, int], None]
     ) -> RunReport:
-        return DatasetRunner(
+        runner = DatasetRunner(
             judge,
             resolved,
             max_workers=min(settings.batch_max_workers, settings.api_max_concurrent),
+            checkpoint=checkpoint,
+            resume=True,
             stop_event=stop,
             progress=progress,
             instructions=request.instructions,
-        ).run(rows)
+        )
+        try:
+            return runner.run(rows)
+        except DatasetError as exc:
+            if not continued:
+                raise
+            logger.warning("Job %s can't be continued: %s", job_id, exc)
+            raise DatasetError(
+                "The server was restarted with another judge or other settings, so the remaining "
+                "rows can't be judged like the first ones. Submit the job again."
+            ) from None
 
     def record(report: RunReport, job: Job) -> str | None:
         if not job.experiment:
@@ -73,16 +107,33 @@ def submit_job(
         )
         return recorded.id
 
+    return JobWork(records, run, record)
+
+
+def resume_jobs(state: AppState) -> None:
+    """Continue the jobs of an earlier server, if ``JUDGE_API_JOBS_DIR`` kept them."""
+    if state.settings.api_jobs_dir:
+        state.jobs.folder = JobFolder(state.settings.api_jobs_dir)
+        state.jobs.restore(partial(_work, state))
+
+
+def submit_job(
+    state: AppState, response: Response, payload: dict[str, Any], idempotency_key: str | None
+) -> JobInfo:
+    """Queue the job of a request and set the response status: 202, or 200 for a replay."""
+    job_id = new_job_id()
+    work = _work(state, job_id, payload)
     try:
         job, created = state.jobs.submit(
-            records,
-            kind_of(records[0]),
-            run,
+            work.records,
+            kind_of(work.records[0]),
+            work.run,
             payload=payload,
             idempotency_key=idempotency_key,
-            experiment=request.experiment,
-            run_name=request.run_name,
-            record=record,
+            experiment=payload["experiment"],
+            run_name=payload["run_name"],
+            record=work.record,
+            job_id=job_id,
         )
     except QueueFullError:
         raise ApiError(
@@ -106,16 +157,7 @@ def create_job(
     body: JobRequest, state: State, response: Response, idempotency_key: IdempotencyKey = None
 ) -> JobInfo:
     """Queue a dataset evaluation. Poll ``GET /jobs/{id}`` for progress and results."""
-    return submit_job(
-        state,
-        response,
-        to_records(state, body.rows, body.kind),
-        body,
-        criteria=body.criteria,
-        source="api:jobs",
-        payload=body.model_dump(mode="json"),
-        idempotency_key=idempotency_key,
-    )
+    return submit_job(state, response, body.model_dump(mode="json"), idempotency_key)
 
 
 @router.get(
@@ -141,9 +183,9 @@ def get_job(job_id: str, state: State) -> JobInfo:
 def get_job_rows(job_id: str, state: State, offset: int = 0, limit: int = 50) -> RowsPage:
     job = _require_job(state, job_id)
     offset, limit = clamp_page(offset, limit)
-    outcomes = job.report.outcomes if job.report else []
-    rows = [to_row_result(o).model_dump(mode="json") for o in outcomes[offset : offset + limit]]
-    return RowsPage(offset=offset, limit=limit, total=len(outcomes), rows=rows)
+    judged = job.rows()
+    rows = [to_row_result(row).model_dump(mode="json") for row in judged[offset : offset + limit]]
+    return RowsPage(offset=offset, limit=limit, total=len(judged), rows=rows)
 
 
 @router.delete("/jobs/{job_id}", response_model=JobInfo, tags=["jobs"])

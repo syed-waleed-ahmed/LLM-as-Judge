@@ -132,7 +132,11 @@ sequenceDiagram
 9. **Free-tier first.** SQLite (standard library) for storage, an in-process
    job queue, and an offline mock judge. Every external service is optional,
    and the queue and store sit behind narrow interfaces so they can be swapped
-   later.
+   later. The queue can keep its jobs in a folder (`job_files.py`): the request
+   of each job and the checkpoint of its run. After a restart, a job is built
+   from its request by the same function that built it the first time. A folder
+   and not the database, because the dataset runner writes its checkpoints as
+   files already, and because the texts in it must be easy to delete.
 10. **Additive schemas.** Results carry `schema_version` and the prompts carry
     `PROMPT_VERSION`, so stored runs remain interpretable as the system evolves.
     The database goes from one version to the next in small steps that only add

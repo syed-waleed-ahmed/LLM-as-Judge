@@ -13,7 +13,9 @@ from .. import judge as judge_module
 from ..config import Settings
 from ..criteria import resolve_criterion
 from ..datasets.io import iter_rows
+from ..exceptions import describe_problems
 from ..judge import Judge
+from ..logging_config import configure_logging
 from ..models import Criterion
 
 #: What ``add_subparsers`` returns; every command adds its own parser to it.
@@ -199,9 +201,8 @@ def load_settings(args: argparse.Namespace) -> Settings:
     try:
         settings = config.get_settings()
     except PydanticValidationError as exc:
-        # Without the values: one of them could be a key put in the wrong variable.
-        problems = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
-        raise CliError(f"invalid settings: {problems}") from None
+        raise CliError(f"invalid settings: {describe_problems(exc)}") from None
+    configure_logging(args.log_level or settings.log_level, settings.log_format)
     return settings.model_copy(update=updates) if updates else settings
 
 

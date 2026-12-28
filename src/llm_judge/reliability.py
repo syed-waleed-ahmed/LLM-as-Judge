@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import BaseModel, Field
 
 from . import estimates
+from .calls import in_context
 from .criteria import CriteriaInput
 from .estimates import confidence_interval
 from .exceptions import LLMJudgeError, ValidationError
@@ -115,7 +116,7 @@ def measure_consistency(
     with ThreadPoolExecutor(
         max_workers=workers, thread_name_prefix="llm-judge-consistency"
     ) as pool:
-        outcomes = list(pool.map(once, range(samples)))
+        outcomes = list(pool.map(in_context(once), range(samples)))
     results = [o for o in outcomes if not isinstance(o, str)]
     report = ConsistencyReport(
         mode="pairwise" if pairwise else "pointwise",

@@ -409,6 +409,7 @@ Every pairwise evaluation returns a validated, versioned result:
     "prompt_version": "2.1",
     "position_bias_mitigated": false,
     "latency_seconds": 0.93,
+    "evaluation_id": "9f1c2ab3d4e5f607",
     "usage": {
       "calls": 1, "prompt_tokens": 612, "completion_tokens": 148, "calls_without_tokens": 0
     }
@@ -457,9 +458,15 @@ Protections, all configurable:
 - **Size limit.** Request bodies over the limit get a 413.
 - **Concurrency cap.** Excess load gets a 503, so free-tier quotas aren't exhausted silently.
 
-Every error uses one JSON envelope with a request id, and request logs are
-structured JSON without bodies. `serve` binds to localhost by default and
-warns when exposed without API keys.
+Every error uses one JSON envelope with a request id. `serve` binds to localhost
+by default and warns when exposed without API keys.
+
+With `LOG_FORMAT=json`, every log line is one JSON object, and each evaluation
+adds one: its id, the judge, the calls, tokens and seconds it took, and how it
+ended. Lines from the same request, job or evaluation share an id, which the
+result carries as `metadata.evaluation_id`. The texts and the judge's words are
+never logged. `/system/status` has the totals since the server started: evaluations,
+failures by type, tokens, and jobs by state.
 
 No always-free host is assumed for the API. Run it locally or on your own
 infrastructure. The public demo (Streamlit) doesn't depend on it.
@@ -901,6 +908,7 @@ All settings are read from the environment (or `.env`). See
 | `JUDGE_MAX_DATASET_ROWS` | `100000` | Maximum rows per dataset. |
 | `JUDGE_BATCH_MAX_WORKERS` | `4` | Concurrency for batch mode (doubled when parallel bias runs are on). |
 | `LOG_LEVEL` | `INFO` | Logging verbosity. |
+| `LOG_FORMAT` | `text` | `json` logs one object per line, and one line per evaluation (never the texts). |
 
 <!-- --8<-- [end:configuration] -->
 ---

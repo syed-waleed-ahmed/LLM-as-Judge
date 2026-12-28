@@ -25,6 +25,7 @@ import streamlit as st
 from llm_judge import Judge, __version__
 from llm_judge.config import Settings
 from llm_judge.experiments import ExperimentStore
+from llm_judge.logging_config import configure_logging
 from llm_judge.providers import (
     CallBudget,
     MockProvider,
@@ -74,7 +75,9 @@ def package_version_mismatch(root: Path) -> tuple[str, str] | None:
 def app_settings() -> Settings:
     """The server-wide settings, from the environment or Streamlit secrets."""
     _secrets_to_env()
-    return Settings()
+    settings = Settings()
+    configure_logging(settings.log_level, settings.log_format)
+    return settings
 
 
 def live_status(settings: Settings) -> tuple[bool, str]:

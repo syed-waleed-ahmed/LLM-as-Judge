@@ -99,6 +99,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `DatasetRunner.fingerprint(records)`, `Job.wait()` and `Judge.pause_remaining()`.
 - Filters and search for recorded runs in `list_runs`, `count_runs` and `GET /api/v1/runs`, and
   `row_deltas` and `row_flags` in `llm_judge.experiments`.
+- `LOG_FORMAT=json` logs one JSON object per line. Each evaluation adds a line with its id, the
+  judge, the calls, tokens and seconds it took, and how it ended, but none of its texts. The id is
+  also in the result (`metadata.evaluation_id`), and lines from one request or job share theirs.
+- `GET /api/v1/system/status` counts evaluations, failures by type, tokens and jobs since the
+  server started. In Python, `Judge.activity()` does.
 
 ### Changed
 
@@ -116,6 +121,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- When a judge's reply had the wrong shape, the error quoted the reply. That text went into the
+  log and was stored with the row, also without `JUDGE_STORE_INPUTS`.
+- The CLI ignored `LOG_LEVEL` in `.env`, and the dashboard ignored it everywhere.
 - The toolbar of a table was invisible to someone who reached it with the keyboard. Pages also
   say how to select a row without a mouse.
 - Leaving the Datasets or Benchmarks page while it judged threw away what had been judged. An

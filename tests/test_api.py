@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 import warnings
@@ -26,6 +27,7 @@ from llm_judge.datasets import PairwiseRecord, RunReport
 from llm_judge.exceptions import ProviderError
 from llm_judge.experiments import ExperimentStore, StoreUnavailableError
 from llm_judge.judge import Judge
+from llm_judge.logging_config import configure_logging
 from llm_judge.providers import CallBudget, MockProvider, QuotaProvider
 
 from .conftest import (
@@ -102,6 +104,47 @@ def test_status_reports_an_unconfigured_provider():
     status = _client(provider="groq").get("/api/v1/system/status").json()
     assert status["model"] is None and status["provider_health"]["ok"] is False
     assert "GROQ_API_KEY" in status["provider_health"]["detail"]
+    assert status["activity"] is None
+
+
+def test_status_counts_evaluations_failures_and_jobs():
+    def judge_or_fail(messages):
+        if "fail" in messages[-1]["content"]:
+            raise ProviderError("down")
+        return make_payload(make_entry("Helpfulness", 8, 5))
+
+    settings = _settings(max_retries=1)
+    client = _client(judge=Judge(FnProvider(judge_or_fail), settings), max_retries=1)
+    client.post("/api/v1/evaluate/pairwise", json=PAIR)
+    # Judging both orders uses a copy of the judge, which counts in the same place.
+    client.post("/api/v1/evaluate/pairwise", json={**PAIR, "mitigate_position_bias": True})
+    client.post("/api/v1/evaluate/pairwise", json={**PAIR, "output_a": "fail"})
+    job = client.post("/api/v1/jobs", json={"rows": [{"id": "1", **PAIR}]}).json()
+    _wait_for_job(client, job["id"])
+
+    status = client.get("/api/v1/system/status").json()
+    activity = status["activity"]
+    assert (activity["evaluations"], activity["failed"]) == (4, {"ProviderError": 1})
+    assert activity["usage"]["calls"] == 4  # failed calls report no reply
+    assert status["jobs"] == {"completed": 1}
+
+
+def test_json_log_lines_of_a_request_share_its_id(client, capsys):
+    configure_logging("INFO", "json")
+    try:
+        headers = {"X-Request-ID": "trace-me"}
+        reply = client.post("/api/v1/evaluate/pairwise", json=PAIR, headers=headers).json()
+        lines = [json.loads(line) for line in capsys.readouterr().err.splitlines()]
+    finally:
+        configure_logging("INFO")
+    evaluation, request = (
+        next(line for line in lines if line.get("event") == event)
+        for event in ("evaluation", "request")
+    )
+    assert evaluation["request_id"] == request["request_id"] == "trace-me"
+    assert evaluation["evaluation_id"] == reply["metadata"]["evaluation_id"]
+    assert (request["path"], request["status"]) == ("/api/v1/evaluate/pairwise", 200)
+    assert PAIR["output_a"] not in json.dumps(lines)
 
 
 # --- evaluation --------------------------------------------------------------------------------

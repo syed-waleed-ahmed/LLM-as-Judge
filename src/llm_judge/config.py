@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -176,6 +177,8 @@ class Settings(BaseSettings):
     prices: str = Field(default="", alias="JUDGE_PRICES")
 
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
+    # "json" writes one JSON object per line, and one line per evaluation; see llm_judge.observe.
+    log_format: Literal["text", "json"] = Field(default="text", alias="LOG_FORMAT")
 
     @field_validator("prices")
     @classmethod

@@ -66,6 +66,7 @@ from .models import (
     Usage,
     Winner,
 )
+from .observe import Activity, ActivityCounter, observed
 from .panel import Orders, ask_members, merge_pairwise, named_warnings, verdict_summary
 from .parsing import parse_judge_result
 from .pointwise import run_pointwise
@@ -118,6 +119,7 @@ _JUDGING_SETTINGS = frozenset(
 
 _T = TypeVar("_T")
 _Result = TypeVar("_Result", JudgeResult, PointwiseResult)
+_Observed = TypeVar("_Observed", JudgeResult, PointwiseResult, RagResult)
 _P = ParamSpec("_P")
 _R = TypeVar("_R")
 
@@ -232,6 +234,11 @@ class Judge:
         # worker using this judge waits it out, so they don't keep re-triggering it.
         self._cooldown = _Cooldown()
         self._pauses: dict[str, _Cooldown] = {}  # of the members of a panel, by their label
+        self._activity = ActivityCounter()
+
+    def activity(self) -> Activity:
+        """The evaluations, failures and tokens since this judge was built, with its copies."""
+        return self._activity.snapshot()
 
     def without_cache(self) -> Judge:
         """A copy of this judge that never reads or writes the result cache."""
@@ -297,6 +304,7 @@ class Judge:
         )
         return self._cached(
             key,
+            "pairwise",
             lambda: self._evaluate_pairwise(
                 task_description,
                 output_a,
@@ -405,6 +413,7 @@ class Judge:
         )
         return self._cached(
             key,
+            "pointwise" if reference is None else "reference",
             lambda: run_pointwise(
                 self,
                 task_description,
@@ -502,7 +511,9 @@ class Judge:
         the first member judges. The result names that judge.
         """
         judge = next(iter(self.panel()), self)
-        return run_rag(judge, question, contexts, answer, reference=reference)
+        return judge._observe(
+            "rag", lambda: run_rag(judge, question, contexts, answer, reference=reference)
+        )
 
     def evaluate_agent(
         self,
@@ -563,10 +574,17 @@ class Judge:
             },
         )
 
-    def _cached(self, key: str | None, compute: Callable[[], _Result]) -> _Result:
+    def _observe(self, mode: str, compute: Callable[[], _Observed]) -> _Observed:
+        """Run one evaluation, count and log it, and put its id in the result."""
+        with observed(mode, self.provider, self.settings, self._activity) as evaluation_id:
+            result = compute()
+        result.metadata["evaluation_id"] = evaluation_id
+        return result
+
+    def _cached(self, key: str | None, mode: str, compute: Callable[[], _Result]) -> _Result:
         """Return a cached result for ``key``, or compute (and cache) a fresh one."""
         if key is None or self.cache is None:
-            return compute()
+            return self._observe(mode, compute)
         hit = self.cache.get(key)
         if hit is not None:
             # Deep copies on the way in and out: a result is mutable, and what one caller
@@ -575,7 +593,7 @@ class Judge:
             copied.metadata["cache_hit"] = True
             copied.metadata["usage"] = usage_entry(Usage())  # this time, nothing was called
             return copied
-        result = compute()
+        result = self._observe(mode, compute)
         if not result.metadata.get("fallback"):
             self.cache.put(key, result.model_copy(deep=True))
         return result

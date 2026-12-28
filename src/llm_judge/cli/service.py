@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from typing import Any
 
 from .. import __version__
 from ..criteria import CRITERIA_PRESETS, REFERENCE_CRITERIA_PRESETS
@@ -52,9 +53,12 @@ def _serve(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
     print(f"LLM-as-Judge API on http://{args.host}:{args.port} (docs at /docs)")
-    uvicorn.run(
-        create_app(settings), host=args.host, port=args.port, log_level=settings.log_level.lower()
-    )
+    options: dict[str, Any] = {}
+    if settings.log_format == "json":
+        # Uvicorn's own set-up would undo ours, and the API logs each request itself.
+        options = {"log_config": None, "access_log": False}
+    level = (args.log_level or settings.log_level).lower()
+    uvicorn.run(create_app(settings), host=args.host, port=args.port, log_level=level, **options)
     return 0
 
 

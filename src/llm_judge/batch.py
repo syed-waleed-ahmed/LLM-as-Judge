@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from .calls import in_context
 from .csv_safety import write_csv
 from .judge import Judge
 from .models import Criterion
@@ -156,7 +157,7 @@ class BatchEvaluator:
 
         with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
             future_to_index = {
-                pool.submit(self._evaluate_one, record, criteria): idx
+                pool.submit(in_context(self._evaluate_one), record, criteria): idx
                 for idx, record in enumerate(records)
             }
             for future in as_completed(future_to_index):

@@ -29,7 +29,7 @@ from pydantic import ValidationError as PydanticValidationError
 
 from .calls import track_calls
 from .diagnostics import injection_warnings
-from .exceptions import ResponseParsingError, ValidationError
+from .exceptions import ResponseParsingError, ValidationError, describe_problems
 from .models import RESULT_SCHEMA_VERSION, EvaluationWarning, JudgeText
 from .parsing import extract_json_object
 from .prompts import PROMPT_VERSION, new_boundary
@@ -183,7 +183,8 @@ def parse_rag_reply(raw: str, n_contexts: int) -> _RawRag:
         parsed = _RawRag.model_validate(extract_json_object(raw, expect="contexts"))
     except PydanticValidationError as exc:
         raise ResponseParsingError(
-            f"Judge response did not match the expected schema: {exc}", raw_response=raw
+            f"Judge response did not match the expected schema: {describe_problems(exc)}",
+            raw_response=raw,
         ) from exc
     ids = [c.context_id for c in parsed.contexts]
     if sorted(ids) != list(range(1, n_contexts + 1)):

@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
 
+from ..calls import in_context
 from ..criteria import DEFAULT_REFERENCE_CRITERIA
 from ..csv_safety import write_csv
 from ..models import Criterion, JudgeResult, PointwiseResult
@@ -422,7 +423,7 @@ class DatasetRunner:
                     if record is None:
                         break
                     try:
-                        inflight[pool.submit(self._evaluate, record, kind)] = record
+                        inflight[pool.submit(in_context(self._evaluate), record, kind)] = record
                     except RuntimeError:  # the program is ending; keep what is judged
                         self.stop_event.set()
                 if not inflight:

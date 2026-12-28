@@ -51,6 +51,11 @@ the same `JUDGE_SEED` gives other scores, a changed id is a likely reason.
 `measure_consistency` gives each sample its own seed, counted up from
 `JUDGE_SEED`, so its samples still vary.
 
+`result.metadata["evaluation_id"]` names the evaluation in the log, see
+`LOG_FORMAT`. `Judge.activity()` returns the totals since the judge was built
+(`since`, `evaluations`, `failed` by type of error, `usage`), including those of
+its copies and of evaluations that failed. An answer from the cache doesn't count.
+
 `Judge(..., embedder=None)`: an optional `llm_judge.providers.embeddings`
 backend (`OllamaEmbeddings`, `OpenAICompatibleEmbeddings`, or anything with
 `model` and `embed(texts)`). By default it comes from `JUDGE_EMBEDDINGS_*`. With
@@ -134,7 +139,7 @@ Errors use one envelope:
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/health` | Liveness (no auth, no rate limit) |
-| GET | `/api/v1/system/status` | Version, provider health, limits in effect |
+| GET | `/api/v1/system/status` | Version, provider health, limits in effect, and since the start: evaluations, failures by type, tokens (`activity`) and `jobs` by state |
 | GET | `/api/v1/providers` | Providers and their configuration status |
 | GET | `/api/v1/criteria` | Criteria presets |
 | POST | `/api/v1/evaluate/pairwise` | Pairwise comparison |

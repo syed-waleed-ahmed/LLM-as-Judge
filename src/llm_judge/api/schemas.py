@@ -12,6 +12,7 @@ from ..experiments import Experiment, RunInfo
 from ..jobs import JobInfo as JobInfo
 from ..jobs import JobStatus as JobStatus
 from ..models import Criterion, JudgeResult, PointwiseResult
+from ..observe import Activity
 
 
 class _Strict(BaseModel):
@@ -209,6 +210,10 @@ class StatusOut(BaseModel):
     provider_health: ProviderHealthOut
     auth_required: bool
     limits: dict[str, int]
+    #: Since the server started. None when no judge can be built.
+    activity: Activity | None = None
+    #: How many of the jobs that the server remembers are queued, running, completed and so on.
+    jobs: dict[JobStatus, int] = Field(default_factory=dict)
 
 
 class ExperimentDetail(BaseModel):

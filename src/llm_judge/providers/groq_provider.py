@@ -155,10 +155,10 @@ class GroqProvider(SchemaProvider):
             "InternalServerError",
         }
         retryable = (status in RETRYABLE_STATUS) or name in retryable_names
-        logger.warning(
-            "Groq API error (%s, status=%s, retryable=%s): %s", name, status, retryable, exc
-        )
         message = hide_account_ids(str(exc))
+        logger.warning(
+            "Groq API error (%s, status=%s, retryable=%s): %s", name, status, retryable, message
+        )
         if status == 404 and "model" in message.lower():
             return ProviderError(
                 f"Groq API error: {message}. The model may have been retired: set GROQ_MODEL to a "

@@ -11,7 +11,19 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from pydantic import ValidationError as PydanticValidationError
+
     from .providers.base import JudgeReply
+
+
+def describe_problems(exc: PydanticValidationError) -> str:
+    """What a Pydantic error found wrong and where, without the values it found.
+
+    The usual text quotes them. They could be a key that was put in the wrong variable, or a
+    judge's words about somebody's data, and error texts end up in logs.
+    """
+    problems = exc.errors(include_url=False, include_context=False, include_input=False)
+    return "; ".join(f"{'.'.join(map(str, p['loc'])) or 'reply'}: {p['msg']}" for p in problems)
 
 
 class LLMJudgeError(Exception):

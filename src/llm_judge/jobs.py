@@ -25,6 +25,7 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from .datasets import DatasetKind, DatasetSummary, Record, RunReport, summarize
+from .logging_config import log_context
 
 logger = logging.getLogger(__name__)
 
@@ -212,7 +213,8 @@ class JobManager:
             job.done = done
 
         try:
-            report = run(records, job.stop, progress)
+            with log_context(job_id=job.id):
+                report = run(records, job.stop, progress)
             job.report = report
             if record is not None:
                 job.run_id = record(report, job)

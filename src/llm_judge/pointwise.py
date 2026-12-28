@@ -23,7 +23,7 @@ from pydantic import ValidationError as PydanticValidationError
 from .calls import track_calls
 from .criteria import CriteriaInput
 from .diagnostics import injection_warnings, self_preference_warnings
-from .exceptions import ResponseParsingError
+from .exceptions import ResponseParsingError, describe_problems
 from .metrics import reference_metrics
 from .models import (
     Criterion,
@@ -145,7 +145,8 @@ def parse_pointwise_reply(raw: str) -> _RawPointwise:
         return _RawPointwise.model_validate(data)
     except PydanticValidationError as exc:
         raise ResponseParsingError(
-            f"Judge response did not match the expected schema: {exc}", raw_response=raw
+            f"Judge response did not match the expected schema: {describe_problems(exc)}",
+            raw_response=raw,
         ) from exc
 
 

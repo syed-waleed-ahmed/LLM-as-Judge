@@ -17,7 +17,6 @@ Security model:
 
 from __future__ import annotations
 
-import json
 import logging
 import time
 from collections.abc import AsyncIterator
@@ -32,6 +31,7 @@ from .. import __version__
 from ..config import Settings, get_settings
 from ..experiments import ExperimentStore
 from ..judge import Judge
+from ..logging_config import log_context, log_event
 from . import routes
 from .errors import add_error_handlers, error_response
 from .schemas import ErrorResponse
@@ -97,19 +97,17 @@ def _add_middleware(app: FastAPI, state: AppState) -> None:
         request_id = request_id_from(request.headers.get("x-request-id"))
         request.state.request_id = request_id
         started = time.perf_counter()
-        response: Response = _refuse(request, state) or await call_next(request)
+        with log_context(request_id=request_id):  # also for what the route logs
+            response: Response = _refuse(request, state) or await call_next(request)
         response.headers["X-Request-ID"] = request_id
-        access_log.info(
-            json.dumps(
-                {
-                    "event": "request",
-                    "request_id": request_id,
-                    "method": request.method,
-                    "path": request.url.path,
-                    "status": response.status_code,
-                    "duration_ms": round((time.perf_counter() - started) * 1000, 1),
-                }
-            )
+        log_event(
+            access_log,
+            "request",
+            request_id=request_id,
+            method=request.method,
+            path=request.url.path,
+            status=response.status_code,
+            duration_ms=round((time.perf_counter() - started) * 1000, 1),
         )
         return response
 

@@ -97,11 +97,15 @@ def measure_consistency(
     # Independent samples are the point here, so never reuse cached results.
     judge = judge.without_cache()
 
-    def once(_: int) -> JudgeResult | PointwiseResult | str:
+    def once(sample: int) -> JudgeResult | PointwiseResult | str:
+        judging = judge
+        if judge.settings.seed is not None:
+            # One seed for all would repeat one sample. This varies them, repeatably.
+            judging = judge.with_settings(seed=judge.settings.seed + sample)
         try:
             if pairwise:
-                return judge.evaluate(task_description, output_a or "", output_b or "", criteria)
-            return judge.evaluate_pointwise(task_description, output or "", criteria)
+                return judging.evaluate(task_description, output_a or "", output_b or "", criteria)
+            return judging.evaluate_pointwise(task_description, output or "", criteria)
         except LLMJudgeError as exc:
             return str(exc)
 

@@ -46,6 +46,9 @@ class CallLog:
     def metadata(self, settings: Settings) -> dict[str, object]:
         """The entries that these calls add to the metadata of the result."""
         entries: dict[str, object] = {"usage": usage_entry(self.usage(settings))}
+        fingerprints = sorted({reply.fingerprint for reply in self.replies if reply.fingerprint})
+        if fingerprints:
+            entries["fingerprints"] = fingerprints
         if self.fallbacks:
             entries["fallback"] = [event.as_dict() for event in self.fallbacks]
         return entries

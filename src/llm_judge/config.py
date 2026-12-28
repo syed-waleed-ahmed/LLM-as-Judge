@@ -91,6 +91,12 @@ class Settings(BaseSettings):
 
     # Generation / request behaviour.
     temperature: float = Field(default=0.0, ge=0.0, le=2.0, alias="JUDGE_TEMPERATURE")
+    # Ask the server for the same sample every time. Best effort, and mostly of use above
+    # temperature 0; the provider's model or hardware can still change under it.
+    seed: int | None = Field(default=None, alias="JUDGE_SEED")
+    # How much a reasoning model thinks before it answers, such as low, medium or high. Empty
+    # leaves it to the model. A model that has no such setting refuses the request.
+    reasoning_effort: str = Field(default="", alias="JUDGE_REASONING_EFFORT")
     # Hold replies to a JSON schema where the server supports it, else use its JSON mode.
     strict_json: bool = Field(default=True, alias="JUDGE_STRICT_JSON")
     request_timeout: float = Field(default=60.0, gt=0, alias="JUDGE_REQUEST_TIMEOUT")
@@ -168,6 +174,16 @@ class Settings(BaseSettings):
     def _check_prices(cls, value: str) -> str:
         parse_prices(value)
         return value
+
+    @field_validator("seed", mode="before")
+    @classmethod
+    def _blank_seed(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("reasoning_effort")
+    @classmethod
+    def _normalise_effort(cls, value: str) -> str:
+        return value.strip().lower()
 
     @field_validator("log_level")
     @classmethod

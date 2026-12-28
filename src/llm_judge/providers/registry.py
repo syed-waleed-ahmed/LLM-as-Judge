@@ -58,6 +58,7 @@ def _build_groq(settings: Settings) -> LLMProvider:
         temperature=settings.temperature,
         timeout=settings.request_timeout,
         strict_json=settings.strict_json,
+        reasoning_effort=settings.reasoning_effort,
     )
 
 
@@ -71,6 +72,7 @@ def _build_ollama(settings: Settings) -> LLMProvider:
         num_ctx=settings.ollama_num_ctx,
         timeout=max(settings.request_timeout, 120.0),
         strict_json=settings.strict_json,
+        reasoning_effort=settings.reasoning_effort,
     )
 
 
@@ -89,6 +91,7 @@ def _build_openai_compatible(settings: Settings) -> LLMProvider:
         timeout=settings.request_timeout,
         json_mode=settings.openai_json_mode,
         strict_json=settings.strict_json,
+        reasoning_effort=settings.reasoning_effort,
     )
 
 

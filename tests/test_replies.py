@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from types import SimpleNamespace
 
+import groq
 import httpx
 import pytest
 
@@ -13,8 +15,13 @@ from llm_judge.cache import ResultCache
 from llm_judge.calls import track_calls
 from llm_judge.config import Settings, parse_prices
 from llm_judge.datasets import DatasetRunner, summarize
-from llm_judge.exceptions import ProviderError
-from llm_judge.experiments import ExperimentStore, record_dataset_run, run_report
+from llm_judge.exceptions import LLMJudgeError, ProviderError
+from llm_judge.experiments import (
+    ExperimentStore,
+    compare_runs,
+    record_dataset_run,
+    run_report,
+)
 from llm_judge.judge import Judge
 from llm_judge.models import Usage
 from llm_judge.parsing import extract_json_object
@@ -30,6 +37,7 @@ from llm_judge.providers import (
     RequestProvider,
 )
 from llm_judge.providers.base import complete
+from llm_judge.reliability import measure_consistency
 
 from .conftest import (
     FakeProvider,
@@ -331,3 +339,119 @@ def test_a_run_adds_up_its_rows(tmp_path):
     # A row from an older version doesn't say, so the total isn't known.
     del report.outcomes[0].result.metadata["usage"]
     assert summarize(report).usage is None
+
+
+# --- repeatable judging ---------------------------------------------------------------------
+
+
+def _bodies(kind: str, **options) -> list[dict]:
+    """What ``kind`` sends for a request with a seed, then for one without."""
+    sent: list[dict] = []
+    text = {"content": '{"ok": 1}'}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"message": text, "choices": [{"message": text}]})
+
+    if kind == "groq":
+        provider = GroqProvider(api_key="k", model="m", **options)
+        provider._client = groq.Groq(
+            api_key="k", http_client=httpx.Client(transport=httpx.MockTransport(handler))
+        )
+    elif kind == "ollama":
+        provider = OllamaProvider("m", transport=httpx.MockTransport(handler), **options)
+    else:
+        provider = OpenAICompatibleProvider(
+            "http://server/v1", "m", transport=httpx.MockTransport(handler), **options
+        )
+    provider.complete_request(JudgeRequest(MESSAGES, seed=7))
+    provider.complete_request(JudgeRequest(MESSAGES))
+    return sent
+
+
+@pytest.mark.parametrize("kind", ["groq", "openai_compatible"])
+def test_seed_and_effort_are_sent_only_when_they_are_set(kind):
+    seeded, plain = _bodies(kind)
+    assert seeded["seed"] == 7 and "seed" not in plain
+    assert "reasoning_effort" not in plain
+    assert _bodies(kind, reasoning_effort="low")[1]["reasoning_effort"] == "low"
+
+
+def test_ollama_has_its_own_names_for_seed_and_effort():
+    seeded, plain = _bodies("ollama")
+    assert seeded["options"] == {"temperature": 0.0, "seed": 7}
+    assert plain["options"] == {"temperature": 0.0} and "think" not in plain
+    assert _bodies("ollama", reasoning_effort="low")[1]["think"] == "low"
+    assert _bodies("ollama", reasoning_effort="none")[1]["think"] is False
+
+
+class Seeds(Reporting):
+    """Notes the seed of every request, and reports a model build that depends on it."""
+
+    def __init__(self, reply: dict) -> None:
+        super().__init__(reply)
+        self.seeds: list[int | None] = []
+
+    def complete_request(self, request):
+        self.seeds.append(request.seed)
+        reply = super().complete_request(request)
+        return replace(reply, fingerprint=f"fp_{(request.seed or 0) % 2}")
+
+
+def test_the_consistency_check_gives_every_sample_its_own_seed():
+    # One seed for all of them would show a judge that never varies.
+    provider = Seeds(PAIRWISE)
+    judge = Judge(provider, _settings(seed=40, temperature=0.7))
+    measure_consistency(judge, "t", output_a="a", output_b="b", samples=4)
+    assert sorted(provider.seeds) == [40, 41, 42, 43]
+    assert judge.settings.seed == 40
+    judge.evaluate("t", "a", "b", "Helpfulness")
+    assert provider.seeds[-1] == 40
+    unseeded = Seeds(PAIRWISE)
+    measure_consistency(Judge(unseeded, _settings()), "t", output="o", criteria="Helpfulness")
+    assert set(unseeded.seeds) == {None}
+
+
+def test_the_models_builds_are_recorded(tmp_path):
+    judge = Judge(Seeds(PAIRWISE), _settings(seed=1, reasoning_effort=" High "))
+    assert judge.evaluate("t", "a", "b", "Helpfulness").metadata["fingerprints"] == ["fp_1"]
+    assert (
+        "fingerprints"
+        not in Judge(Reporting(PAIRWISE), _settings())
+        .evaluate("t", "a", "b", "Helpfulness")
+        .metadata
+    )
+    report = _run(judge)
+    assert summarize(report).fingerprints == {"fp_1": 3}
+    with ExperimentStore(tmp_path / "e.db") as store:
+        run = record_dataset_run(store, report, judge)
+        assert run.config["settings"]["seed"] == 1
+        assert run.config["settings"]["reasoning_effort"] == "high"
+        assert "`fp_1`: 3 row(s)" in run_report(store, run.id)
+        eager = Judge(Seeds(PAIRWISE), _settings(seed=2, reasoning_effort="low"))
+        other = record_dataset_run(store, _run(eager), eager)
+        [warning] = compare_runs(store, run.id, other.id).warnings
+    assert "reasoning effort (high vs low)" in warning  # another seed is no other setup
+
+
+def test_a_checkpoint_is_not_resumed_with_another_seed_or_effort(tmp_path):
+    def judged(resume: bool, **changes) -> int:
+        provider = Reporting(PAIRWISE)
+        DatasetRunner(
+            Judge(provider, _settings(**changes)),
+            criteria=["Helpfulness"],
+            checkpoint=tmp_path / "c.jsonl",
+            resume=resume,
+        ).run(pairwise_records(2))
+        return provider.calls
+
+    assert judged(False, seed=1) == 2
+    assert judged(True, seed=1) == 0
+    for changes in ({"seed": 2}, {}, {"seed": 1, "reasoning_effort": "low"}):
+        with pytest.raises(LLMJudgeError, match="different"):
+            judged(True, **changes)
+
+
+def test_a_blank_seed_is_no_seed():
+    assert _settings(seed="").seed is None
+    assert _settings(seed=" 7 ").seed == 7

@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
 
 from ..exceptions import ConfigurationError, ProviderError, ResponseParsingError
 from .base import (
     RETRYABLE_STATUS,
-    ChatMessage,
     JudgeReply,
+    JudgeRequest,
     ProviderHealth,
     SchemaProvider,
     UsageTracker,
@@ -54,6 +53,7 @@ class GroqProvider(SchemaProvider):
         temperature: float = 0.0,
         timeout: float = 60.0,
         strict_json: bool = True,
+        reasoning_effort: str = "",
     ) -> None:
         super().__init__(strict_json=strict_json)
         if not api_key:
@@ -71,19 +71,27 @@ class GroqProvider(SchemaProvider):
         self.model = model
         self.usage = UsageTracker()
         self._temperature = temperature
+        self._reasoning_effort = reasoning_effort
 
-    def _send(self, messages: list[ChatMessage], schema: dict[str, Any] | None) -> JudgeReply:
+    def _send(self, request: JudgeRequest) -> JudgeReply:
         """Call Groq and return its JSON reply.
 
         Raises :class:`ProviderError` with ``retryable`` set appropriately so the
         caller's retry policy can decide whether to try again.
         """
+        # Only what is set, and as plain body fields: older versions of the SDK don't know all.
+        extra: dict[str, object] = {}
+        if request.seed is not None:
+            extra["seed"] = request.seed
+        if self._reasoning_effort:
+            extra["reasoning_effort"] = self._reasoning_effort
         try:
             response = self._client.chat.completions.create(  # type: ignore[call-overload]
                 model=self.model,
-                messages=messages,
+                messages=request.messages,
                 temperature=self._temperature,
-                response_format=response_format(schema),
+                response_format=response_format(request.schema),
+                extra_body=extra or None,
             )
         except Exception as exc:  # normalised into ProviderError below
             if "json_validate_failed" in str(exc):

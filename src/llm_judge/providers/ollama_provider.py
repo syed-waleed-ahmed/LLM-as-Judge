@@ -21,8 +21,8 @@ import httpx
 from ..exceptions import ConfigurationError, ProviderError
 from .base import (
     RETRYABLE_STATUS,
-    ChatMessage,
     JudgeReply,
+    JudgeRequest,
     ProviderHealth,
     SchemaProvider,
     UsageTracker,
@@ -61,6 +61,7 @@ class OllamaProvider(SchemaProvider):
         num_ctx: int = 0,
         timeout: float = 120.0,
         strict_json: bool = True,
+        reasoning_effort: str = "",
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         super().__init__(strict_json=strict_json)
@@ -73,20 +74,26 @@ class OllamaProvider(SchemaProvider):
         self._num_ctx = num_ctx
         if num_ctx:  # else the server picks a window for this machine
             self._options["num_ctx"] = num_ctx
+        #: Ollama's own switch: a level, or False for a reply without thinking first.
+        self._think: str | bool | None = reasoning_effort or None
+        if reasoning_effort == "none":
+            self._think = False
         self._client = httpx.Client(base_url=self.base_url, timeout=timeout, transport=transport)
 
-    def _send(self, messages: list[ChatMessage], schema: dict[str, Any] | None) -> JudgeReply:
+    def _send(self, request: JudgeRequest) -> JudgeReply:
         body: dict[str, Any] = {
             "model": self.model,
-            "messages": messages,
+            "messages": request.messages,
             "stream": False,
-            "format": schema or "json",
-            "options": self._options,
+            "format": request.schema or "json",
+            "options": self._options | ({} if request.seed is None else {"seed": request.seed}),
             # Refuse a prompt that doesn't fit, and end a reply at the limit, rather than
             # dropping text to make room. Servers from before October 2025 ignore both.
             "truncate": False,
             "shift": False,
         }
+        if self._think is not None:
+            body["think"] = self._think
         try:
             response = self._client.post("/api/chat", json=body)
         except httpx.ConnectError as exc:

@@ -7,7 +7,7 @@ import logging
 import re
 import threading
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any, Protocol, TypedDict, runtime_checkable
@@ -80,11 +80,13 @@ class JudgeRequest:
     """One call to a judge model.
 
     ``schema`` is the JSON Schema of the reply. A provider passes it on if its server takes
-    one. The caller checks the reply either way.
+    one. The caller checks the reply either way. ``seed`` asks the server for the same sample
+    each time, which servers do as well as they can.
     """
 
     messages: list[ChatMessage]
     schema: dict[str, Any] | None = None
+    seed: int | None = None
 
 
 @dataclass(frozen=True)
@@ -133,21 +135,22 @@ class SchemaProvider(RequestProvider):
     def __init__(self, *, strict_json: bool) -> None:
         self._strict_json = strict_json
 
-    def _send(self, messages: list[ChatMessage], schema: dict[str, Any] | None) -> JudgeReply:
-        """Make one call, with the reply held to ``schema``, or in JSON mode without one."""
+    def _send(self, request: JudgeRequest) -> JudgeReply:
+        """Make one call, with the reply held to the schema, or in JSON mode without one."""
         raise NotImplementedError
 
     def complete_request(self, request: JudgeRequest) -> JudgeReply:
+        plain = replace(request, schema=None)
         if request.schema is None or not self._strict_json:
-            return self._send(request.messages, None)
+            return self._send(plain)
         try:
-            return self._send(request.messages, request.schema)
+            return self._send(request)
         except ProviderError as exc:
             if exc.status not in _REFUSED_STATUS:
                 raise
             refusal = exc
         try:
-            reply = self._send(request.messages, None)
+            reply = self._send(plain)
         except ResponseParsingError:  # an answer, although not a good one
             self._strict_json = False
             raise

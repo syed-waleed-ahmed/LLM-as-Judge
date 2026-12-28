@@ -60,6 +60,8 @@ def _run_section(run: RunInfo) -> list[str]:
     lines = ["## Run", ""]
     fallbacks: dict[str, int] = run.summary.get("fallback_rows") or {}
     usage = run.summary.get("usage")
+    fingerprints: dict[str, int] = run.summary.get("fingerprints") or {}
+    builds = ", ".join(f"`{build}`: {rows} row(s)" for build, rows in fingerprints.items())
     lines += _table(
         ["Field", "Value"],
         [
@@ -75,6 +77,7 @@ def _run_section(run: RunInfo) -> list[str]:
                 ("Judged by a fallback", f"{judge}: {_pct(rows, run.succeeded)} row(s)")
                 for judge, rows in fallbacks.items()
             ),
+            *([("Model builds (server fingerprints)", builds)] if builds else []),
             ("Prompt version", run.prompt_version),
             ("Duration", f"{run.duration_seconds:.1f} s"),
             *([("Judge calls", Usage.model_validate(usage).describe())] if usage else []),

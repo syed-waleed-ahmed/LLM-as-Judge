@@ -43,6 +43,12 @@ with `JUDGE_PRICES`, `cost`. It covers repair retries, both orders of a
 comparison and every match of a ranking, but not calls that failed. A cached
 result has zero calls. `DatasetSummary.usage` adds up the rows that succeeded.
 
+`result.metadata["fingerprints"]` lists the ids that the server gave for its
+model build (Groq's `system_fingerprint`), if it sends one. When a rerun with
+the same `JUDGE_SEED` gives other scores, a changed id is a likely reason.
+`measure_consistency` gives each sample its own seed, counted up from
+`JUDGE_SEED`, so its samples still vary.
+
 `Judge(..., embedder=None)`: an optional `llm_judge.providers.embeddings`
 backend (`OllamaEmbeddings`, `OpenAICompatibleEmbeddings`, or anything with
 `model` and `embed(texts)`). By default it comes from `JUDGE_EMBEDDINGS_*`. With

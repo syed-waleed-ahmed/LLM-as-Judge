@@ -110,6 +110,7 @@ _JUDGING_SETTINGS = frozenset(
         "batch_max_workers",
         "max_input_chars",
         "max_instructions_chars",
+        "seed",
     }
 )
 
@@ -534,6 +535,8 @@ class Judge:
                     s.verbosity_ratio_threshold,
                     s.max_input_chars,
                     s.max_instructions_chars,
+                    s.seed,
+                    s.reasoning_effort,
                 ],
             },
         )
@@ -623,7 +626,9 @@ class Judge:
             try:
                 # A provider may itself reject invalid JSON (e.g. Groq's JSON mode);
                 # that is handled exactly like a reply that fails our own parsing.
-                raw = self._call_with_retries(JudgeRequest(conversation, schema))
+                raw = self._call_with_retries(
+                    JudgeRequest(conversation, schema, self.settings.seed)
+                )
                 return parse(raw)
             except ResponseParsingError as exc:
                 rejected = raw if raw is not None else exc.raw_response

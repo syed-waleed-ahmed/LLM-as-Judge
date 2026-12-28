@@ -52,6 +52,8 @@ def reproducibility_config(
                 "max_retries",
                 "max_input_chars",
                 "strict_json",
+                "seed",
+                "reasoning_effort",
             }
         ),
     }

@@ -17,8 +17,8 @@ import httpx
 from ..exceptions import ConfigurationError, ProviderError
 from .base import (
     RETRYABLE_STATUS,
-    ChatMessage,
     JudgeReply,
+    JudgeRequest,
     ProviderHealth,
     SchemaProvider,
     UsageTracker,
@@ -46,6 +46,7 @@ class OpenAICompatibleProvider(SchemaProvider):
         timeout: float = 60.0,
         json_mode: bool = True,
         strict_json: bool = True,
+        reasoning_effort: str = "",
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         super().__init__(strict_json=strict_json and json_mode)
@@ -61,19 +62,24 @@ class OpenAICompatibleProvider(SchemaProvider):
         self.usage = UsageTracker()
         self._temperature = temperature
         self._json_mode = json_mode
+        self._reasoning_effort = reasoning_effort
         # httpx.Client is thread-safe, so one instance serves concurrent workers.
         self._client = httpx.Client(
             base_url=self.base_url, headers=headers, timeout=timeout, transport=transport
         )
 
-    def _send(self, messages: list[ChatMessage], schema: dict[str, Any] | None) -> JudgeReply:
+    def _send(self, request: JudgeRequest) -> JudgeReply:
         body: dict[str, Any] = {
             "model": self.model,
-            "messages": messages,
+            "messages": request.messages,
             "temperature": self._temperature,
         }
         if self._json_mode:
-            body["response_format"] = response_format(schema)
+            body["response_format"] = response_format(request.schema)
+        if request.seed is not None:
+            body["seed"] = request.seed
+        if self._reasoning_effort:
+            body["reasoning_effort"] = self._reasoning_effort
         try:
             response = self._client.post("/chat/completions", json=body)
         except httpx.TimeoutException as exc:

@@ -150,6 +150,7 @@ _COMPARED_SETTINGS = {
     "tie margin": "tie_margin",
     "input limit": "max_input_chars",
     "strict replies": "strict_json",
+    "reasoning effort": "reasoning_effort",
 }
 
 

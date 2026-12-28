@@ -29,6 +29,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   mode. A server that refuses the schema is asked in JSON mode from then on. Turn it off with
   `JUDGE_STRICT_JSON=false`.
 - `ProviderError.status`, the HTTP status of a server's error.
+- `JUDGE_SEED` and `JUDGE_REASONING_EFFORT`, sent to the providers that know them and recorded
+  with every run. Results also list the server's ids for its model build
+  (`metadata.fingerprints`), which helps to explain a rerun that differs.
 
 ### Changed
 

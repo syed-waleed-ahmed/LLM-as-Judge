@@ -53,6 +53,7 @@ def _counting(answers: list[Any]) -> Any:
 
 
 def test_a_double_click_asks_the_judge_once(monkeypatch):
+    monkeypatch.setattr(results, "_DOUBLE_CLICK_SECONDS", 60)  # however slow this computer is
     at = _page()
     at.session_state["judge"] = judge = _counting(["first", "second", "third"])
     at.run()
@@ -74,11 +75,17 @@ def test_a_page_that_starts_again_waits_for_the_answer_on_its_way(click):
     at.session_state["judge"] = judge = _counting(["asked again"])
     at.session_state["click"] = click
     answer = results._Answer("q")
+
+    class Arriving(threading.Event):
+        """The answer comes as soon as somebody waits for it."""
+
+        def wait(self, timeout: float | None = None) -> bool:
+            answer.get(lambda: "the first")
+            return super().wait(timeout)
+
+    answer.ended = Arriving()
     at.session_state["result:page"] = answer
-    timer = threading.Timer(0.3, answer.get, args=(lambda: "the first",))
-    timer.start()
     at.run()
-    timer.join()
     assert at.markdown[0].value == "Answer: the first" and not judge.calls
 
 

@@ -19,7 +19,7 @@ from .text import plain
 #: old ones are instances of classes that no longer exist, so they aren't shown again.
 _LOADED = object()
 _KEEP_EXPLORING = "Pick 'Mock' under Judge at the top of the page to keep exploring."
-#: Two clicks within this time are one double click.
+#: Nobody has read an answer this soon after it came, so a click is still the one before it.
 _DOUBLE_CLICK_SECONDS = 0.7
 
 
@@ -38,7 +38,7 @@ class _Answer:
         #: Why there is no result, and how to show that.
         self.problem: tuple[Literal["warning", "error"], str] | None = None
         self.ended = threading.Event()
-        self._asked_at = time.monotonic()
+        self._ended_at = 0.0
 
     def get(self, action: Callable[[], object]) -> None:
         """Ask. No Streamlit call may happen in here: it could end this thread's script."""
@@ -51,7 +51,11 @@ class _Answer:
         except LLMJudgeError as exc:
             self.problem = "error", f"Evaluation failed: {plain(exc)}"
         finally:
-            self.ended.set()
+            self.end()
+
+    def end(self) -> None:
+        self._ended_at = time.monotonic()
+        self.ended.set()
 
     @property
     def expected(self) -> bool:
@@ -59,7 +63,7 @@ class _Answer:
         if not self.ended.is_set():
             return True
         answered = self.result is not None or self.problem is not None
-        return answered and time.monotonic() - self._asked_at < _DOUBLE_CLICK_SECONDS
+        return answered and time.monotonic() - self._ended_at < _DOUBLE_CLICK_SECONDS
 
 
 def _answer(key: str) -> _Answer | None:
@@ -120,7 +124,7 @@ def save_result(key: str, inputs: object, result: object = None) -> Callable[[ob
     """
     answer = st.session_state[f"result:{key}"] = _Answer(inputs)
     answer.result = result
-    answer.ended.set()
+    answer.end()
 
     def replace(value: object) -> None:
         answer.result = value

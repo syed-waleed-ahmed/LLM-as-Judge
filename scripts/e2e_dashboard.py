@@ -186,10 +186,11 @@ with sync_playwright() as p:
     # --- Benchmarks (twice, for comparisons) -------------------------------------------
     nav(page, "Benchmarks")
     for _ in range(2):
-        page.get_by_role("button", name="Run benchmark").click()
+        # The Datasets page has judged this sample already, so at first its rows are offered.
+        page.get_by_role("button", name=re.compile(r"^(Run benchmark|Show the \d+ judged)")).click()
         idle(page)
+        check("benchmarks: results", text_visible(page, r"By model"))
     check("benchmarks: mock warning", text_visible(page, r"mock heuristic, not an LLM"))
-    check("benchmarks: per-model stats", text_visible(page, r"By model"))
     no_exceptions(page, "benchmarks")
     shot(page, "05_benchmarks")
 
@@ -208,6 +209,23 @@ with sync_playwright() as p:
     )
     no_exceptions(page, "experiments")
     shot(page, "06_experiments")
+
+    # --- Review ------------------------------------------------------------------------
+    nav(page, "Review")
+    check("review: verdict hidden", text_visible(page, r"Its verdict stays hidden"))
+    check("review: not shown early", page.get_by_text(re.compile(r"the judge \d")).count() == 0)
+    page.get_by_role("radio", name="7", exact=True).or_(
+        page.get_by_role("button", name="7", exact=True)
+    ).first.click()
+    idle(page)
+    page.get_by_role("button", name="Save", exact=True).click()
+    idle(page)
+    check("review: both answers", text_visible(page, r"You gave 0\.67, the judge \d"))
+    page.get_by_role("button", name="Undo my answer").click()
+    idle(page)
+    check("review: undone", text_visible(page, r"No row of the random sample has been reviewed"))
+    no_exceptions(page, "review")
+    shot(page, "06a_review")
 
     # --- RAG ---------------------------------------------------------------------------
     nav(page, "RAG evaluation")

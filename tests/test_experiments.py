@@ -19,10 +19,11 @@ from llm_judge.experiments import (
     confidence_interval,
     record_dataset_run,
     reproducibility_config,
+    run_report,
 )
 from llm_judge.judge import Judge
 from llm_judge.models import Criterion
-from llm_judge.providers import MockProvider
+from llm_judge.providers import FallbackProvider, MockProvider
 
 from .conftest import (
     FnProvider,
@@ -268,6 +269,71 @@ def test_comparability_and_task_mismatch_warnings(store):
     assert c.task_mismatches == 1 and c.matched_rows == 4
     assert any("criteria" in w for w in c.warnings)
     assert any("different tasks" in w for w in c.warnings)
+
+
+@pytest.mark.parametrize(
+    "change, label",
+    [
+        ({"temperature": 0.7}, "temperature (0.0 vs 0.7)"),
+        ({"tie_margin": 0.1}, "tie margin (0.06 vs 0.1)"),
+        ({"max_input_chars": 900}, "input limit (50000 vs 900)"),
+        ({"mitigate_position_bias": True}, "position-bias mitigation (False vs True)"),
+    ],
+)
+def test_each_judging_setting_that_differs_is_named(store, change, label):
+    records = load_sample("safety")
+    base, same = _record(store, records), _record(store, records)
+    other = _record(store, records, judge=_judge(**change))
+    assert compare_runs(store, base.id, same.id).warnings == []
+    [warning] = compare_runs(store, base.id, other.id).warnings
+    assert f"differ in {label}" in warning
+
+
+def test_a_setting_that_an_older_run_did_not_record_is_no_difference(store):
+    judge = _judge()
+    report = DatasetRunner(judge).run(load_sample("safety"))
+    new = record_dataset_run(store, report, judge)
+    config = {**new.config, "settings": {"provider": "mock"}}
+    old = store.record_run(
+        report, judge_provider="mock", judge_model=new.judge_model, config=config
+    )
+    assert not any("differ in" in w for w in compare_runs(store, old.id, new.id).warnings)
+
+
+def _with_fallback(fails):
+    """A judge whose primary fails on the tasks for which ``fails(task)`` is true."""
+
+    def primary(messages):
+        if fails(messages[-1]["content"]):
+            raise ProviderError("503 Service Unavailable", retryable=False)
+        return json.loads(MockProvider().complete_json(messages))
+
+    main = FnProvider(primary)
+    main.name, main.model = "groq", "big"
+    backup = FnProvider(lambda messages: json.loads(MockProvider().complete_json(messages)))
+    backup.name, backup.model = "ollama", "small"
+    return Judge(FallbackProvider(main, [backup]), Settings(_env_file=None, max_retries=0))
+
+
+def test_a_run_says_how_many_rows_a_fallback_judged(store):
+    """The run is stored under the configured judge, even if the fallback answered every row."""
+    records = pairwise_records(4)
+    base = _record(store, records, judge=_with_fallback(lambda _: False))
+    cand = _record(store, records, judge=_with_fallback(lambda _: True))
+    again = _record(store, records, judge=_with_fallback(lambda _: True))
+    assert base.summary["fallback_rows"] == {}
+    assert cand.summary["fallback_rows"] == {"ollama · small": 4}
+    assert (cand.judge_provider, cand.judge_model) == ("groq", "big")
+
+    [warning] = compare_runs(store, base.id, cand.id).warnings
+    assert "fallback (ollama · small) judged 0 of the 4 compared rows in the baseline" in warning
+    assert "and 4 in the candidate" in warning
+    # Both runs judged by the same fallback are as comparable as any two.
+    assert compare_runs(store, cand.id, again.id).warnings == []
+    assert "| Judged by a fallback | ollama · small: 4 (100%) row(s) |" in run_report(
+        store, cand.id
+    )
+    assert "Judged by a fallback" not in run_report(store, base.id)
 
 
 def test_pairwise_comparison_uses_the_margin_and_counts_flips(store):

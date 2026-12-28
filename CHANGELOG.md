@@ -14,8 +14,19 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Judge.with_settings(tie_margin=0.1)` gives a copy of a judge with other judging settings. The
   copy shares the provider, the cache and any rate-limit pause in force.
 
+### Changed
+
+- The dashboard draws output A on the left of the verdict line and of the margin histogram, as in
+  its forms, and names who leads (`A by 0.20`) instead of a signed number.
+
 ### Fixed
 
+- Comparing two runs now warns when they differ in temperature, tie margin or input limit, and
+  when a fallback judged rows in one of them. A run is stored under its configured judge even if
+  the fallback answered every row, so the run summary, the report, the CLI and the dashboard now
+  say how many rows a fallback judged (`fallback_rows`).
+- The Experiments page no longer shows a change of zero, or one that isn't significant, as a
+  green improvement.
 - `self_preference_risk` looks at the models that judged. When a fallback had answered, it still
   compared the candidates with the configured judge, so it could name the wrong candidate and
   miss the one at risk.

@@ -197,6 +197,47 @@ def test_ruling_line_draws_the_verdict_against_its_band():
         )
 
 
+def test_output_a_stands_on_the_left_of_every_margin():
+    """As in the forms: the verdict line used to put A on the right."""
+    pytest.importorskip("plotly")
+    from dashboard import charts
+
+    fig = charts.ruling_line(
+        0.4,
+        band=0.05,
+        extent=1.0,
+        theme=charts.LIGHT,
+        left_label="A scored 0.90",
+        right_label="B scored 0.50",
+        band_label="",
+        value_label=charts.lead(0.4),
+        interval=(0.1, 0.7),
+        marks=[("Swapped", -0.2)],
+        a_minus_b=True,
+    )
+    assert [trace.x[0] for trace in fig.data] == [-0.4, 0.2]
+    assert fig.data[1].hovertemplate.startswith("Swapped: B by 0.20")
+    interval = next(s for s in fig.layout.shapes if s.type == "line" and s.line.width == 4)
+    assert (interval.x0, interval.x1) == (-0.7, -0.1)
+    assert fig.layout.xaxis.ticktext == ("1", "0.5", "0", "0.5", "1")
+
+    histogram = charts.margin_histogram([0.42, 0.44, -0.85], theme=charts.LIGHT, x_title="")
+    assert histogram.layout.xaxis.range == (1, -1)
+    [bars] = histogram.data
+    counted = {label: n for label, n in zip(bars.customdata, bars.y, strict=True) if n}
+    assert counted == {"A ahead by 0.4 to 0.5": 2, "B ahead by 0.8 to 0.9": 1}
+
+
+@pytest.mark.parametrize(
+    "margin, text", [(0.2, "A by 0.20"), (-0.126, "B by 0.13"), (-0.001, "0.00 apart")]
+)
+def test_the_lead_is_named_not_signed(margin, text):
+    pytest.importorskip("plotly")
+    from dashboard import charts
+
+    assert charts.lead(margin) == text
+
+
 def test_nice_extent_rounds_up_to_a_round_half_width():
     pytest.importorskip("plotly")
     from dashboard import charts

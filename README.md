@@ -677,7 +677,8 @@ most of them counts as significant; a warning says when a smaller change was
 seen but can't be told from chance.
 `--fail-on-regression` makes it usable as a CI gate. The runs are flagged as
 not directly comparable when they used a different judge, prompt version,
-criteria or bias setting.
+criteria, instructions, temperature, tie margin, input limit or bias setting,
+or when a fallback judged some of the rows.
 
 These are judge-scored differences: the judge's own noise and biases are part
 of what is measured.

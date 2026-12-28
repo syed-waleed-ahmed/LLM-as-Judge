@@ -367,8 +367,8 @@ def margin_histogram(
 ) -> go.Figure:
     """Distribution of pairwise score margins (A minus B, from -1 to 1) in 0.1 bins.
 
-    The margin is a polarity, so bins are colored by side: Output B's color
-    where B scored higher, Output A's where A did, neutral around zero.
+    The margin is a polarity, so bins are colored by side: Output A's color where A scored
+    higher, on the left as everywhere else, Output B's where B did, neutral around zero.
     """
     edges = [round(-1 + 0.1 * i, 1) for i in range(21)]
     counts = [0] * 20
@@ -389,7 +389,12 @@ def margin_histogram(
             y=counts,
             width=0.092,
             marker={"color": [color(c) for c in centers]},
-            customdata=[f"{lo:+.1f} to {lo + 0.1:+.1f}" for lo in edges[:-1]],
+            customdata=[
+                f"A ahead by {lo:.1f} to {lo + 0.1:.1f}"
+                if lo >= 0
+                else f"B ahead by {abs(lo + 0.1):.1f} to {-lo:.1f}"
+                for lo in edges[:-1]
+            ],
             hovertemplate="%{customdata}: %{y} row(s)<extra></extra>",
         )
     )
@@ -415,7 +420,9 @@ def margin_histogram(
         )
         fig.update_layout(margin={"t": 28})
     step = max(1, math.ceil(max(counts, default=1) / 4))
-    fig.update_xaxes(range=[-1, 1], tickvals=[-1, -0.5, 0, 0.5, 1], tickformat="+.1f")
+    fig.update_xaxes(
+        range=[1, -1], tickvals=[1, 0.5, 0, -0.5, -1], ticktext=["1", "0.5", "0", "0.5", "1"]
+    )
     fig.update_yaxes(
         title_text="Rows", showgrid=True, dtick=step, tickformat="d", ticksuffix="", automargin=True
     )
@@ -438,6 +445,13 @@ def _signed(value: float) -> str:
     return f"{value:+.3f}".rstrip("0").rstrip(".")
 
 
+def lead(margin: float) -> str:
+    """Who leads a margin of A over B, and by how much: "A by 0.20"."""
+    if abs(margin) < 0.005:
+        return "0.00 apart"
+    return f"{'A' if margin > 0 else 'B'} by {abs(margin):.2f}"
+
+
 def ruling_line(
     value: float,
     *,
@@ -450,6 +464,7 @@ def ruling_line(
     value_label: str,
     interval: tuple[float, float] | None = None,
     marks: Sequence[tuple[str, float]] = (),
+    a_minus_b: bool = False,
 ) -> go.Figure:
     """One verdict on a number line, against the band in which no verdict is given.
 
@@ -460,9 +475,18 @@ def ruling_line(
     margin in each order when position bias is mitigated). The axis runs from
     ``-extent`` to ``+extent``; anything beyond it is drawn at the edge, and
     ``value_label`` still carries the exact value.
+
+    With ``a_minus_b``, the values are margins of output A over output B, and the line is
+    mirrored: A stands on the left, as it does everywhere else, and the ticks count the
+    distance from zero to either side.
     """
     if extent <= 0:
         raise ValueError("extent must be positive")
+    mark_labels = [f"{name}: {lead(x) if a_minus_b else f'{x:+.3f}'}" for name, x in marks]
+    if a_minus_b:
+        value = -value
+        interval = (-interval[1], -interval[0]) if interval is not None else None
+        marks = [(name, -x) for name, x in marks]
 
     def clamp(x: float) -> float:
         return max(-extent, min(extent, x))
@@ -518,7 +542,7 @@ def ruling_line(
         showlegend=False,
     )
     # Drawn over the verdict, so a mark that coincides with it still shows as a ring.
-    for name, x in marks:
+    for (_, x), mark_label in zip(marks, mark_labels, strict=True):
         fig.add_scatter(
             x=[clamp(x)],
             y=[0],
@@ -529,7 +553,7 @@ def ruling_line(
                 "color": theme.ruling,
                 "line": {"width": 2},
             },
-            hovertemplate=f"{name}: {x:+.3f}<extra></extra>",
+            hovertemplate=f"{mark_label}<extra></extra>",
             showlegend=False,
         )
     label = {"font": {"color": theme.text_secondary, "size": 13}, "showarrow": False}
@@ -561,7 +585,7 @@ def ruling_line(
     fig.update_xaxes(
         range=[-extent * 1.03, extent * 1.03],
         tickvals=ticks,
-        ticktext=[_signed(t) for t in ticks],
+        ticktext=[f"{abs(t):g}" if a_minus_b else _signed(t) for t in ticks],
         tickfont={"color": theme.text_secondary},
         showgrid=False,
         zeroline=False,

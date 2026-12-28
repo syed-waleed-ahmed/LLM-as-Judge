@@ -108,27 +108,28 @@ def render_verdict(result: JudgeResult) -> None:
             band=tie,
             extent=1.0,
             theme=chart_theme(),
-            left_label=f"B scored {b:.2f}",
-            right_label=f"A scored {a:.2f}",
+            left_label=f"A scored {a:.2f}",
+            right_label=f"B scored {b:.2f}",
             band_label=f"Tie within ±{tie:g}",
             value_label={
-                Winner.A: f"A by {margin:.2f}",
-                Winner.B: f"B by {-margin:.2f}",
+                Winner.A: charts.lead(margin),
+                Winner.B: charts.lead(margin),
                 Winner.TIE: f"{abs(margin):.2f} apart",
             }[result.overall_winner],
             marks=marks,
+            a_minus_b=True,
         ),
         key=f"verdict:{id(result)}",
         config=charts.CHART_CONFIG,
     )
     notes = [
-        f"Overall scores are weighted means on a 0-1 scale; A minus B is {margin:+.2f}, and "
-        f"a difference within {tie:g} counts as a tie."
+        f"Overall scores are weighted means on a 0-1 scale, and a difference within "
+        f"{tie:g} counts as a tie."
     ]
     if marks:
         notes.append(
             "The rings are the margin in each order: "
-            + " and ".join(f"{value:+.2f} {name[0].lower()}{name[1:]}" for name, value in marks)
+            + " and ".join(f"{charts.lead(x)} {name[0].lower()}{name[1:]}" for name, x in marks)
             + "."
         )
     if isinstance(latency, int | float):
@@ -297,3 +298,5 @@ def render_summary(summary: DatasetSummary, key: str) -> None:
     if summary.warning_counts:
         counts = ", ".join(f"{k.replace('_', ' ')} x{v}" for k, v in summary.warning_counts.items())
         st.caption(f"Reliability warnings: {counts}")
+    for judge, rows in summary.fallback_rows.items():
+        st.caption(plain(f"The fallback {judge} judged {rows} of {summary.succeeded} rows."))

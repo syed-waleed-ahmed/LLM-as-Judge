@@ -14,7 +14,7 @@ too narrow: between two equal systems it reports a difference in about 25% of
 the comparisons with 3 rows and 17% of those with 5. Assumptions: rows are
 independent, and the two runs judged the same tasks the same way. Comparability
 warnings flag violations of the second assumption (a different judge, prompt
-version or criteria).
+version, criteria or judging setting, or rows that a fallback judged).
 
 Verdict: ``regression`` / ``improvement`` when the whole interval is below /
 above zero *and* the mean change is at least ``min_effect``; otherwise
@@ -27,11 +27,13 @@ from __future__ import annotations
 
 import math
 import random
+from collections.abc import Sequence
 from statistics import NormalDist, fmean, stdev
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from ..providers.fallback import fallback_judges
 from .store import ExperimentError, ExperimentStore, RunInfo, StoredRow
 
 Verdict = Literal["regression", "improvement", "no_significant_change", "insufficient_data"]
@@ -141,6 +143,15 @@ def _criteria_means(rows: list[StoredRow], names: list[str]) -> dict[str, float]
     return out
 
 
+#: Settings that change how a judge scores, by the name a warning gives them.
+_COMPARED_SETTINGS = {
+    "position-bias mitigation": "mitigate_position_bias",
+    "temperature": "temperature",
+    "tie margin": "tie_margin",
+    "input limit": "max_input_chars",
+}
+
+
 def _comparability(baseline: RunInfo, candidate: RunInfo) -> list[str]:
     """A warning for every difference in how the two runs were judged."""
 
@@ -161,20 +172,39 @@ def _comparability(baseline: RunInfo, candidate: RunInfo) -> list[str]:
                 candidate.config.get("criteria"),
             )
         )
-    mitigation = "mitigate_position_bias"
-    pairs += [
-        ("position-bias mitigation", setting(baseline, mitigation), setting(candidate, mitigation)),
+    pairs.append(
         (
             "judge instructions",
             baseline.config.get("instructions"),
             candidate.config.get("instructions"),
-        ),
-    ]
+        )
+    )
+    for label, name in _COMPARED_SETTINGS.items():
+        before, after = setting(baseline, name), setting(candidate, name)
+        if before is not None and after is not None:  # else an older run didn't record it
+            pairs.append((label, before, after))
     return [
         f"The runs differ in {label} ({_short(a)} vs {_short(b)}); score differences "
         "may reflect the judging setup rather than the outputs."
         for label, a, b in pairs
         if a != b
+    ]
+
+
+def _fallback_warning(pairs: Sequence[tuple[StoredRow, StoredRow]]) -> list[str]:
+    """A warning when a fallback judged rows in one run and not, or not the same, in the other.
+
+    A run is stored under the judge it was configured with, whoever answered.
+    """
+    judged = [(fallback_judges(b.result), fallback_judges(c.result)) for b, c in pairs]
+    if all(before == after for before, after in judged):
+        return []
+    models = sorted({model for both in judged for used in both for model in used})
+    return [
+        f"A fallback ({', '.join(models)}) judged {sum(bool(b) for b, _ in judged)} of the "
+        f"{len(judged)} compared rows in the baseline and {sum(bool(c) for _, c in judged)} in "
+        "the candidate, wholly or partly; score differences may reflect the judge rather than "
+        "the outputs."
     ]
 
 
@@ -227,6 +257,7 @@ def compare_runs(
         candidate_failed_rows=sum(not c.ok for _, c in pairs),
         warnings=_comparability(baseline, candidate),
     )
+    comparison.warnings += _fallback_warning([(b, c) for b, c in pairs if b.ok and c.ok])
     comparison.warnings += _coverage_warnings(comparison)
     if len(deltas) < 0.5 * len(pairs):
         comparison.warnings.append(

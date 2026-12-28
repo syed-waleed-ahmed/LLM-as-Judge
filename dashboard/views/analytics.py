@@ -134,7 +134,7 @@ with dist_tab:
         figure = charts.margin_histogram(
             scores,
             theme=theme,
-            x_title="Score margin, A minus B (negative: B scored higher)",
+            x_title="Score margin (left: A scored higher, right: B did)",
             tie_margin=float(run.config.get("settings", {}).get("tie_margin", 0.05)),
         )
     else:
@@ -144,8 +144,8 @@ with dist_tab:
         st.plotly_chart(figure, key="an:hist", config=charts.CHART_CONFIG)
         c1, c2, c3, c4 = st.columns(4)
         c1.metric("Rows", len(scores))
-        c2.metric("Mean", f"{fmean(scores):+.3f}" if pairwise else f"{fmean(scores):.3f}")
-        c3.metric("Median", f"{median(scores):+.3f}" if pairwise else f"{median(scores):.3f}")
+        c2.metric("Mean", charts.lead(fmean(scores)) if pairwise else f"{fmean(scores):.3f}")
+        c3.metric("Median", charts.lead(median(scores)) if pairwise else f"{median(scores):.3f}")
         c4.metric("Spread (SD)", f"{pstdev(scores):.3f}")
     else:
         st.caption("This run has no successfully scored rows.")

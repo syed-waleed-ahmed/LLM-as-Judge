@@ -233,6 +233,8 @@ def print_run_summary(summary: DatasetSummary) -> None:
     if summary.warning_counts:
         counts = ", ".join(f"{k}={v}" for k, v in summary.warning_counts.items())
         print(f"  warnings: {counts}")
+    for judge, rows in summary.fallback_rows.items():
+        print(f"  judged by the fallback {judge}: {rows} of {summary.succeeded} row(s)")
 
 
 def print_human_agreement(report: HumanAgreementReport) -> None:

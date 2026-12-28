@@ -24,10 +24,11 @@ are not LLM judgments and must never be mixed into live results.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
+from typing import Any
 
 from ..exceptions import ConfigurationError, ProviderError
 from ..models import EvaluationWarning
@@ -78,6 +79,12 @@ def track_fallbacks() -> Iterator[FallbackLog]:
         yield events
     finally:
         _EVENTS.reset(token)
+
+
+def fallback_judges(result: Mapping[str, Any] | None) -> list[str]:
+    """The fallbacks (``"name · model"``) that answered for a stored result, one per call."""
+    events = ((result or {}).get("metadata") or {}).get("fallback") or []
+    return sorted(str(event["used"]) for event in events)
 
 
 def fallback_warnings(events: Sequence[FallbackEvent]) -> list[EvaluationWarning]:

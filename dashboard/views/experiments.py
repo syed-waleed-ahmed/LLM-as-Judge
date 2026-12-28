@@ -40,7 +40,8 @@ st.dataframe(
             "experiment": r.experiment or "-",
             "kind": r.kind,
             "status": r.status,
-            "judge": f"{r.judge_provider}/{r.judge_model}",
+            "judge": f"{r.judge_provider}/{r.judge_model}"
+            + "".join(f", fallback {judge}" for judge in r.summary.get("fallback_rows") or {}),
             "rows ok": f"{r.succeeded}/{r.total}",
             "created": r.created_at,
         }
@@ -119,7 +120,7 @@ if comparison.mean_delta is not None:
             left_label="Regression",
             right_label="Improvement",
             band_label=f"Smaller than the minimum effect, ±{min_effect:g}",
-            value_label=f"{comparison.mean_delta:+.3f}",
+            value_label=f"{comparison.mean_delta:+z.3f}",
             interval=(
                 (comparison.ci_low, comparison.ci_high)
                 if comparison.ci_low is not None and comparison.ci_high is not None
@@ -129,14 +130,12 @@ if comparison.mean_delta is not None:
         key="ex:ruling",
         config=charts.CHART_CONFIG,
     )
-    c1, c2, c3 = st.columns(3)
+    c1, c2, c3, c4 = st.columns(4)
     c1.metric("Baseline mean", f"{comparison.baseline_mean:.3f}")
-    c2.metric(
-        "Candidate mean",
-        f"{comparison.candidate_mean:.3f}",
-        delta=f"{comparison.mean_delta:+.3f}",
-    )
-    c3.metric("Matched rows", comparison.matched_rows)
+    c2.metric("Candidate mean", f"{comparison.candidate_mean:.3f}")
+    # A figure of its own, not a green or red delta: only the verdict says whether it counts.
+    c3.metric("Mean change", f"{comparison.mean_delta:+z.3f}")
+    c4.metric("Matched rows", comparison.matched_rows)
     st.caption(
         "On the line, the diamond is the mean change and the bar its 95% confidence "
         f"interval, [{comparison.ci_low:+.3f}, {comparison.ci_high:+.3f}] "

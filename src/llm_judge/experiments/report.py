@@ -57,6 +57,7 @@ def _pct(part: int | None, whole: int | None) -> str:
 def _run_section(run: RunInfo) -> list[str]:
     fingerprint = (run.dataset_fingerprint or "")[:12] or None
     lines = ["## Run", ""]
+    fallbacks: dict[str, int] = run.summary.get("fallback_rows") or {}
     lines += _table(
         ["Field", "Value"],
         [
@@ -68,6 +69,10 @@ def _run_section(run: RunInfo) -> list[str]:
             ("Dataset", run.dataset_source),
             ("Dataset fingerprint", f"`{fingerprint}`" if fingerprint else None),
             ("Judge", f"{run.judge_provider} · {run.judge_model}"),
+            *(
+                ("Judged by a fallback", f"{judge}: {_pct(rows, run.succeeded)} row(s)")
+                for judge, rows in fallbacks.items()
+            ),
             ("Prompt version", run.prompt_version),
             ("Duration", f"{run.duration_seconds:.1f} s"),
             ("Rows", f"{run.succeeded} succeeded, {run.failed} failed, {run.total} total"),

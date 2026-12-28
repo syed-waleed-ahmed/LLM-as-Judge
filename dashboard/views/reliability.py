@@ -97,10 +97,11 @@ with consistency_tab:
                     band=tie,
                     extent=1.0,
                     theme=chart_theme(),
-                    left_label="B preferred",
-                    right_label="A preferred",
+                    left_label="A preferred",
+                    right_label="B preferred",
                     band_label=f"Tie within ±{tie:g}",
-                    value_label=f"{report.mean:+.2f}",
+                    value_label=charts.lead(report.mean),
+                    a_minus_b=True,
                     interval=(
                         (report.ci_low, report.ci_high)
                         if report.ci_low is not None and report.ci_high is not None
@@ -111,7 +112,7 @@ with consistency_tab:
                 config=charts.CHART_CONFIG,
             )
             st.caption(
-                f"Score margin (A - B) over the samples: mean {report.mean:+.3f}, sd "
+                f"Score margin (A minus B) over the samples: mean {report.mean:+.3f}, sd "
                 f"{report.std:.3f}, 95% CI [{report.ci_low:+.3f}, "
                 f"{report.ci_high:+.3f}]. The diamond is the mean and the bar the interval."
             )

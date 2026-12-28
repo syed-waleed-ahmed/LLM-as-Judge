@@ -18,13 +18,14 @@ from dashboard.reviews import (
     render_review_agreement,
     texts_of,
 )
-from dashboard.runs import RUN_PAGE, rows_of, run_label
+from dashboard.runs import RUN_PAGE, find_run, rows_of, run_label
 from dashboard.session import app_settings, experiment_store
 from dashboard.text import plain
 from llm_judge import Criterion
 from llm_judge.datasets import load_dataset
 from llm_judge.exceptions import LLMJudgeError
 from llm_judge.experiments import Review, RunInfo, StoredRow, doubtful_rows, random_order
+from llm_judge.experiments.store import ReviewSource
 
 Answer = tuple[Literal["A", "B", "tie"] | None, float | None]
 QUEUES = {
@@ -98,6 +99,11 @@ def show_criteria(criteria: list[Criterion]) -> None:
             st.markdown(f"Instructions to the judge: {plain(run.config['instructions'])}")
 
 
+def answer_key(name: str, row_id: str) -> str:
+    """With the run, because every run has its own row "1". An answer must not reach another's."""
+    return f"rv:{name}:{run.id}:{row_id}"
+
+
 def verdict_buttons(row_id: str) -> Answer | None:
     choices: tuple[tuple[str, Literal["A", "B", "tie"], str], ...] = (
         ("A is better", "A", "A"),
@@ -106,7 +112,7 @@ def verdict_buttons(row_id: str) -> Answer | None:
     )
     with st.container(horizontal=True):
         for label, verdict, key in choices:
-            if st.button(label, key=f"rv:{verdict}:{row_id}", shortcut=key):
+            if st.button(label, key=answer_key(verdict, row_id), shortcut=key):
                 return verdict, None
         skip_button(row_id)
     return None
@@ -117,7 +123,7 @@ def score_buttons(row_id: str, criteria: list[Criterion]) -> Answer | None:
     scales = {(c.scale_min, c.scale_max) for c in criteria}
     low, high = scales.pop() if len(scales) == 1 else (0.0, 10.0)
     steps = high - low
-    key = f"rv:score:{row_id}"
+    key = answer_key("score", row_id)
     label = f"Your overall score, from {low:g} (worst) to {high:g} (best)"
     score: float | None
     if steps == int(steps) <= 10:
@@ -129,9 +135,10 @@ def score_buttons(row_id: str, criteria: list[Criterion]) -> Answer | None:
             label, min_value=low, max_value=high, value=None, key=key, width=320
         )
     with st.container(horizontal=True):
-        if st.button("Save", key=f"rv:save:{row_id}", type="primary", disabled=score is None) and (
-            score is not None
-        ):
+        save = st.button(
+            "Save", key=answer_key("save", row_id), type="primary", disabled=score is None
+        )
+        if save and score is not None:
             return None, (score - low) / steps
         skip_button(row_id)
     return None
@@ -140,7 +147,7 @@ def score_buttons(row_id: str, criteria: list[Criterion]) -> Answer | None:
 def skip_button(row_id: str) -> None:
     st.button(
         "Skip",
-        key=f"rv:skip:{row_id}",
+        key=answer_key("skip", row_id),
         type="tertiary",
         on_click=skip,
         args=(run.id, row_id),
@@ -167,8 +174,15 @@ def show_answer(row: StoredRow, review: Review, reasons: list[str]) -> None:
         st.caption(f"Flags on this row: {', '.join(flag_name(r) for r in reasons)}.")
     with st.container(horizontal=True):
         st.button("Next row", key="rv:next", type="primary", on_click=next_row, shortcut="N")
-        if st.button("Undo my answer", key="rv:undo", type="tertiary"):
+        if st.button(
+            "Undo my answer",
+            key="rv:undo",
+            type="tertiary",
+            help="You have seen the judge's answer by now, so a new answer from you to this row "
+            "won't count towards the agreement.",
+        ):
             store.delete_review(run.id, row.row_id, reviewer=review.reviewer)
+            state.setdefault("rv:seen", set()).add((run.id, row.row_id))
             next_row()
             st.rerun()
     if review.comment:
@@ -183,8 +197,9 @@ st.caption(
 )
 runs: dict[str, RunInfo] = {r.id: r for r in store.list_runs(limit=500) if r.succeeded}
 linked = st.query_params.get("run", "")
-if linked and linked not in runs and (found := store.get_run(linked)) and found.succeeded:
-    runs[found.id] = found
+if linked not in runs and (found := find_run(linked)) and found.succeeded:
+    linked = found.id  # a link may give only the start of the id
+    runs[linked] = found
 if not runs:
     st.info(
         "Record a run first. Its rows can then be reviewed here.", icon=":material/rate_review:"
@@ -199,8 +214,15 @@ if state.get("page_opened"):
         state.setdefault("kept_values", {})["rv:run"] = linked
     if (asked := st.query_params.get("queue")) in QUEUES:
         state.setdefault("kept_values", {})["rv:queue"] = asked
-if state.get("rv:run") not in runs:
-    state.pop("rv:run", None)
+chosen = state.get("rv:run") or state.get("kept_values", {}).get("rv:run")
+if chosen and chosen not in runs:
+    if found := find_run(chosen):  # older than the newest 500
+        runs[found.id] = found
+    else:
+        state.pop("rv:run", None)
+        state["kept_values"].pop("rv:run", None)
+        next_row()
+        st.warning("The run you were reviewing was deleted. This is another one.")
 left, right = st.columns([3, 2])
 run_id = left.selectbox(
     "Run",
@@ -240,6 +262,7 @@ mine = {review.row_id: review for review in reviews if review.reviewer == name}
 texts = texts_of(run)
 by_id = {row.row_id: row for row in rows}
 answered = state.get("rv:answered")
+asked_row = ""
 if answered in mine and answered in by_id:
     row = by_id[answered]
     shown = row.model_copy(update={"inputs": texts.get(answered)})
@@ -256,6 +279,7 @@ else:
     readable = [row for row in todo if row.row_id in texts]
     if readable:
         row = readable[0]
+        asked_row = row.row_id
         st.markdown(
             f"#### Row {sample.index(row.row_id) + 1} of the sample"
             if queue == "random"
@@ -265,7 +289,7 @@ else:
         criteria = run_criteria(run)
         show_criteria(criteria)
         comment = st.text_input(
-            "Comment (optional)", key=f"rv:comment:{run.id}:{row.row_id}", max_chars=2000
+            "Comment (optional)", key=answer_key("comment", row.row_id), max_chars=2000
         )
         answer = (
             verdict_buttons(row.row_id)
@@ -273,6 +297,8 @@ else:
             else score_buttons(row.row_id, criteria)
         )
         if answer is not None:
+            blind = (run.id, row.row_id) not in state.get("rv:seen", ())
+            picked: ReviewSource = "random" if queue == "random" else "flagged"
             store.save_review(
                 run.id,
                 row.row_id,
@@ -280,7 +306,7 @@ else:
                 score=answer[1],
                 comment=comment,
                 reviewer=name,
-                source="random" if queue == "random" else "flagged",
+                source=picked if blind else "seen",
                 reasons=reasons.get(row.row_id, []),
             )
             state["rv:answered"] = row.row_id
@@ -304,9 +330,16 @@ else:
         )
 
 st.markdown("#### Agreement so far")
-found_rows = render_review_agreement(run, rows, reviews, key="rv")
+labelled = ""
+if asked_row in {review.row_id for review in reviews}:
+    st.caption(
+        "Somebody else has answered the row above already. The agreement says something about "
+        "that answer and the judge's, so it shows once you have answered."
+    )
+else:
+    labelled = labelled_jsonl(run, render_review_agreement(run, rows, reviews, key="rv"), texts)
 with st.container(horizontal=True, vertical_alignment="center"):
-    if labelled := labelled_jsonl(run, found_rows, texts):
+    if labelled:
         st.download_button(
             "Download the sample as a labelled dataset",
             labelled,

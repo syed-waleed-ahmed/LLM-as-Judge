@@ -32,6 +32,7 @@ from llm_judge.datasets import (
     write_outcomes,
 )
 from llm_judge.datasets.records import canonical_columns
+from llm_judge.datasets.runner import clear_checkpoint
 from llm_judge.datasets.samples import get_sample
 from llm_judge.datasets.validation import ensure_single_kind
 from llm_judge.exceptions import ProviderError
@@ -745,6 +746,41 @@ def test_a_stopped_run_does_not_begin_the_rows_that_waited_for_a_worker():
     report = DatasetRunner(judge, max_workers=1, stop_event=stop).run(pairwise_records(6))
     assert judged == ["a0"]
     assert [o.id for o in report.outcomes] == ["r0"] and report.interrupted
+
+
+def test_a_run_stopped_during_its_last_row_is_complete():
+    stop = threading.Event()
+
+    def fn(messages):
+        if slots(messages)[0] == "a2":
+            stop.set()
+        return make_payload(make_entry("Helpfulness", 8, 3))
+
+    judge = Judge(provider=FnProvider(fn), settings=_settings())
+    report = DatasetRunner(judge, max_workers=1, stop_event=stop).run(pairwise_records(3))
+    assert report.complete and not report.interrupted
+
+
+def test_two_runs_never_share_a_checkpoint(tmp_path):
+    checkpoint = tmp_path / "rows.jsonl"
+    refused = []
+
+    def fn(messages):
+        if not refused:
+            with pytest.raises(DatasetError, match="Another run is judging these rows") as error:
+                DatasetRunner(judge, checkpoint=checkpoint, resume=True).run(pairwise_records(2))
+            refused.append(error)
+            with pytest.raises(DatasetError, match="Another run"):
+                clear_checkpoint(checkpoint)
+        return make_payload(make_entry("Helpfulness", 8, 3))
+
+    judge = Judge(provider=FnProvider(fn), settings=_settings())
+    first = DatasetRunner(judge, max_workers=1, checkpoint=checkpoint).run(pairwise_records(2))
+    assert first.succeeded == 2 and refused
+    again = DatasetRunner(judge, checkpoint=checkpoint, resume=True).run(pairwise_records(2))
+    assert again.resumed == 2
+    clear_checkpoint(checkpoint)
+    assert read_checkpoint(checkpoint, "pairwise") == {}
 
 
 def test_a_fingerprint_names_the_rows_and_how_they_are_judged():

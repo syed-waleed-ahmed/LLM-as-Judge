@@ -12,7 +12,12 @@ import streamlit as st
 
 from llm_judge.csv_safety import csv_text
 from llm_judge.datasets import DatasetSummary
-from llm_judge.experiments import RunInfo, StoredRow
+from llm_judge.experiments import (
+    ExperimentError,
+    RunInfo,
+    StoredRow,
+    StoreUnavailableError,
+)
 
 from .session import app_settings, experiment_store
 from .text import plain
@@ -165,6 +170,23 @@ def rows_jsonl(run: RunInfo) -> Callable[[], str]:
     )
 
 
+def find_run(run_id: str) -> RunInfo | None:
+    """The run that a link names, or None if it is gone or only the start of several ids."""
+    try:
+        return experiment_store().get_run(run_id) if run_id else None
+    except StoreUnavailableError:
+        raise
+    except ExperimentError:
+        return None
+
+
+def delete_runs(runs: Sequence[RunInfo]) -> None:
+    """Delete the runs that still exist. Somebody else may have deleted one meanwhile."""
+    for run in runs:
+        if find_run(run.id):
+            experiment_store().delete_run(run.id)
+
+
 def open_run(run_id: str) -> None:
     st.switch_page(RUN_PAGE, query_params={"id": run_id})
 
@@ -186,8 +208,7 @@ def confirm_delete(runs: Sequence[RunInfo], *, leave: bool = False) -> None:
     if keep.button("Keep", key="runs:keep", width="stretch"):
         st.rerun()
     if delete.button("Delete", key="runs:delete-now", type="primary", width="stretch"):
-        for run in runs:
-            experiment_store().delete_run(run.id)
+        delete_runs(runs)
         if leave:
             st.switch_page(EXPERIMENTS_PAGE)
         st.rerun()

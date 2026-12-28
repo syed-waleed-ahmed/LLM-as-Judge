@@ -35,7 +35,8 @@ def csv_text(rows: Sequence[Mapping[str, Any]]) -> str:
     columns = list(dict.fromkeys(column for row in rows for column in row))
     out = io.StringIO(newline="")
     writer = csv.DictWriter(out, fieldnames=columns)
-    writer.writeheader()
+    # Columns are named after criteria, and anybody can name one.
+    writer.writerow({column: safe_cell(column) for column in columns})
     writer.writerows(safe_rows(rows))
     return out.getvalue()
 

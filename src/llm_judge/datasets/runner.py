@@ -12,6 +12,8 @@ Guarantees:
   retried by default). Resume refuses to continue if a row's content changed
   since it was checkpointed, so results from two dataset versions are never
   silently mixed.
+* **One run per checkpoint.** A second run that would write to it at the same
+  time is refused, because it would judge the same rows again.
 * **Failure isolation.** A failing row is recorded with its error; it never
   aborts the run.
 * **Spent quotas stop the run.** When a call budget or the provider's daily quota
@@ -24,10 +26,12 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import threading
 import time
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
@@ -35,6 +39,7 @@ from typing import IO, TYPE_CHECKING, Any
 from ..calls import in_context
 from ..criteria import DEFAULT_REFERENCE_CRITERIA
 from ..csv_safety import write_csv
+from ..file_lock import lock_file, unlock_file
 from ..models import Criterion, JudgeResult, PointwiseResult
 from ..prompts import PROMPT_VERSION
 from ..providers.base import endpoint, judge_identity
@@ -138,6 +143,32 @@ def _drop_torn_tail(path: Path) -> None:
         fh.truncate(data.rfind(b"\n") + 1)
 
 
+@contextmanager
+def _exclusive(path: Path | None) -> Iterator[None]:
+    """Keep other runs off a checkpoint. They would judge its rows a second time."""
+    if path is None:
+        yield
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("ab") as file:
+        if not lock_file(file):
+            raise DatasetError(
+                f"Another run is judging these rows and writes to checkpoint {path}. Wait until "
+                "it has ended."
+            )
+        try:
+            yield
+        finally:
+            unlock_file(file)
+
+
+def clear_checkpoint(path: Path) -> None:
+    """Forget the rows in a checkpoint, unless a run is writing to it."""
+    if path.exists():
+        with _exclusive(path):
+            os.truncate(path, 0)
+
+
 class _CheckpointWriter:
     """Thread-safe append-only JSONL writer."""
 
@@ -172,31 +203,34 @@ class _CheckpointWriter:
 
 def read_checkpoint(path: Path, kind: DatasetKind) -> dict[str, CheckpointEntry]:
     """Load a checkpoint. Later lines for the same id win (retries append)."""
+    return parse_checkpoint(path.read_bytes(), kind, path)
+
+
+def parse_checkpoint(data: bytes, kind: DatasetKind, path: Path) -> dict[str, CheckpointEntry]:
+    """The entries in the content of a checkpoint. ``path`` is for its name in messages."""
     entries: dict[str, CheckpointEntry] = {}
     # Bytes, because a crash can cut the last line inside a character. Not splitlines() on
     # text: it also breaks at separators such as U+2028, which a judge's explanation may
     # contain and JSON does not escape.
-    lines = path.read_bytes().rstrip(b"\n").split(b"\n")
+    lines = data.rstrip(b"\n").split(b"\n")
     for number, line in enumerate(lines, start=1):
         if not line.strip():
             continue
         try:
-            data = json.loads(line)
+            row = json.loads(line)
         except (ValueError, RecursionError):  # not JSON, or not UTF-8
             if number == len(lines):  # a write cut short by a crash; that row reruns
                 logger.warning("Ignoring incomplete last line of checkpoint %s", path)
                 continue
             raise DatasetError(f"Checkpoint {path} is corrupt at line {number}.") from None
-        if data.get("kind") != kind:
-            raise DatasetError(
-                f"Checkpoint {path} is for a {data.get('kind')} dataset, not {kind}."
-            )
-        entries[str(data["id"])] = CheckpointEntry(
-            fingerprint=data["fingerprint"],
-            ok=bool(data["ok"]),
-            result=data.get("result"),
-            error=data.get("error"),
-            config=data.get("config"),
+        if row.get("kind") != kind:
+            raise DatasetError(f"Checkpoint {path} is for a {row.get('kind')} dataset, not {kind}.")
+        entries[str(row["id"])] = CheckpointEntry(
+            fingerprint=row["fingerprint"],
+            ok=bool(row["ok"]),
+            result=row.get("result"),
+            error=row.get("error"),
+            config=row.get("config"),
         )
     return entries
 
@@ -326,13 +360,8 @@ class DatasetRunner:
         self, kind: DatasetKind, configs: Collection[str]
     ) -> dict[str, CheckpointEntry]:
         """The rows of an earlier run, after checking that this run may continue it."""
-        if not self.checkpoint or not self.checkpoint.exists():
+        if not self.checkpoint:
             return {}
-        if not self.resume:
-            raise DatasetError(
-                f"Checkpoint {self.checkpoint} already exists. Resume it (--resume) "
-                "or delete it to start over."
-            )
         entries = read_checkpoint(self.checkpoint, kind)
         if any(e.config is not None and e.config not in configs for e in entries.values()):
             raise DatasetError(
@@ -376,19 +405,25 @@ class DatasetRunner:
         self._resolved = self.judge.resolve_criteria(self._criteria_for(kind))
         config = self._config_key(self._resolved)
         older = self._config_key(self._resolved, with_server=False)
-        outcomes = self._restore_outcomes(records, kind, {config, older})
-        pending = [r for r in records if r.id not in outcomes]
-
-        started = time.perf_counter()
+        if self.checkpoint and self.checkpoint.exists() and not self.resume:
+            raise DatasetError(
+                f"Checkpoint {self.checkpoint} already exists. Resume it (--resume) "
+                "or delete it to start over."
+            )
         total = len(records)
-        self._report_progress(len(outcomes), total)
-        interrupted = self._execute(pending, kind, outcomes, total, config)
+        with _exclusive(self.checkpoint):
+            outcomes = self._restore_outcomes(records, kind, {config, older})
+            pending = [r for r in records if r.id not in outcomes]
+            started = time.perf_counter()
+            self._report_progress(len(outcomes), total)
+            self._execute(pending, kind, outcomes, total, config)
 
         return RunReport(
             kind=kind,
             outcomes=[outcomes[i] for i in ids if i in outcomes],
             total=total,
-            interrupted=interrupted or len(outcomes) < total,
+            # Told to stop while its last rows were judged, a run still has them all.
+            interrupted=len(outcomes) < total,
             duration_seconds=round(time.perf_counter() - started, 3),
             checkpoint=str(self.checkpoint) if self.checkpoint else None,
             criteria=[c.name for c in self._resolved],
@@ -408,13 +443,12 @@ class DatasetRunner:
         outcomes: dict[str, RowOutcome],
         total: int,
         config: str,
-    ) -> bool:
-        """Run ``pending`` with a bounded window. Returns True if interrupted."""
+    ) -> None:
+        """Run ``pending`` with a bounded window, until it is done or told to stop."""
         writer = _CheckpointWriter(self.checkpoint, config) if self.checkpoint else None
         window = self.max_workers * 2
         queue = iter(pending)
         inflight: dict[Future[RowOutcome | None], Record] = {}
-        interrupted = False
         pool = ThreadPoolExecutor(max_workers=self.max_workers, thread_name_prefix="llm-judge-ds")
 
         def collect(done: set[Future[RowOutcome | None]]) -> None:
@@ -443,7 +477,6 @@ class DatasetRunner:
                 done, _ = wait(inflight, return_when=FIRST_COMPLETED)
                 collect(done)
         except KeyboardInterrupt:
-            interrupted = True
             self.stop_event.set()
             logger.warning("Interrupted; finishing %d in-flight row(s)...", len(inflight))
             if inflight:
@@ -453,7 +486,6 @@ class DatasetRunner:
             pool.shutdown(wait=True, cancel_futures=True)
             if writer:
                 writer.close()
-        return interrupted or self.stop_event.is_set()
 
 
 # --- result files -------------------------------------------------------------------------

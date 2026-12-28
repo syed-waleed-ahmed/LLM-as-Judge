@@ -106,7 +106,7 @@ def test_the_sample_counts_every_review_up_to_its_last_row():
         # order[2] was skipped
         _review(order[3], "A"),
         _review(order[3], "B", who="Sam"),
-        _review(order[4], "B", "flagged"),  # beyond it
+        _review(order[5], "B", "flagged"),  # beyond it, because order[4] is next
     ]
     found = with_review_labels(_run(), rows, reviews)
     assert (found.sample, found.left_out, found.reviewed) == (4, 1, 3)
@@ -153,3 +153,32 @@ def test_reviews_of_grades_correct_the_pass_rate_of_the_other_rows():
     report = measure_score_agreement(found.rows, pass_threshold=0.5)
     assert (report.items, report.unlabelled) == (60, 60)
     assert report.pass_rate.corrected_rate is not None
+
+
+def test_doubtful_rows_behind_the_last_random_pick_count_too():
+    """The random queue skips them, because they are reviewed already."""
+    rows = [_row(str(i)) for i in range(6)]
+    order = [row.row_id for row in random_order(_run(), rows)]
+    early = [_review(order[3], "B", "flagged"), _review(order[5], "B", "flagged")]
+    picked = [_review(row_id, "A") for row_id in (order[0], order[1], order[2])]
+    found = with_review_labels(_run(), rows, early + picked)
+    assert (found.sample, found.reviewed) == (4, 4)  # order[4] is next, so order[5] can wait
+    assert agreement_with_labels(found.rows).agreement.value == 0.75
+    whole = with_review_labels(_run(), rows, [*early, *picked, _review(order[4], "A")])
+    assert (whole.sample, whole.reviewed) == (6, 6)
+
+
+def test_every_row_reviewed_is_the_whole_run_however_they_were_picked():
+    rows = [_row(str(i)) for i in range(4)]
+    reviews = [_review(row.row_id, "A", "flagged") for row in rows]
+    assert with_review_labels(_run(), rows, reviews).reviewed == 4
+    assert with_review_labels(_run(), rows, reviews[1:]).reviewed == 0
+
+
+def test_an_answer_given_after_seeing_the_judges_is_left_out():
+    rows = [_row(str(i)) for i in range(3)]
+    order = [row.row_id for row in random_order(_run(), rows)]
+    reviews = [_review(order[0], "B"), _review(order[1], "A", "seen"), _review(order[2], "A")]
+    found = with_review_labels(_run(), rows, reviews)
+    assert (found.sample, found.left_out) == (3, 1)
+    assert agreement_with_labels(found.rows).agreement.value == 0.5

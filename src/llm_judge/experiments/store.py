@@ -48,8 +48,9 @@ from .backends import (
 logger = logging.getLogger(__name__)
 
 RunStatus = Literal["completed", "completed_with_errors", "interrupted"]
-#: How a reviewed row was picked: at random, because something flagged it, or by hand.
-ReviewSource = Literal["random", "flagged", "chosen"]
+#: How a reviewed row was picked: at random, because something flagged it, or by hand. ``seen`` is
+#: for a reviewer who knew the judge's answer, whatever row it was.
+ReviewSource = Literal["random", "flagged", "chosen", "seen"]
 
 
 class Experiment(BaseModel):

@@ -126,6 +126,20 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A second click on Compare, Evaluate or another button that asks the judge, while the first was
+  still being answered, asked it again: twice the calls, and the first answer was thrown away. Any
+  other click meanwhile lost the answer too. Each question is now asked once, and a page that
+  starts again waits for the answer.
+- A double click on Run benchmark or Record this run recorded the run twice.
+- When every row of a dataset or benchmark run failed, the page didn't say why. It now names the
+  reasons, also when only some rows fail.
+- The consistency check and dataset results name the judge that gave them. They stay on the page
+  when another judge is picked, and looked like that one's.
+- Two runs can't write to one checkpoint at the same time any more. They judged its rows twice.
+- A run that was cancelled while its last rows were judged is complete, not interrupted.
+- "Delete my session's runs" in the public demo left the opened dataset in memory.
+- The name of a criterion can't start a formula in the header of an exported CSV file.
+- Long names of criteria, candidates and rows no longer push the bars out of a chart.
 - `--resume` tells servers apart, so rows judged by two servers that both call their model `local`
   don't mix. Older checkpoints still resume.
 - A cell that pandas left empty (`NaN`) counts as empty in a dataset, not as the text "nan".

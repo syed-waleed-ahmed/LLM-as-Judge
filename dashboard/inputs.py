@@ -59,11 +59,18 @@ def keep_inputs(page: str) -> None:
             state[f"rows:{name.removeprefix('edited:')}"] = state[name]
 
 
+#: What a visitor keeps after deleting their data: the call budget, and choices without text.
+_NOT_DATA = ("session_budget", "judge_mode", "mitigate_bias", "open_page", "page_opened")
+
+
 def forget_inputs() -> None:
-    """Drop everything the visitor typed on the pages that aren't open."""
-    tables = [n for n in st.session_state if str(n).startswith(("edited:", "rows:"))]
-    for name in ("kept_inputs", "kept_values", *tables):
-        st.session_state.pop(name, None)
+    """Drop everything the visitor typed, opened or got, so nothing added later is missed.
+
+    The widgets of the Settings page stay, because it is open: the button for this is there.
+    """
+    for name in [str(n) for n in st.session_state]:
+        if name not in _NOT_DATA and not name.startswith("set:"):
+            st.session_state.pop(name, None)
 
 
 def fill(key: str, value: Any) -> None:
@@ -193,7 +200,7 @@ def _criterion_details(key: str, base: Criterion) -> Criterion | None:
     st.markdown(f"**{plain(base.name)}**")
     text, low, high, weight = st.columns([6, 1, 1, 1], vertical_alignment="bottom")
     description = text.text_area(
-        f"What {base.name} means",
+        f"What {plain(base.name)} means",
         key=keys["description"],
         height=80,
         max_chars=1000,
@@ -204,7 +211,7 @@ def _criterion_details(key: str, base: Criterion) -> Criterion | None:
     highest = high.number_input("Highest", 1, 100, step=1, key=keys["high"])
     share = weight.number_input("Weight", 0.1, 100.0, step=0.5, format="%g", key=keys["weight"])
     meanings = st.text_area(
-        f"What the scores of {base.name} mean (optional)",
+        f"What the scores of {plain(base.name)} mean (optional)",
         key=keys["levels"],
         height=110,
         max_chars=2000,

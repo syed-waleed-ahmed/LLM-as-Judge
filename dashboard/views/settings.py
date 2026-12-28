@@ -7,7 +7,7 @@ import streamlit as st
 from dashboard.background import forget_runs
 from dashboard.inputs import forget_inputs
 from dashboard.judge_bar import judge_bar
-from dashboard.results import forget_results
+from dashboard.profiles import leave_profile
 from dashboard.session import (
     SESSION_SETTINGS,
     UNRECORDED_NOTE,
@@ -19,7 +19,6 @@ from dashboard.session import (
     with_demo_caps,
 )
 from llm_judge.cache import shared_cache
-from llm_judge.experiments import ExperimentStore
 from llm_judge.providers import configuration_status, provider_info, provider_names
 from llm_judge.providers.registry import build_provider, fallback_names
 
@@ -187,10 +186,8 @@ if settings.demo_mode:
 
     def forget_session() -> None:
         """Runs before the page is drawn again, so the counts above are already right."""
-        st.session_state.demo_store = ExperimentStore(":memory:")
-        st.session_state.evaluations = 0
+        leave_profile()
         forget_runs()
-        forget_results()
         forget_inputs()
 
     if st.button(

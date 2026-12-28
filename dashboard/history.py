@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import textwrap
+import threading
 from typing import Any
 
 import streamlit as st
@@ -18,6 +19,7 @@ from .runs import PLAYGROUND, RUN_PAGE
 from .session import experiment_store, stored_texts_note
 
 _NAME_CHARS = 60
+_saving = threading.Lock()
 
 
 def save_to_history(
@@ -34,6 +36,11 @@ def save_to_history(
     """
 
     def save() -> None:
+        with _saving:
+            if not saved.get("info"):  # else the second click of a double click
+                store_run()
+
+    def store_run() -> None:
         outcome = RowOutcome(
             id=record.id, kind=kind_of(record), ok=True, record=record, result=saved["result"]
         )

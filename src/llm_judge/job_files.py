@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import logging
 import os
-import sqlite3
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -24,6 +23,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from .datasets.runner import EvaluationResult, read_checkpoint
 from .exceptions import ConfigurationError
+from .file_lock import lock_file, unlock_file
 from .jobs import Job, JobInfo
 
 logger = logging.getLogger(__name__)
@@ -65,22 +65,19 @@ class JobFolder:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
         self.path.mkdir(parents=True, exist_ok=True, mode=0o700)
-        # A lock that the system releases even if the process is killed, on every platform.
-        self._lock = sqlite3.connect(
-            self.path / "in-use.lock", isolation_level=None, timeout=0, check_same_thread=False
-        )
-        try:
-            self._lock.execute("BEGIN EXCLUSIVE")
-        except sqlite3.OperationalError as exc:
+        self._lock = (self.path / "in-use.lock").open("ab")
+        if not lock_file(self._lock):
             self._lock.close()
             raise ConfigurationError(
                 f"Another server keeps its jobs in {self.path}. Give each its own "
                 "JUDGE_API_JOBS_DIR."
-            ) from exc
+            )
 
     def close(self) -> None:
         """Let another server use the folder."""
-        self._lock.close()
+        if not self._lock.closed:
+            unlock_file(self._lock)
+            self._lock.close()
 
     def checkpoint(self, job_id: str) -> Path:
         """Where the run of a job keeps the rows it has judged."""

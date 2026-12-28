@@ -15,7 +15,7 @@ from dashboard.inputs import (
 )
 from dashboard.judge_bar import judge_bar, run_button
 from dashboard.render import render_pairwise, render_pointwise, render_ranking
-from dashboard.results import forget_results, run_safely, save_result, saved_result
+from dashboard.results import ask, forget_results, saved_result
 from dashboard.session import app_settings, current_judge, session_settings, with_demo_caps
 from dashboard.text import plain
 from llm_judge.datasets import load_sample
@@ -100,16 +100,18 @@ with pairwise_tab:
         *(criteria, guidance, session_settings().tie_margin),
     )
     if run_button("Compare", key="pw:run", pairs=True):
-        forget_results("pw")
         if not (task.strip() and output_a.strip() and output_b.strip()):
             st.error("Fill in the task and both outputs.")
         elif not criteria:
             st.error("Choose at least one criterion.")
         else:
             judge = current_judge()
-            with st.spinner("Judging..."):
-                result = run_safely(
-                    lambda: judge.evaluate(
+            ask(
+                "pw",
+                inputs,
+                lambda: {
+                    "judge": judge,
+                    "result": judge.evaluate(
                         task,
                         output_a,
                         output_b,
@@ -117,10 +119,9 @@ with pairwise_tab:
                         candidate_a_model=model_a,
                         candidate_b_model=model_b,
                         instructions=guidance,
-                    )
-                )
-            if result:
-                save_result("pw", inputs, {"result": result, "judge": judge})
+                    ),
+                },
+            )
     if saved := saved_result("pw", inputs):
         render_pairwise(saved["result"], criteria, key="pw")
         record = PairwiseRecord(
@@ -141,21 +142,22 @@ with pointwise_tab:
     guidance = instructions_input("pt")
     inputs = (task, output, model, criteria, guidance)
     if run_button("Grade", key="pt:run"):
-        forget_results("pt")
         if not (task.strip() and output.strip()):
             st.error("Fill in the task and the output.")
         elif not criteria:
             st.error("Choose at least one criterion.")
         else:
             judge = current_judge()
-            with st.spinner("Judging..."):
-                graded = run_safely(
-                    lambda: judge.evaluate_pointwise(
+            ask(
+                "pt",
+                inputs,
+                lambda: {
+                    "judge": judge,
+                    "result": judge.evaluate_pointwise(
                         task, output, criteria, candidate_model=model, instructions=guidance
-                    )
-                )
-            if graded:
-                save_result("pt", inputs, {"result": graded, "judge": judge})
+                    ),
+                },
+            )
     if saved := saved_result("pt", inputs):
         render_pointwise(saved["result"], key="pt", criteria=criteria)
         record = PointwiseRecord(id="1", task_description=task, output=output, model=model)
@@ -180,26 +182,27 @@ with reference_tab:
     guidance = instructions_input("ref")
     inputs = (task, output, reference, model, criteria, guidance)
     if run_button("Check", key="ref:run"):
-        forget_results("ref")
         if not (task.strip() and output.strip() and reference.strip()):
             st.error("Fill in the task, the output and the reference answer.")
         elif not criteria:
             st.error("Choose at least one criterion.")
         else:
             judge = current_judge()
-            with st.spinner("Judging..."):
-                graded = run_safely(
-                    lambda: judge.evaluate_reference(
+            ask(
+                "ref",
+                inputs,
+                lambda: {
+                    "judge": judge,
+                    "result": judge.evaluate_reference(
                         task,
                         output,
                         reference,
                         criteria,
                         candidate_model=model,
                         instructions=guidance,
-                    )
-                )
-            if graded:
-                save_result("ref", inputs, {"result": graded, "judge": judge})
+                    ),
+                },
+            )
     if saved := saved_result("ref", inputs):
         render_pointwise(saved["result"], key="ref", criteria=criteria)
         record = ReferenceRecord(
@@ -251,8 +254,8 @@ with rank_tab:
     count = len(candidates)
     calls = count * (count - 1) // 2 if every_pair else count
     if run_button("Rank", key="rk:run", calls=calls, pairs=every_pair):
-        forget_results("rk")
         if repeated:
+            forget_results("rk")
             names = ", ".join(f"'{plain(name)}'" for name in repeated)
             st.error(
                 f"Give each candidate its own id: {names} is used more than once. A row "
@@ -263,17 +266,18 @@ with rank_tab:
         elif not criteria:
             st.error("Choose at least one criterion.")
         else:
-            with st.spinner("Judging..."):
-                ranking = run_safely(
-                    lambda: current_judge().rank(
-                        task,
-                        candidates,
-                        criteria,
-                        strategy="round_robin" if every_pair else "pointwise",
-                        candidate_models=models,
-                        instructions=guidance,
-                    )
-                )
-            save_result("rk", inputs, ranking)
+            judge = current_judge()
+            ask(
+                "rk",
+                inputs,
+                lambda: judge.rank(
+                    task,
+                    candidates,
+                    criteria,
+                    strategy="round_robin" if every_pair else "pointwise",
+                    candidate_models=models,
+                    instructions=guidance,
+                ),
+            )
     if ranking := saved_result("rk", inputs):
         render_ranking(ranking, key="rk")

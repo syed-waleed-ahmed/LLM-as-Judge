@@ -10,7 +10,7 @@ from pydantic import ValidationError as PydanticValidationError
 from dashboard.inputs import kept
 from dashboard.judge_bar import judge_bar, run_button
 from dashboard.render import render_pointwise
-from dashboard.results import forget_results, run_safely, save_result, saved_result
+from dashboard.results import ask, saved_result
 from dashboard.session import current_judge
 from dashboard.text import plain
 from llm_judge.agents import AgentTrace
@@ -66,7 +66,6 @@ else:
     text = st.text_area("Trace", height=360, key=kept("ag:trace:example", default))
 
 if run_button("Evaluate", key="ag:run"):
-    forget_results("ag")
     try:
         trace = AgentTrace.model_validate_json(text)
     except PydanticValidationError as exc:
@@ -77,9 +76,8 @@ if run_button("Evaluate", key="ag:run"):
             f"{plain(problem.get('msg'))}"
         )
     else:
-        with st.spinner("Checking and judging..."):
-            result = run_safely(lambda: current_judge().evaluate_agent(trace))
-        save_result("ag", text, result)
+        judge = current_judge()
+        ask("ag", text, lambda: judge.evaluate_agent(trace))
 
 if result := saved_result("ag", text):
     m = result.metrics

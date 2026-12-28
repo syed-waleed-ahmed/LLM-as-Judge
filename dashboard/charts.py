@@ -79,6 +79,8 @@ DARK = Theme(
 )
 
 _ROW_PX = 34  # with bargap 0.35 this keeps single bars near 22px thick
+#: Longer names of criteria, candidates and rows are cut at the axis.
+_LABEL_CHARS = 32
 # The dashboard serves Public Sans itself (see .streamlit/config.toml), so charts
 # use the same face as the text around them.
 _FONT = "Public Sans, system-ui, sans-serif"
@@ -111,7 +113,7 @@ def _layout(
         # Reserve room for the longest category label: Plotly's automargin underestimates
         # some fonts and clips the first characters otherwise.
         margin={
-            "l": 16 + 8 * max((len(str(x)) for x in labels), default=0),
+            "l": 16 + 8 * max((len(_short(x)) for x in labels), default=0),
             "r": 48,
             "t": 36 if legend else 8,
             "b": 40,
@@ -145,9 +147,19 @@ def _layout(
     fig.update_yaxes(**{**axis, "showgrid": False}, automargin=False, ticksuffix="  ")
 
 
-def _categorical_y(fig: go.Figure) -> None:
+def _short(label: object) -> str:
+    """A label that leaves room for the bars. The full one shows on hovering over its bar."""
+    text = str(label)
+    return text if len(text) <= _LABEL_CHARS else f"{text[: _LABEL_CHARS - 1].rstrip()}…"
+
+
+def _categorical_y(fig: go.Figure, labels: Sequence[str]) -> None:
     """Keep category order even for ids like "1", "2" (Plotly would make them numbers)."""
     fig.update_yaxes(type="category")
+    if any(_short(label) != label for label in labels):
+        fig.update_yaxes(
+            tickmode="array", tickvals=list(labels), ticktext=[_short(label) for label in labels]
+        )
 
 
 def criterion_comparison(
@@ -191,7 +203,7 @@ def criterion_comparison(
         legend=True,
         labels=names,
     )
-    _categorical_y(fig)
+    _categorical_y(fig, names)
     fig.update_layout(legend_traceorder="reversed")
     low, high = scale if scale is not None else (0.0, 1.0)
     fig.update_xaxes(range=[low, high + (high - low) * 0.08])
@@ -237,7 +249,7 @@ def ranked_bars(
         legend=False,
         labels=names,
     )
-    _categorical_y(fig)
+    _categorical_y(fig, names)
     low, high = value_range
     fig.update_xaxes(range=[low, high + (high - low) * 0.1])
     return fig
@@ -288,7 +300,7 @@ def delta_bars(
         legend=True,
         labels=[p[0] for p in pairs],
     )
-    _categorical_y(fig)
+    _categorical_y(fig, [p[0] for p in pairs])
     fig.update_yaxes(categoryorder="array", categoryarray=[p[0] for p in pairs])
     fig.add_vline(x=0, line_width=1, line_color=theme.text_secondary)
     return fig

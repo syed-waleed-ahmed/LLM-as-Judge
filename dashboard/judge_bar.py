@@ -28,10 +28,10 @@ def judge_bar(*, orders: bool = True, temperature: bool = True, panel: bool = Tr
     two outputs, ``temperature`` on one with a temperature of its own, and ``panel`` on one that
     asks only the first member of a panel.
     """
+    profiles = usable_profiles()  # first: it leaves a profile that was deleted
     settings = session_settings()
     live = judge_mode() == "live"
     members = panel_labels(settings) if live else []
-    profiles = usable_profiles()
     active = active_profile(profiles)
     setup = current_setup()
     judge = f"{setup.provider}/{setup.model}" if setup.model else setup.provider

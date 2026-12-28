@@ -7,11 +7,10 @@ import streamlit as st
 from dashboard.background import dataset_run, record_controls
 from dashboard.inputs import kept
 from dashboard.judge_bar import judge_bar
-from dashboard.render import render_summary
+from dashboard.render import render_judge_badge, render_summary
 from dashboard.runs import BENCHMARKS
 from dashboard.session import judge_mode, row_limit, session_settings
 from llm_judge.datasets import SAMPLE_DATASETS, load_sample, summarize
-from llm_judge.providers.base import provider_name
 
 st.title("Benchmarks")
 st.caption(
@@ -44,11 +43,6 @@ run = dataset_run(
     experiment=BENCHMARKS,
 )
 if run is not None and run.report is not None and run.report.succeeded:
-    if provider_name(run.judge.provider) == "mock":
-        st.warning(
-            "These scores come from the mock heuristic, not an LLM. Pick a live judge at "
-            "the top of the page for real judgments.",
-            icon=":material/science:",
-        )
+    render_judge_badge(run.judged_by)
     render_summary(summarize(run.report), key="bm")
     record_controls("bm", run, BENCHMARKS)

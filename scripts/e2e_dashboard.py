@@ -190,7 +190,7 @@ with sync_playwright() as p:
         page.get_by_role("button", name=re.compile(r"^(Run benchmark|Show the \d+ judged)")).click()
         idle(page)
         check("benchmarks: results", text_visible(page, r"By model"))
-    check("benchmarks: mock warning", text_visible(page, r"mock heuristic, not an LLM"))
+    check("benchmarks: mock badge", text_visible(page, r"Mock judge \(not an LLM\)"))
     no_exceptions(page, "benchmarks")
     shot(page, "05_benchmarks")
 

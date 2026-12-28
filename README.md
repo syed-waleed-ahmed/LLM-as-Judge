@@ -758,7 +758,8 @@ Batch runs are built for large, flaky workloads:
   fully successful run and kept otherwise.
 - **Resume.** `--resume` skips rows that already succeeded and retries the
   failed ones. It refuses to continue if a row changed since it was
-  checkpointed, so results from two dataset versions are never mixed.
+  checkpointed, so results from two dataset versions are never mixed. It also
+  refuses a checkpoint that another run is writing to.
 - **Bounded resources.** At most `2 x workers` requests are in flight, and
   files over `JUDGE_MAX_DATASET_BYTES` or `JUDGE_MAX_DATASET_ROWS` are rejected
   before parsing.

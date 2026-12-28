@@ -7,7 +7,7 @@ import streamlit as st
 from dashboard import charts
 from dashboard.inspector import render_row_change
 from dashboard.layout import chart_theme, end_page
-from dashboard.runs import rows_of, run_label
+from dashboard.runs import find_run, rows_of, run_label
 from dashboard.session import experiment_store
 from dashboard.tables import KEYBOARD_HINT, chosen_rows, selectable_table
 from dashboard.text import plain
@@ -22,9 +22,10 @@ st.caption(
 
 runs = {r.id: r for r in store.list_runs(limit=500)}
 for name in ("baseline", "candidate"):  # a linked run can be older than the newest 500
-    linked = st.query_params.get(name)
-    if linked and linked not in runs and (found := store.get_run(linked)):
+    linked = st.query_params.get(name, "")
+    if linked not in runs and (found := find_run(linked)):
         runs[found.id] = found
+        st.query_params[name] = found.id  # a link may give only the start of the id
 kinds = [r.kind for r in runs.values()]
 if not any(kinds.count(kind) > 1 for kind in set(kinds)):
     st.info(

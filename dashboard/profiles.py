@@ -20,9 +20,11 @@ from .session import (
     app_settings,
     experiment_store,
     judge_mode,
+    live_status,
     mitigates_bias,
     session_settings,
 )
+from .text import plain
 
 
 class Profile(BaseModel):
@@ -73,11 +75,24 @@ def usable_profiles() -> dict[str, Profile]:
         providers = selectable_providers()
         try:
             stored = load_profiles()
-        except StoreUnavailableError:
-            stored = {}
+        except StoreUnavailableError:  # what was read before is better than nothing
+            stored = state.get("usable_profiles", {})
+        else:
+            _leave_if_gone(stored)
         state["usable_profiles"] = {n: p for n, p in stored.items() if p.provider in providers}
     profiles: dict[str, Profile] = state["usable_profiles"]
     return profiles
+
+
+def _leave_if_gone(stored: Mapping[str, Profile]) -> None:
+    """Somebody else may have deleted the profile in use. Its choices must not stay unnoticed."""
+    name = st.session_state.get("profile")
+    if name and name not in stored:
+        leave_profile()
+        st.toast(
+            f"The profile '{plain(name)}' was deleted. The server's own judge is back.",
+            icon=":material/gavel:",
+        )
 
 
 def save_profile(name: str, profile: Profile, *, replaces: str = "") -> None:
@@ -122,6 +137,7 @@ def current_setup() -> Profile:
 def use_profile(name: str, profile: Profile) -> None:
     """Judge with a profile from now on, in this session."""
     state = st.session_state
+    leave_profile()  # else the judge of the last profile stays behind one that names the mock
     state["profile"] = name
     if profile.provider == "mock":
         state["judge_mode"] = "mock"
@@ -141,6 +157,8 @@ def use_profile(name: str, profile: Profile) -> None:
 
 def leave_profile() -> None:
     """Judge as the server is configured again. What the forms hold stays."""
+    # Without a choice, keep_judge_choices() takes the live judge if there is one.
+    st.session_state["judge_mode"] = "live" if live_status(app_settings())[0] else "mock"
     for name in (
         *("profile", "judge:provider", "judge:model", "set:temperature", "set:tie_margin"),
         *("mitigate_bias", "form_criteria", "form_instructions"),

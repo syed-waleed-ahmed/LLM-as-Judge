@@ -396,6 +396,45 @@ def test_leaving_a_profile_restores_the_servers_judge(live):
     assert live.built[-1].model == "openai/gpt-oss-120b"
 
 
+def test_leaving_a_mock_profile_brings_back_the_live_judge(live):
+    at = _save_profile(live(), "Offline", provider="mock")
+    at.button(key="prof:new").click().run()
+    _save_profile(at, "Local", provider="ollama")
+    _open(at, "playground")
+    at.selectbox(key="bar:profile").set_value("Offline").run()
+    assert at.session_state["judge_mode"] == "mock"
+    at.selectbox(key="bar:profile").set_value(None).run()
+    assert at.session_state["judge_mode"] == "live"
+    # A profile that names the mock leaves nothing of the one before it either.
+    at.selectbox(key="bar:profile").set_value("Local").run()
+    at.selectbox(key="bar:profile").set_value("Offline").run()
+    at.radio(key="judge_mode").set_value("live").run()
+    _fill_comparison(at)
+    at.button(key="pw:run").click().run()
+    assert live.built[-2].provider == "groq"
+
+
+def test_a_profile_that_somebody_deleted_is_left(live, tmp_path):
+    at = _save_profile(live(), "Shared", provider="ollama")
+    at.button(key="prof:use").click().run()
+    _open(at, "playground")
+    assert "Profile 'Shared'" in _captions(at)
+    with _store(tmp_path) as store:
+        store.delete_profile("Shared")
+    _open(at, "datasets")
+    assert not at.exception
+    assert any("'Shared' was deleted" in toast.value for toast in at.toast)
+    assert "judge:provider" not in at.session_state and at.session_state["judge_mode"] == "live"
+
+
+def test_a_criterion_name_is_text_and_not_markdown(live):
+    """In a shared database, somebody else's profile puts its criteria on this page."""
+    at = _save_profile(live(), "Odd", criteria=["![x](http://example.test/a.png)"])
+    labels = [box.label for box in at.text_area]
+    assert any("example.test" in label for label in labels)
+    assert not any("![x](http" in label for label in labels)
+
+
 def test_a_profile_can_use_the_judge_that_others_fall_back_to(live):
     """The registry refuses a judge that is its own fallback, so every evaluation failed."""
     at = _save_profile(live(JUDGE_FALLBACK_PROVIDERS="ollama"), "Local", provider="ollama")

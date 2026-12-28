@@ -7,7 +7,7 @@ import streamlit as st
 from dashboard.inputs import kept, rows_editor
 from dashboard.judge_bar import judge_bar, run_button
 from dashboard.render import render_judge_badge, render_warnings
-from dashboard.results import forget_results, run_safely, save_result, saved_result
+from dashboard.results import ask, saved_result
 from dashboard.session import app_settings, current_judge
 from dashboard.text import plain
 from llm_judge.rag import MAX_CONTEXTS
@@ -58,17 +58,17 @@ contexts = [str(row.get("passage") or "").strip() for row in table]
 contexts = [c for c in contexts if c]
 inputs = (question, contexts, answer, reference)
 if run_button("Evaluate", key="rag:run", panel=False):
-    forget_results("rag")
     if not question.strip() or not answer.strip() or not contexts:
         st.error("Give a question, at least one context and an answer.")
     else:
-        with st.spinner("Judging..."):
-            result = run_safely(
-                lambda: current_judge().evaluate_rag(
-                    question, contexts, answer, reference=reference.strip() or None
-                )
-            )
-        save_result("rag", inputs, result)
+        judge = current_judge()
+        ask(
+            "rag",
+            inputs,
+            lambda: judge.evaluate_rag(
+                question, contexts, answer, reference=reference.strip() or None
+            ),
+        )
 
 if result := saved_result("rag", inputs):
     render_judge_badge(result.metadata)

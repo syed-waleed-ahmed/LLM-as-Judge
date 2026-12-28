@@ -76,7 +76,7 @@ def test_the_verdict_stays_hidden_until_the_person_has_answered(start, store):
     assert SECRET not in before and "judge said" not in before
 
     at.text_input(key=f"rv:comment:{run.id}:{first}").set_value("Clearer *steps*")
-    at.button(key=f"rv:B:{first}").click().run()
+    at.button(key=f"rv:B:{run.id}:{first}").click().run()
     assert not at.exception, at.exception
     after = _page_text(at)
     assert "You and the judge differ" in after and "The judge said: A is better." in after
@@ -94,23 +94,27 @@ def test_an_answer_can_be_undone(start, store):
     run = _record(store, _pairs(3), _verdict())
     first = random_order(run, store.get_rows(run.id))[0].row_id
     at = start()
-    at.button(key=f"rv:A:{first}").click().run()
+    at.button(key=f"rv:A:{run.id}:{first}").click().run()
     assert "You agree with the judge" in _page_text(at)
     at.button(key="rv:undo").click().run()
     assert store.list_reviews(run.id) == []
-    assert at.button(key=f"rv:A:{first}")
+    # The judge's answer is known by now, so another one from this person measures nothing.
+    at.button(key=f"rv:A:{run.id}:{first}").click().run()
+    [review] = store.list_reviews(run.id)
+    assert (review.row_id, review.source) == (first, "seen")
+    assert not at.metric
 
 
 def test_a_skipped_row_is_left_out_and_can_come_back(start, store):
     run = _record(store, _pairs(4), _verdict())
     first, second = (row.row_id for row in random_order(run, store.get_rows(run.id))[:2])
     at = start()
-    at.button(key=f"rv:skip:{first}").click().run()
-    at.button(key=f"rv:A:{second}").click().run()
+    at.button(key=f"rv:skip:{run.id}:{first}").click().run()
+    at.button(key=f"rv:A:{run.id}:{second}").click().run()
     assert any("1 row(s) of the sample were skipped" in c.value for c in at.caption)
     at.button(key="rv:next").click().run()
     at.button(key="rv:again").click().run()
-    assert at.button(key=f"rv:A:{first}")
+    assert at.button(key=f"rv:A:{run.id}:{first}")
 
 
 def test_doubtful_rows_are_reviewed_apart_from_the_sample(start, store):
@@ -121,8 +125,9 @@ def test_doubtful_rows_are_reviewed_apart_from_the_sample(start, store):
     at.query_params["queue"] = "doubtful"
     _open(_open(at, "about"), "review")
     assert at.session_state["rv:queue"] == "doubtful"
-    row_id = next(b.key for b in at.button if b.key.startswith("rv:A:")).removeprefix("rv:A:")
-    at.button(key=f"rv:A:{row_id}").click().run()
+    prefix = f"rv:A:{run.id}:"
+    row_id = next(b.key for b in at.button if b.key.startswith(prefix)).removeprefix(prefix)
+    at.button(key=f"rv:A:{run.id}:{row_id}").click().run()
     [review] = store.list_reviews(run.id)
     assert (review.source, review.reasons) == (
         "flagged",
@@ -136,9 +141,12 @@ def test_each_person_reviews_the_same_sample(start, store):
     run = _record(store, _pairs(3), _verdict())
     first = random_order(run, store.get_rows(run.id))[0].row_id
     at = start()
-    at.button(key=f"rv:A:{first}").click().run()
+    at.button(key=f"rv:A:{run.id}:{first}").click().run()
+    assert at.metric
     at.text_input(key="rv:name").set_value(" Sam ").run()
-    at.button(key=f"rv:B:{first}").click().run()
+    assert not at.metric  # the agreement would give away what the judge and the first one said
+    assert any("shows once you have answered" in c.value for c in at.caption)
+    at.button(key=f"rv:B:{run.id}:{first}").click().run()
     assert {(r.reviewer, r.verdict) for r in store.list_reviews(run.id)} == {
         ("", "A"),
         ("Sam", "B"),
@@ -151,9 +159,9 @@ def test_a_grade_is_given_on_the_scale_of_the_criteria(start, store):
     run = _record(store, records, make_pointwise_payload(("Clarity", 10), feedback=SECRET))
     first = random_order(run, store.get_rows(run.id))[0].row_id
     at = start()
-    assert at.button(key=f"rv:save:{first}").disabled
-    at.segmented_control(key=f"rv:score:{first}").set_value(4.0).run()
-    at.button(key=f"rv:save:{first}").click().run()
+    assert at.button(key=f"rv:save:{run.id}:{first}").disabled
+    at.segmented_control(key=f"rv:score:{run.id}:{first}").set_value(4.0).run()
+    at.button(key=f"rv:save:{run.id}:{first}").click().run()
     assert not at.exception, at.exception
     assert store.list_reviews(run.id)[0].score == pytest.approx(3 / 9)
     assert "You gave 0.33, the judge 1.00" in _page_text(at)
@@ -186,7 +194,7 @@ def test_a_run_without_texts_asks_for_its_dataset(start, store):
         upload = (f"pairs-{readable}.jsonl", content, "application/jsonl")
         at.file_uploader(key="rv:upload").set_value(upload).run()
         assert not at.exception, at.exception
-        assert bool([b for b in at.button if b.key == f"rv:A:{first}"]) is readable
+        assert bool([b for b in at.button if b.key == f"rv:A:{run.id}:{first}"]) is readable
         assert any("doesn't hold the texts" in w.value for w in at.warning) is not readable
 
 
@@ -218,3 +226,36 @@ def test_the_sample_can_be_downloaded_as_a_labelled_dataset(store, monkeypatch):
     records, report = load_rows([json.loads(line) for line in text.splitlines()])
     assert report.ok
     assert [(r.id, r.human_winner) for r in records] == [(first, "tie")]
+
+
+@pytest.mark.parametrize("graded", [False, True])
+def test_an_answer_never_reaches_the_row_of_another_run(start, store, graded):
+    """Every run saved from the Playground has one row, and its id is always "1"."""
+    if graded:
+        rows: list[Any] = [PointwiseRecord(id="1", task_description="t", output="o")]
+        payload = make_pointwise_payload(("Clarity", 8))
+    else:
+        rows, payload = [_pairs(1)[0].model_copy(update={"id": "1"})], _verdict()
+    other, shown = (_record(store, rows, payload, name=name) for name in ("other", "shown"))
+    at = start(run=shown.id)
+    assert at.selectbox(key="rv:run").value == shown.id
+    if graded:
+        at.segmented_control(key=f"rv:score:{shown.id}:1").set_value(7.0).run()
+        at.selectbox(key="rv:run").set_value(other.id).run()
+        assert at.segmented_control(key=f"rv:score:{other.id}:1").value is None
+        assert at.button(key=f"rv:save:{other.id}:1").disabled
+        return
+    store.delete_run(shown.id)  # by somebody else
+    at.button(key=f"rv:B:{shown.id}:1").click().run()
+    assert not at.exception, at.exception
+    assert store.list_reviews(other.id) == []
+    assert any("was deleted" in w.value for w in at.warning)
+    assert at.selectbox(key="rv:run").value == other.id
+
+
+def test_a_link_with_the_start_of_an_id_opens_that_run_or_none(start, store):
+    runs = [_record(store, _pairs(1), _verdict(), name=f"r{i}") for i in range(4)]
+    for page, parameter in (("review", "run"), ("compare", "candidate")):
+        assert start(page, **{parameter: runs[0].id[:4]}).title  # the year: any run, but no error
+    at = start(run=runs[3].id[:-1])
+    assert at.selectbox(key="rv:run").value == runs[3].id

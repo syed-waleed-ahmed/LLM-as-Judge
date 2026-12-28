@@ -25,6 +25,7 @@ from dashboard.runs import (
     EXPERIMENTS_PAGE,
     STATUS_NAMES,
     confirm_delete,
+    find_run,
     local_time,
     rows_csv,
     rows_jsonl,
@@ -35,10 +36,7 @@ from dashboard.session import app_settings, experiment_store
 from dashboard.tables import choose_rows, chosen_rows, selectable_table
 from dashboard.text import plain
 from llm_judge.experiments import (
-    ExperimentError,
-    RunInfo,
     StoredRow,
-    StoreUnavailableError,
     row_flags,
     run_report,
     run_tie_margin,
@@ -46,15 +44,6 @@ from llm_judge.experiments import (
 from llm_judge.experiments.flags import CLOSE_CALL
 
 store = experiment_store()
-
-
-def find_run(run_id: str) -> RunInfo | None:
-    try:
-        return store.get_run(run_id) if run_id else None
-    except StoreUnavailableError:
-        raise
-    except ExperimentError:  # the start of several ids
-        return None
 
 
 st.page_link(EXPERIMENTS_PAGE, label="All runs", icon=":material/arrow_back:")

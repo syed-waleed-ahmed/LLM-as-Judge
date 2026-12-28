@@ -53,7 +53,7 @@ class ReviewedRows:
 
     #: All rows. Those of the random sample carry the reviews in place of the dataset's labels.
     rows: list[StoredRow]
-    #: How far the random sample goes, and how many of its rows nobody has reviewed.
+    #: How far the random sample goes, and how many of its rows have no review that counts.
     sample: int
     left_out: int
 
@@ -68,17 +68,28 @@ def with_review_labels(
     """Give the random sample of a run its reviews as human labels.
 
     The result is for :func:`~llm_judge.human_agreement.agreement_with_labels` and
-    :func:`~llm_judge.calibration.measure_score_agreement`. The sample ends with the last row that
-    was reviewed as part of it. Labels from the dataset are taken off, because they are other
-    people's answers.
+    :func:`~llm_judge.calibration.measure_score_agreement`. Labels from the dataset are taken off,
+    because they are other people's answers, and so are reviews by somebody who had seen the
+    judge's answer.
+
+    The sample ends before the first row that still has to be reviewed. Doubtful rows are often
+    reviewed earlier, so ending it with the last row picked at random would leave out the ones
+    behind that row, and the judge would look better than it is.
     """
     answers: dict[str, list[str]] = {}
     for review in reviews:
+        if review.source == "seen":
+            continue
         answer = review.verdict if review.score is None else f"{review.score:.6g}"
         answers.setdefault(review.row_id, []).append(str(answer))
+    reviewed = {review.row_id for review in reviews}
     picked = {review.row_id for review in reviews if review.source == "random"}
     order = [row.row_id for row in random_order(run, rows)]
-    sample = order[: max((i for i, row_id in enumerate(order, 1) if row_id in picked), default=0)]
+    end = max((i for i, row_id in enumerate(order, 1) if row_id in picked), default=0)
+    if picked or reviewed.issuperset(order):
+        while end < len(order) and order[end] in reviewed:
+            end += 1
+    sample = order[:end]
     labels = {row_id: "|".join(answers[row_id]) for row_id in sample if row_id in answers}
     column = "human_winner" if run.kind == "pairwise" else "human_score"
     return ReviewedRows(

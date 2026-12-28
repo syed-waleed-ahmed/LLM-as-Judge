@@ -20,7 +20,7 @@ import pytest
 from llm_judge.api import create_app
 from llm_judge.api.security import RateLimiter
 from llm_judge.config import Settings
-from llm_judge.csv_safety import safe_cell, safe_rows
+from llm_judge.csv_safety import csv_text, safe_cell, safe_rows
 from llm_judge.datasets import (
     DatasetError,
     DatasetRunner,
@@ -71,6 +71,8 @@ def test_result_csv_never_starts_a_cell_with_a_formula(tmp_path):
             assert not cell.startswith(("=", "+", "@")), cell
     assert rows[1][0] == "'=1"
     assert safe_rows([{"a": "=x", "b": 1}]) == [{"a": "'=x", "b": 1}]
+    # A criterion's name becomes a column, and anybody can name one.
+    assert csv_text([{"=HYPERLINK(1) (A)": 5}]).splitlines() == ["'=HYPERLINK(1) (A)", "5"]
 
 
 # --- hostile files and replies ----------------------------------------------------------------

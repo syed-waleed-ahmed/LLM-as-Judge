@@ -59,7 +59,7 @@ flowchart TB
 | Interfaces | `cli/`, `api/`, `app.py` + `dashboard/` | Parse input, call the core, present results. No evaluation logic. |
 | Application | `datasets/`, `experiments/`, `reliability.py`, `human_agreement.py`, `calibration.py`, `stress.py`, `estimates.py`, `jobs.py`, `job_files.py` | Datasets at scale, persistence, statistics, background work |
 | Core | `judge.py`, `pointwise.py`, `ranking.py`, `rag.py`, `agents.py`, `panel.py` | Evaluation modes |
-| Core helpers | `criteria.py`, `prompts.py`, `reply_schemas.py`, `parsing.py`, `scoring.py`, `diagnostics.py`, `metrics.py`, `models.py`, `cache.py`, `csv_safety.py` | Prompting, validation, arithmetic, warnings, schemas |
+| Core helpers | `criteria.py`, `prompts.py`, `reply_schemas.py`, `parsing.py`, `scoring.py`, `diagnostics.py`, `metrics.py`, `models.py`, `cache.py`, `csv_safety.py`, `file_lock.py` | Prompting, validation, arithmetic, warnings, schemas |
 | Observation | `calls.py`, `observe.py`, `logging_config.py` | What an evaluation used, totals, logs |
 | Providers | `providers/` | LLM backends behind one protocol; quotas |
 | Config | `config.py` | Typed settings from the environment, `.env` or Streamlit secrets |

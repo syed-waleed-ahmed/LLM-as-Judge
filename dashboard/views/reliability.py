@@ -10,7 +10,8 @@ from dashboard import charts
 from dashboard.inputs import kept
 from dashboard.judge_bar import judge_bar, run_button
 from dashboard.layout import chart_theme
-from dashboard.results import forget_results, run_safely, save_result, saved_result
+from dashboard.render import render_judge_badge
+from dashboard.results import ask, saved_result
 from dashboard.runs import COMPARE_PAGE, RUN_PAGE, run_label
 from dashboard.session import (
     app_settings,
@@ -20,6 +21,7 @@ from dashboard.session import (
     session_settings,
 )
 from dashboard.text import plain
+from llm_judge.providers.base import judge_identity
 from llm_judge.reliability import judge_agreement, measure_consistency
 
 settings = app_settings()
@@ -69,23 +71,28 @@ with consistency_tab:
     tie = session_settings().tie_margin
     inputs = (task, output_a, output_b, samples, temperature, tie)
     if run_button(f"Judge {samples} times", key="rel:run", calls=samples, pairs=True):
-        forget_results("rel")
         if not (task.strip() and output_a.strip() and output_b.strip()):
             st.error("Fill in the task and both outputs.")
         else:
-            with st.spinner("Sampling..."):
-                report = run_safely(
-                    lambda: measure_consistency(
-                        current_judge(temperature=temperature),
+            judge = current_judge(temperature=temperature)
+            ask(
+                "rel",
+                inputs,
+                lambda: {
+                    "judge": judge_identity(judge.provider),
+                    "report": measure_consistency(
+                        judge,
                         task,
                         output_a=output_a,
                         output_b=output_b,
                         samples=samples,
                         max_workers=2,
-                    )
-                )
-            save_result("rel", inputs, report)
-    if report := saved_result("rel", inputs):
+                    ),
+                },
+            )
+    if saved := saved_result("rel", inputs):
+        report = saved["report"]
+        render_judge_badge(saved)
         c1, c2, c3 = st.columns(3)
         c1.metric(
             "Agreement with modal verdict",

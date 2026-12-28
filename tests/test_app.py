@@ -61,6 +61,7 @@ def app(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)  # no developer .env, so no live judge
     monkeypatch.setenv("JUDGE_PROVIDER", "mock")
     monkeypatch.setenv("JUDGE_DB_PATH", str(tmp_path / "experiments.db"))
+    monkeypatch.setattr("dashboard.results._DOUBLE_CLICK_SECONDS", 0)  # tests click faster
     at = AppTest.from_file(APP, default_timeout=60)
     at.run()
     assert not at.exception
@@ -99,7 +100,6 @@ def test_playground_compares_two_outputs(app):
     app.button(key="pw:run").click().run()
     assert not app.exception
     assert any("preferred overall" in s.value or "tie" in s.value for s in app.subheader)
-    assert app.session_state["evaluations"] == 1
 
 
 def test_playground_applies_judge_instructions(app):
@@ -139,7 +139,7 @@ def test_benchmark_runs_are_recorded_and_comparable(app):
     _open(app, "benchmarks")
     app.button(key="bm:run").click().run()
     assert not app.exception
-    assert any("mock heuristic" in w.value for w in app.warning)
+    assert any("not an LLM" in c.value for c in app.caption)
     app.button(key="bm:run").click().run()  # a second run to compare against
 
     _open(app, "compare")
@@ -817,13 +817,11 @@ def test_a_recorded_upload_keeps_its_file_name(app, tmp_path):
 def test_a_dataset_result_survives_naming_the_experiment_and_can_then_be_recorded(app, tmp_path):
     _open(app, "datasets")
     app.button(key="ds:run").click().run()
-    assert app.session_state["evaluations"] == 1
     app.text_input(key="ds:experiment").set_value("named later").run()
     assert any(m.label == "Rows evaluated" for m in app.metric)
     app.button(key="ds:record").click().run()
     assert not app.exception
     assert any("Recorded in the 'named later'" in m.value for m in app.markdown)
-    assert app.session_state["evaluations"] == 1  # recorded without judging again
     (run,) = ExperimentStore(str(tmp_path / "experiments.db")).list_runs()
     assert run.experiment == "named later"
 
@@ -1092,3 +1090,25 @@ def test_the_app_says_what_is_stored_of_the_judged_texts(request, monkeypatch, s
         text = " ".join(m.value for m in at.markdown)
         assert ("The judged texts are stored with each run" in text) is stored
         assert ("stored only as hashes" in text) is not stored
+
+
+def test_long_names_leave_room_for_the_bars():
+    names = ["A criterion whose name is a whole sentence, as people do write them", "Short"]
+    figure = charts.ranked_bars(names, [0.5, 0.6], theme=charts.LIGHT, x_title="x")
+    assert figure.layout.margin.l < 300
+    axis = figure.layout.yaxis
+    assert list(axis.ticktext) == ["A criterion whose name is a who…", "Short"]
+    assert list(axis.tickvals) == list(figure.data[0].y)  # hovering still gives the full name
+
+
+def test_a_run_that_somebody_deleted_can_be_deleted(app, tmp_path):
+    from dashboard.runs import delete_runs
+
+    for _ in range(2):
+        _open(app, "benchmarks")
+        app.button(key="bm:run").click().run()
+    runs = _runs()
+    with ExperimentStore("experiments.db") as store:
+        store.delete_run(runs[0].id)
+    delete_runs(runs)
+    assert _runs() == []

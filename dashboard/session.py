@@ -152,6 +152,8 @@ def with_demo_caps(settings: Settings) -> Settings:
 
 def stored_texts_note() -> str:
     """What a recorded run keeps of the texts that were judged."""
+    if app_settings().demo_mode:
+        return "In this demo, runs and the judged texts are kept in memory for your session only."
     if app_settings().store_inputs:
         return (
             "The judged texts are stored with each run, because `JUDGE_STORE_INPUTS` is on. "

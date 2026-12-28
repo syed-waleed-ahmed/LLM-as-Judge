@@ -89,8 +89,9 @@ protection, not billing-grade accounting.
 - **Sleeping.** Community Cloud puts idle apps to sleep. The first visitor
   after a quiet period wakes it, which takes a little while, and session data
   starts empty.
-- **Ephemeral storage.** In demo mode nothing is written to disk. That's
-  deliberate: visitors' runs stay in their session. Without demo mode, the SQLite
+- **Ephemeral storage.** In demo mode nothing stays on the disk. That's
+  deliberate: visitors' runs stay in their session, and the file a dataset run
+  writes to while it judges is deleted when it ends. Without demo mode, the SQLite
   database would live on the container's disk and be lost on restart. To keep
   runs, set `JUDGE_DB_PATH` to a PostgreSQL or Supabase URL (see below).
 - **Model retirement.** Groq retires models over time. If live judging

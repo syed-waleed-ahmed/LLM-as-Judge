@@ -88,8 +88,9 @@ def render_review_agreement(
         notes.append(f"Below about {SMALL_SAMPLE} reviewed rows this is only a rough figure.")
     if found.left_out:
         notes.append(
-            f"{found.left_out} row(s) of the sample were skipped. If those were the hard ones, "
-            "the agreement looks better than it is."
+            f"{found.left_out} row(s) of the sample were skipped, or answered by somebody who "
+            "knew the judge's answer. If those were the hard ones, the agreement looks better "
+            "than it is."
         )
     extra = len({review.row_id for review in reviews}) - found.reviewed
     if extra:

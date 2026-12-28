@@ -13,24 +13,28 @@ import shutil
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from collections import Counter
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 import streamlit as st
 
 from llm_judge import Criterion, Judge
 from llm_judge.datasets import DatasetRunner, Record, RunReport
 from llm_judge.datasets.records import kind_of
-from llm_judge.datasets.runner import read_checkpoint
+from llm_judge.datasets.runner import clear_checkpoint, parse_checkpoint
 from llm_judge.exceptions import LLMJudgeError
 from llm_judge.experiments import ExperimentStore, RunInfo, record_dataset_run
 from llm_judge.jobs import Job, JobManager, QueueFullError, payload_hash
+from llm_judge.providers.base import judge_identity
 
 from .judge_bar import run_button
 from .results import (
+    already_asked,
     forget_results,
     last_result,
     record_safely,
@@ -52,6 +56,59 @@ _CHECKPOINT_DAYS = 30
 _VISIT_PREFIX = "llm-judge-visit-"
 _VISIT_DAYS = 1
 _starting = threading.Lock()
+_recording = threading.Lock()
+
+
+@dataclass(frozen=True)
+class Checkpoint:
+    """The judged rows of a run that isn't finished or recorded, so that it can go on."""
+
+    path: Path
+    #: Where no file may stay behind: the content by the file's name, for this session only.
+    memory: dict[str, bytes] | None = None
+
+    @contextlib.contextmanager
+    def file(self) -> Iterator[Path]:
+        """The file that a run writes to. One that may not stay is deleted when the run ends."""
+        if self.memory is None:
+            yield self.path
+            return
+        name = self.path.name
+        with tempfile.TemporaryDirectory(prefix=_VISIT_PREFIX, ignore_cleanup_errors=True) as tmp:
+            path = Path(tmp) / name
+            path.write_bytes(self.memory.get(name, b""))
+            try:
+                yield path
+            finally:
+                self.memory[name] = path.read_bytes()
+
+    def rows_judged(self, records: Sequence[Record]) -> tuple[int, int]:
+        """How many rows an earlier run judged, and how many it tried without a verdict."""
+        try:
+            if self.memory is None:
+                data = self.path.read_bytes() if self.path.exists() else b""
+            else:
+                data = self.memory.get(self.path.name, b"")
+            entries = parse_checkpoint(data, kind_of(records[0]), self.path)
+        except (LLMJudgeError, OSError):  # unreadable: judge everything
+            return 0, 0
+        judged = sum(entry.ok for entry in entries.values())
+        return judged, len(entries) - judged
+
+    def clear(self) -> None:
+        """Forget the rows. An error if another run is adding to them."""
+        if self.memory is None:
+            clear_checkpoint(self.path)
+        else:
+            self.memory.pop(self.path.name, None)
+
+    def delete(self) -> None:
+        """Remove what a recorded run no longer needs."""
+        if self.memory is not None:
+            self.memory.pop(self.path.name, None)
+            return
+        with contextlib.suppress(OSError):  # somebody else reads it: it goes after 30 days
+            self.path.unlink(missing_ok=True)
 
 
 @dataclass
@@ -62,28 +119,59 @@ class DatasetRun:
     judge: Judge
     #: What the checkpoint is named after: the rows and how they are judged.
     fingerprint: str
-    checkpoint: Path
+    checkpoint: Checkpoint
     #: What to call the run, and where its rows came from.
     name: str
     source: str
-    experiment: str
     store: ExperimentStore = field(repr=False)
     #: Rows that an earlier run had judged already.
     restored: int = 0
-    #: A temporary folder must exist for as long as the run writes to it.
-    folder: object = field(default=None, repr=False)
-    #: Whether the visitor has seen the results.
+    #: Somebody else started it, or this visitor in another window.
+    joined: bool = False
+    #: Whether the visitor has seen that it ended.
     seen: bool = False
+    #: The report with labels that the dataset got after the run, and where that was recorded.
+    relabelled: RunReport | None = field(default=None, repr=False)
+    relabelled_run_id: str | None = None
 
     @property
     def report(self) -> RunReport | None:
-        return self.job.report
+        return self.relabelled or self.job.report
+
+    @property
+    def run_id(self) -> str | None:
+        return self.relabelled_run_id if self.relabelled else self.job.run_id
+
+    @property
+    def judged_by(self) -> dict[str, Any]:
+        """The judge of these results, for its badge. The page's own may be another by now."""
+        results = (
+            [o.result.metadata for o in self.report.outcomes if o.result] if self.report else []
+        )
+        return {
+            "judge": judge_identity(self.judge.provider),
+            "panel": results[0].get("panel") if results else None,
+            "instructions": self.report.instructions if self.report else None,
+        }
 
     @property
     def whole(self) -> bool:
         """Every row has a verdict, so there is nothing left to judge."""
         report = self.report
         return report is not None and report.complete and not report.failed
+
+    def with_labels(self, records: Sequence[Record]) -> DatasetRun:
+        """The same results for rows whose human labels changed since. The judge never sees them.
+
+        They are not the run that was recorded, so this one can be recorded as well.
+        """
+        report = self.report
+        assert report is not None
+        by_id = {record.id: record for record in records}
+        outcomes = [replace(o, record=by_id[o.id]) for o in report.outcomes]
+        if outcomes == report.outcomes:
+            return self
+        return replace(self, relabelled=replace(report, outcomes=outcomes), relabelled_run_id=None)
 
     def record(self, experiment: str) -> RunInfo:
         """Record the run. A complete one no longer needs its checkpoint."""
@@ -96,17 +184,22 @@ class DatasetRun:
             name=self.name,
             dataset_source=self.source,
         )
-        self.experiment = experiment
+        if self.relabelled:
+            self.relabelled_run_id = info.id
+        else:
+            self.job.experiment, self.job.run_id = experiment, info.id
         if self.whole:
-            self.checkpoint.unlink(missing_ok=True)
+            self.checkpoint.delete()
         return info
 
 
 # --- the queue and the checkpoints ------------------------------------------------------------
 
 
-@st.cache_resource(show_spinner=False)
+@st.cache_resource(show_spinner=False, on_release=lambda queue: queue.shutdown(wait=False))
 def _server_queue() -> JobManager:
+    # Released when the code was updated (dashboard/reload.py). Its runs stop then, because no
+    # page would know about them, and continue from their checkpoints when somebody asks.
     return JobManager(max_running=4, max_queued=50)
 
 
@@ -142,9 +235,9 @@ def _checkpoints_beside(folder: str) -> Path | None:
 
 @st.cache_resource(show_spinner=False)
 def _delete_abandoned_visits() -> None:
-    """Delete the folders of visits whose server was killed, once when a server starts.
+    """Delete the files of runs whose server was killed, once when a server starts.
 
-    A visit's own folder goes with the visit, but a killed process deletes nothing.
+    A run deletes its own file when it ends, but a killed process deletes nothing.
     """
     for folder in Path(tempfile.gettempdir()).glob(f"{_VISIT_PREFIX}*"):
         with contextlib.suppress(OSError):  # another user's, or gone already
@@ -153,35 +246,15 @@ def _delete_abandoned_visits() -> None:
                 shutil.rmtree(folder)
 
 
-def _checkpoint_folder() -> tuple[Path, object]:
-    """Next to the database, or a temporary folder where nothing may outlive the session.
-
-    A temporary folder comes with the object that deletes it once nobody holds it any more.
-    """
+def _checkpoint(name: str) -> Checkpoint:
+    """Next to the database, or in memory where nothing may outlive the session."""
     store = experiment_store()
     if not app_settings().demo_mode and store.location != ":memory:":
         beside = Path(store.location).parent if store.backend == "sqlite" else Path(".llm_judge")
         if folder := _checkpoints_beside(str(beside.absolute())):
-            return folder, None
-    if "checkpoints" not in st.session_state:
-        _delete_abandoned_visits()
-        st.session_state["checkpoints"] = tempfile.TemporaryDirectory(
-            prefix=_VISIT_PREFIX, ignore_cleanup_errors=True
-        )
-    temporary = st.session_state["checkpoints"]
-    return Path(temporary.name), temporary
-
-
-def _rows_judged(checkpoint: Path, records: Sequence[Record]) -> tuple[int, int]:
-    """How many rows an earlier run judged, and how many it tried without a verdict."""
-    if not checkpoint.exists():
-        return 0, 0
-    try:
-        entries = read_checkpoint(checkpoint, kind_of(records[0]))
-    except (LLMJudgeError, OSError):  # unreadable: judge everything
-        return 0, 0
-    judged = sum(entry.ok for entry in entries.values())
-    return judged, len(entries) - judged
+            return Checkpoint(folder / name)
+    _delete_abandoned_visits()
+    return Checkpoint(Path(name), st.session_state.setdefault("checkpoints", {}))
 
 
 # --- the controls -----------------------------------------------------------------------------
@@ -206,11 +279,9 @@ def dataset_run(
     ``experiment``, the run is recorded there when it ends, even if nobody is watching. A
     ``problem`` is what to say instead of judging.
     """
-    last: DatasetRun | None = last_result(slot)
-    if last is not None and last.job.active:
-        _progress(slot, last)
+    if show_progress(slot):
         return None
-
+    last: DatasetRun | None = last_result(slot)
     shown: DatasetRun | None = saved_result(slot, inputs)
     pairs = kind_of(records[0]) == "pairwise"
     judge = current_judge()
@@ -225,9 +296,11 @@ def dataset_run(
             st.error(plain(problem))
         return None
 
-    path, folder = _checkpoint_folder()
-    checkpoint = path / f"{fingerprint}.jsonl"
-    judged, failed = _rows_judged(checkpoint, records)
+    if shown is None and last is not None and last.whole and last.fingerprint == fingerprint:
+        shown = last.with_labels(records)
+        save_result(slot, inputs, shown)
+    checkpoint = _checkpoint(f"{fingerprint}.jsonl")
+    judged, failed = checkpoint.rows_judged(records)
     seen = shown is not None and shown.fingerprint == fingerprint and shown.whole
     left = len(records) - judged
     fresh = not judged or seen
@@ -256,8 +329,7 @@ def dataset_run(
             restart = st.button(
                 "Start over", key=f"{slot}:restart", help=f"Judges all {len(records)} rows again."
             )
-    if start or restart:
-        forget_results(slot)
+    if (start or restart) and not already_asked(slot, inputs):
         described = partial(
             DatasetRun,
             judge=judge,
@@ -265,17 +337,20 @@ def dataset_run(
             checkpoint=checkpoint,
             name=name,
             source=source,
-            experiment=experiment,
             store=experiment_store(),
             restored=0 if fresh or restart else judged,
-            folder=folder,
         )
+        over = fresh or restart
+        keep = save_result(slot, inputs)
         try:
-            run = _start(described, records, criteria, instructions, over=fresh or restart)
+            run = _start(described, records, criteria, instructions, experiment, over=over)
         except QueueFullError:
             st.error("Too many runs are waiting on this server. Try again in a few minutes.")
             return None
-        save_result(slot, inputs, run)
+        except LLMJudgeError as exc:  # these rows are being judged by another process
+            st.error(plain(exc))
+            return None
+        keep(run)
         run.job.wait(_QUICK_SECONDS)
         st.rerun()
 
@@ -283,10 +358,7 @@ def dataset_run(
         if last is not None and not last.seen:
             _elsewhere(last)
         return None
-    if not shown.seen:
-        shown.seen = True
-        if shown.report is not None:
-            st.session_state["evaluations"] = int(st.session_state.get("evaluations", 0)) + 1
+    shown.seen = True
     _outcome(shown)
     return shown if shown.report is not None and shown.report.outcomes else None
 
@@ -296,6 +368,7 @@ def _start(
     records: Sequence[Record],
     criteria: Sequence[Criterion | str],
     instructions: str | None,
+    experiment: str,
     *,
     over: bool,
 ) -> DatasetRun:
@@ -308,22 +381,23 @@ def _start(
     def judge_rows(
         rows: list[Record], stop: threading.Event, progress: Callable[[int, int], None]
     ) -> RunReport:
-        return DatasetRunner(
-            run.judge,
-            criteria,
-            instructions=instructions,
-            checkpoint=run.checkpoint,
-            resume=True,
-            progress=progress,
-            stop_event=stop,
-        ).run(rows)
+        with run.checkpoint.file() as path:
+            return DatasetRunner(
+                run.judge,
+                criteria,
+                instructions=instructions,
+                checkpoint=path,
+                resume=True,
+                progress=progress,
+                stop_event=stop,
+            ).run(rows)
 
     def record(report: RunReport, job: Job) -> str | None:
         """Keep the run even if its page was closed, unless somebody cancelled it."""
         cancelled = job.stop.is_set() and not report.stop_reason and not report.complete
-        if not run.experiment or not report.succeeded or cancelled:
+        if not experiment or not report.succeeded or cancelled:
             return None
-        return described(job=job).record(run.experiment).id
+        return described(job=job).record(experiment).id
 
     queue = _queue()
     with _starting:
@@ -331,20 +405,36 @@ def _start(
         same = payload_hash(run.fingerprint)
         for job in queue.list():
             if job.active and job.payload_hash == same:
-                run.job = job
+                run.job, run.joined = job, True
                 return run
         if over:
-            run.checkpoint.unlink(missing_ok=True)
+            run.checkpoint.clear()
         run.job, _ = queue.submit(
             list(records),
             kind_of(records[0]),
             judge_rows,
             payload=run.fingerprint,
-            experiment=run.experiment or None,
+            experiment=experiment or None,
             run_name=run.name,
             record=record,
         )
     return run
+
+
+def show_progress(slot: str) -> bool:
+    """Show how far the last run of ``slot`` is, if it still runs. False if it doesn't."""
+    last: DatasetRun | None = last_result(slot)
+    if last is None or not last.job.active:
+        return False
+    if last.joined:
+        where = f", which records it as '{last.job.experiment}'" if last.job.experiment else ""
+        st.info(
+            "These rows were being judged already, so nothing is judged twice: you see the run "
+            f"of another window or person{plain(where)}. Cancelling stops it for everybody.",
+            icon=":material/group:",
+        )
+    _progress(slot, last)
+    return True
 
 
 @st.fragment(run_every=1.0)
@@ -398,6 +488,8 @@ def _outcome(run: DatasetRun) -> None:
         else:
             st.error(f"Evaluation failed: {plain(job.error)}")
         return
+    if report.failed:
+        _show_failures(report)
     show_stop_reason(report.stop_reason)
     if job.status == "cancelled":
         st.info(
@@ -405,16 +497,30 @@ def _outcome(run: DatasetRun) -> None:
             "they count below.",
             icon=":material/stop_circle:",
         )
-    elif job.status == "failed" and not report.stop_reason and not job.run_id:
+    elif job.status == "failed" and not report.stop_reason and not run.run_id:
         show_not_recorded(job.error)
+
+
+def _show_failures(report: RunReport) -> None:
+    """Why rows have no verdict: each reason once, the most frequent first."""
+    reasons = Counter(o.error or "no reason given" for o in report.outcomes if not o.ok)
+    lines = [f"- {plain(reason)} ({count} row(s))" for reason, count in reasons.most_common(3)]
+    if len(reasons) > len(lines):
+        lines.append(f"- and {len(reasons) - len(lines)} other reason(s), in the downloads")
+    if report.succeeded:
+        text = f"{report.failed} of {report.total} rows failed:"
+        st.warning("\n".join([text, "", *lines]), icon=":material/error:")
+    else:
+        text = "No row could be judged, so there is nothing to show or to record:"
+        st.error("\n".join([text, "", *lines]), icon=":material/error:")
 
 
 def _elsewhere(run: DatasetRun) -> None:
     """A run ended while the visitor was looking at other rows or settings."""
     with st.container(horizontal=True, vertical_alignment="center"):
         st.markdown(f"The run of {plain(run.name)} has ended.", width="content")
-        if run.job.run_id:
-            _run_link(run.job.run_id)
+        if run.run_id:
+            _run_link(run.run_id)
         else:
             st.caption("Choose the same rows and criteria to see its results.", width="content")
 
@@ -432,16 +538,23 @@ def record_controls(slot: str, run: DatasetRun, experiment: str) -> None:
     """Where a finished run was recorded, or the button that records it in ``experiment``."""
 
     def record() -> None:
-        info = record_safely(lambda: run.record(experiment))
-        run.job.run_id = info.id if info else None
+        with _recording:
+            if not run.run_id:  # else a second click, or somebody else who watches the run
+                record_safely(lambda: run.record(experiment))
 
-    if run.job.run_id:
+    if run.relabelled and not run.run_id and run.job.run_id:
+        st.caption(
+            "The recorded run doesn't have these human labels. Record it again to keep them."
+        )
+    if run.run_id:
         with st.container(horizontal=True, vertical_alignment="center"):
             st.markdown(
-                f":material/check: Recorded in the '{plain(run.experiment)}' experiment.",
+                f":material/check: Recorded in the '{plain(run.job.experiment)}' experiment."
+                if not run.relabelled
+                else ":material/check: Recorded with the new human labels.",
                 width="content",
             )
-            _run_link(run.job.run_id)
+            _run_link(run.run_id)
     elif run.report is not None and run.report.succeeded:
         st.button(
             "Record this run",
@@ -474,8 +587,5 @@ def _running_link(page: str, job: Job) -> None:
 
 def forget_runs() -> None:
     """Stop the runs of a visitor of the public demo and drop what they judged."""
-    running = any((run := last_result(slot)) and run.job.active for slot in RUN_PAGES)
     _session_queue.clear()  # this session's only; it cancels what runs
-    folder = st.session_state.pop("checkpoints", None)
-    if folder is not None and not running:  # else the run deletes it when it has stopped
-        folder.cleanup()
+    st.session_state.pop("checkpoints", None)

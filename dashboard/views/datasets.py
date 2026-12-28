@@ -10,13 +10,14 @@ from pathlib import Path
 import streamlit as st
 
 from dashboard import charts
-from dashboard.background import DatasetRun, dataset_run, record_controls
+from dashboard.background import DatasetRun, dataset_run, record_controls, show_progress
 from dashboard.inputs import criteria_picker, instructions_input, kept
 from dashboard.judge_bar import judge_bar
 from dashboard.layout import chart_theme
 from dashboard.render import (
     pass_threshold_input,
     render_human_agreement,
+    render_judge_badge,
     render_score_agreement,
     render_summary,
 )
@@ -110,6 +111,8 @@ def _ask_for_scale(file_id: str, scale: tuple[float, float] | None) -> None:
 
 def _results(run: DatasetRun, report: RunReport, experiment: str) -> None:
     """What the judge made of the rows, with the downloads."""
+    if report.succeeded:
+        render_judge_badge(run.judged_by)
     render_summary(summarize(report), key="ds")
     if any(o.ok and getattr(o.record, "human_winner", None) for o in report.outcomes):
         render_human_agreement(
@@ -165,6 +168,7 @@ records: list[Record] = []
 report: DatasetReport | None = None
 name = upload_id = ""
 if source == "Bundled sample":
+    st.session_state["ds:file-in-box"] = False  # hidden, which is not the same as removed
     name = st.selectbox("Sample", list(SAMPLE_DATASETS), key=kept("ds:sample")) or next(
         iter(SAMPLE_DATASETS)
     )
@@ -195,7 +199,9 @@ if report is not None:
             )
         st.dataframe(report.preview, hide_index=True)
 
-if records:
+if not records:
+    show_progress("ds")  # of rows whose file was removed meanwhile
+else:
     limit = row_limit()
     if len(records) > limit:
         st.info(f"Evaluating the first {limit} of {len(records)} rows (row limit).")

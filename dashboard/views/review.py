@@ -18,7 +18,7 @@ from dashboard.reviews import (
     render_review_agreement,
     texts_of,
 )
-from dashboard.runs import RUN_PAGE, find_run, rows_of, run_label
+from dashboard.runs import RUN_PAGE, find_run, rows_of, run_labels
 from dashboard.session import app_settings, experiment_store
 from dashboard.text import plain
 from llm_judge import Criterion
@@ -227,7 +227,7 @@ left, right = st.columns([3, 2])
 run_id = left.selectbox(
     "Run",
     list(runs),
-    format_func=lambda i: run_label(runs[i]),
+    format_func=run_labels(runs.values()).__getitem__,
     key=kept("rv:run"),
     on_change=next_row,
 )

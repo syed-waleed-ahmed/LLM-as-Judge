@@ -25,6 +25,7 @@ from dashboard.runs import (
     rows_of,
     run_columns,
     run_label,
+    run_labels,
     run_table,
     summary_of,
     time_column,
@@ -104,7 +105,7 @@ def _choose_run(key: str) -> RunInfo:
     """Choose one of the runs, the newest first, with a link to its page."""
     by_id = {r.id: r for r in reversed(selected)}
     run_id = st.selectbox(
-        "Run", list(by_id), format_func=lambda i: run_label(by_id[i]), key=kept(key)
+        "Run", list(by_id), format_func=run_labels(by_id.values()).__getitem__, key=kept(key)
     )
     run = by_id[run_id]
     st.page_link(RUN_PAGE, label="Open this run", query_params={"id": run.id})

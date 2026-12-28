@@ -8,7 +8,7 @@ from dashboard import charts
 from dashboard.inspector import render_row_change
 from dashboard.layout import chart_theme, end_page
 from dashboard.render import metric_row
-from dashboard.runs import find_run, rows_of, run_label
+from dashboard.runs import find_run, rows_of, run_labels
 from dashboard.session import experiment_store
 from dashboard.tables import KEYBOARD_HINT, chosen_rows, selectable_table
 from dashboard.text import plain
@@ -36,10 +36,6 @@ if not any(kinds.count(kind) > 1 for kind in set(kinds)):
     )
     st.page_link("dashboard/views/benchmarks.py", label="Run a benchmark", icon=":material/speed:")
     end_page()
-
-
-def label(run_id: str) -> str:
-    return run_label(runs[run_id])
 
 
 def others(run: RunInfo) -> list[str]:
@@ -76,18 +72,21 @@ opened = state.get("page_opened") or "cmp:base" not in state or "cmp:cand" not i
 if opened or state["cmp:base"] not in runs or state["cmp:cand"] not in runs:
     state["cmp:base"], state["cmp:cand"] = first_pair()
 
+labels = run_labels(runs.values())
 pickers = st.container(horizontal=True, vertical_alignment="bottom")
 baseline_id = pickers.selectbox(
     "Baseline",
     [r.id for r in runs.values() if others(r)],
-    format_func=label,
+    format_func=labels.__getitem__,
     key="cmp:base",
 )
 options = others(runs[baseline_id])
 if state["cmp:cand"] not in options:  # the new baseline is of another kind, or the candidate
     state["cmp:cand"] = options[0]
 pickers.button("Swap", key="cmp:swap", on_click=swap)
-candidate_id = pickers.selectbox("Candidate", options, format_func=label, key="cmp:cand")
+candidate_id = pickers.selectbox(
+    "Candidate", options, format_func=labels.__getitem__, key="cmp:cand"
+)
 st.query_params.from_dict({"baseline": baseline_id, "candidate": candidate_id})
 min_effect = st.slider(
     "Minimum effect size",

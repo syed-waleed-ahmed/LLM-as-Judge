@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime, tzinfo
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -69,6 +69,26 @@ def time_column(label: str = "Recorded") -> Any:
 def run_label(run: RunInfo) -> str:
     """One line that tells a run from others of the same name, for a list to choose from."""
     return f"{run.name} [{run.kind}] {local_time(run.created_at)}"
+
+
+def run_labels(
+    runs: Iterable[RunInfo], label: Callable[[RunInfo], str] = run_label
+) -> dict[str, str]:
+    """The labels of these runs for a list to choose from, by run id, no two of them alike.
+
+    The browser returns the label of what was chosen, and for two equal ones Streamlit takes the
+    last: the page would go on with another run than the one it shows. So a run whose label is
+    taken gets the end of its id. The older run keeps the plain label, because a label that
+    changed when somebody records another run would lose the choice on a page that is open.
+    """
+    listed = list(runs)
+    labels = dict.fromkeys((run.id for run in listed), "")  # in the order they came in
+    taken: set[str] = set()
+    for run in sorted(reversed(listed), key=lambda run: run.created_at):
+        text = label(run)
+        labels[run.id] = f"{text} ({run.id.rpartition('-')[2]})" if text in taken else text
+        taken.add(text)
+    return labels
 
 
 def judge_name(run: RunInfo) -> str:

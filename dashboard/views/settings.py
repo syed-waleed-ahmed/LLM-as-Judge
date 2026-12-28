@@ -5,13 +5,13 @@ from __future__ import annotations
 import streamlit as st
 
 from dashboard.inputs import forget_inputs
+from dashboard.judge_bar import judge_bar
 from dashboard.results import forget_results
 from dashboard.session import (
     SESSION_SETTINGS,
     app_settings,
     demo_budgets,
     experiment_store,
-    judge_mode,
     row_limit,
     stored_texts_note,
     with_demo_caps,
@@ -44,19 +44,16 @@ def _health(name: str) -> tuple[bool, str]:
 
 # --- this session ----------------------------------------------------------------------
 st.markdown("#### This session")
-judge_label = (
-    f"live {settings.provider} judge" if judge_mode() == "live" else "mock judge (not an LLM)"
-)
-st.markdown(f"Judging with the **{judge_label}**. Switch judges in the sidebar.")
+judge_bar()
 # The values live in session state, not in ``value=``, so they survive a visit to another
-# page (see keep_session_settings).
+# page (see keep_judge_choices).
 for name in SESSION_SETTINGS:
     st.session_state.setdefault(f"set:{name}", float(getattr(settings, name)))
 left, right = st.columns(2)
 left.slider(
     "Judge temperature",
     0.0,
-    max(1.0, float(settings.temperature)),
+    2.0,
     step=0.1,
     key="set:temperature",
     help="0 gives the most repeatable judgments. Higher values add sampling variation, "
@@ -65,7 +62,7 @@ left.slider(
 right.slider(
     "Tie margin",
     0.0,
-    max(0.2, float(settings.tie_margin)),
+    0.5,
     step=0.01,
     key="set:tie_margin",
     help="Overall scores closer than this, on the 0-1 scale, count as a tie.",

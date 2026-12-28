@@ -45,6 +45,15 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The Experiments page searches and filters the recorded runs, and opens, compares, exports or
   deletes the ones selected in its table. Comparisons moved to the new **Compare runs** page,
   which shows both judgments of a changed row side by side.
+- Judge profiles in the dashboard: a named setup of the judge, its model, temperature, tie margin
+  and orders, with criteria and instructions. Picking one fills the forms on every page. Keys are
+  never part of one, and a visitor of the public demo can't pick another live model.
+- The dashboard's criteria have a description and a scale as well as a weight. A criterion of
+  your own used to be a name, and the judge had to guess what it meant.
+- The Playground asks which models wrote the outputs, so its results can warn about
+  self-preference. They never could, because the page didn't know.
+- The Playground saves a result to the history as a run of one row, without judging it again.
+- Each form in the dashboard says how many judge calls its button takes.
 - Filters and search for recorded runs in `list_runs`, `count_runs` and `GET /api/v1/runs`, and
   `row_deltas` and `row_flags` in `llm_judge.experiments`.
 
@@ -52,6 +61,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The dashboard needs Streamlit 1.56 or newer, was 1.50.
 - The dashboard shows times in the visitor's timezone, was UTC.
+- The dashboard's choice of judge moved from the sidebar to the top of each evaluation page. In
+  the sidebar it was below the fold, and pages gave no sign of which judge they used.
 - A ranking that a fallback judged, wholly or partly, carries the `provider_fallback` warning and
   `metadata.fallback` itself. Only its matches did.
 - The dashboard draws output A on the left of the verdict line and of the margin histogram, as in

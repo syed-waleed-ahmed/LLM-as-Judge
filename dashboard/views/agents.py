@@ -8,6 +8,7 @@ import streamlit as st
 from pydantic import ValidationError as PydanticValidationError
 
 from dashboard.inputs import kept
+from dashboard.judge_bar import judge_bar, run_button
 from dashboard.render import render_pointwise
 from dashboard.results import forget_results, run_safely, save_result, saved_result
 from dashboard.session import current_judge
@@ -47,6 +48,7 @@ st.caption(
     "Paste or upload an agent trace (any framework, converted to this simple JSON form). "
     "Deterministic checks catch invalid or failed tool use; the judge grades the trajectory."
 )
+judge_bar(orders=False)
 
 upload = st.file_uploader("Trace file (JSON)", type=["json"], key="ag:upload")
 default = json.dumps(EXAMPLE, indent=2)
@@ -63,7 +65,7 @@ if upload:
 else:
     text = st.text_area("Trace", height=360, key=kept("ag:trace:example", default))
 
-if st.button("Evaluate", type="primary", key="ag:run"):
+if run_button("Evaluate", key="ag:run"):
     forget_results("ag")
     try:
         trace = AgentTrace.model_validate_json(text)

@@ -212,7 +212,12 @@ def _fallback_warning(pairs: Sequence[tuple[StoredRow, StoredRow]]) -> list[str]
 
 def _short(value: object, limit: int = 60) -> str:
     """A compact rendering of a config value for warning messages."""
-    text = {True: "on", False: "off"}[value] if isinstance(value, bool) else str(value)
+    if isinstance(value, bool):
+        text = "on" if value else "off"
+    elif isinstance(value, list) and all(isinstance(item, str) for item in value):
+        text = ", ".join(value) or "none"
+    else:
+        text = str(value)
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
 

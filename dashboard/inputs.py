@@ -65,38 +65,139 @@ def forget_inputs() -> None:
         st.session_state.pop(name, None)
 
 
+def fill(key: str, value: Any) -> None:
+    """Give a ``kept`` input a value from code. Call it before the input is drawn."""
+    st.session_state[key] = value
+    st.session_state.setdefault("kept_values", {})[key] = value
+
+
+def _new_form_values(key: str) -> bool:
+    """Whether a profile was chosen since the form ``key`` last took over its values."""
+    state = st.session_state
+    version = state.get("form_version", 0)
+    if state.get(f"form:{key}", 0) == version:
+        return False
+    state[f"form:{key}"] = version
+    return True
+
+
+def fill_criteria(key: str, criteria: Sequence[Criterion]) -> None:
+    """Put these criteria, with their details, in the picker ``key`` before it is drawn."""
+    fill(f"{key}:criteria", [c.name for c in criteria])
+    for c in criteria:
+        for detail, value in _details(c).items():
+            fill(f"{key}:{detail}:{c.name}", value)
+
+
+def _is_preset(name: str) -> bool:
+    return name in CRITERIA_PRESETS or name in REFERENCE_CRITERIA_PRESETS
+
+
+def _details(criterion: Criterion) -> dict[str, Any]:
+    """The editable parts of a criterion, by the short name in their inputs' keys."""
+    name, description = criterion.name, criterion.description
+    if not _is_preset(name) and description == resolve_criterion(name).description:
+        description = ""  # nobody described it, and the box says so better than a stand-in
+    return {
+        "description": description,
+        "low": criterion.scale_min,
+        "high": criterion.scale_max,
+        "weight": float(criterion.weight),
+    }
+
+
 def criteria_picker(
-    key: str, *, default: Sequence[str], reference: bool = False
+    key: str,
+    *,
+    default: Sequence[str],
+    reference: bool = False,
+    from_profile: bool = True,
 ) -> list[Criterion]:
-    """Preset multiselect + custom criteria + per-criterion weights."""
+    """Pick criteria or name new ones, and say what each means, its scale and its weight.
+
+    A judge profile that the visitor picks replaces them, unless ``from_profile`` is off. One
+    without criteria brings back the page's own.
+    """
+    if from_profile and _new_form_values(key):
+        given = st.session_state.get("form_criteria")
+        if given is not None:
+            fill_criteria(key, given or [resolve_criterion(name) for name in default])
     presets = list(REFERENCE_CRITERIA_PRESETS if reference else {}) + list(CRITERIA_PRESETS)
-    chosen = st.multiselect("Criteria", presets, key=kept(f"{key}:criteria", list(default)))
-    custom_raw = st.text_input(
-        "Custom criteria (comma-separated)",
-        key=kept(f"{key}:custom"),
-        placeholder="e.g. Politeness",
+    limit = with_demo_caps(app_settings()).max_criteria
+    chosen = st.multiselect(
+        "Criteria",
+        presets,
+        key=kept(f"{key}:criteria", list(default)),
+        accept_new_options=True,
+        max_selections=limit,
+        placeholder="Choose criteria, or type your own",
+        help="Type a name that isn't in the list to add your own criterion.",
     )
-    names = chosen + [c.strip() for c in custom_raw.split(",") if c.strip()]
     bases: dict[str, Criterion] = {}  # by name in any case: "helpfulness" is Helpfulness
-    for name in names:
+    for name in (c.strip() for c in chosen):
+        if not name:
+            continue
         try:
             base = resolve_criterion(name)
         except ValidationError:
             st.error(
                 f"'{plain(name[:40])}...' was left out: a criterion's name can have at most "
-                f"{MAX_CRITERION_NAME} characters. Put longer guidance in the judge instructions."
+                f"{MAX_CRITERION_NAME} characters. Put longer guidance in its description."
             )
             continue
         bases.setdefault(base.name.casefold(), base)
-    criteria = []
-    with st.expander("Weights"):
-        st.caption("Relative importance in the overall score.")
+    unexplained = [
+        base.name
+        for base in bases.values()
+        if not _is_preset(base.name)
+        and not str(st.session_state.get(kept(f"{key}:description:{base.name}", "")) or "").strip()
+    ]
+    criteria: list[Criterion] = []
+    if not bases:
+        return criteria
+    with st.expander("Descriptions, scales and weights"):
+        st.caption(
+            "The judge reads the descriptions. A weight is a criterion's share of the overall "
+            "score relative to the others."
+        )
         for base in bases.values():
-            weight = st.slider(
-                plain(base.name), 0.5, 5.0, step=0.5, key=kept(f"{key}:w:{base.name}", 1.0)
-            )
-            criteria.append(Criterion(**{**base.model_dump(), "weight": weight}))
+            if criterion := _criterion_details(key, base):
+                criteria.append(criterion)
+    if unexplained:
+        st.caption(
+            f"Describe {' and '.join(plain(name) for name in unexplained)} above: without that, "
+            "the judge goes by the name alone."
+        )
     return criteria
+
+
+def _criterion_details(key: str, base: Criterion) -> Criterion | None:
+    """The inputs for one criterion, or None (and a message) when they don't fit together."""
+    values = _details(base)
+    keys = {detail: kept(f"{key}:{detail}:{base.name}", value) for detail, value in values.items()}
+    st.markdown(f"**{plain(base.name)}**")
+    text, low, high, weight = st.columns([6, 1, 1, 1], vertical_alignment="bottom")
+    description = text.text_area(
+        f"What {base.name} means",
+        key=keys["description"],
+        height=80,
+        max_chars=1000,
+        label_visibility="collapsed",
+        placeholder="What the judge should look for",
+    )
+    lowest = low.number_input("Lowest", 0, 99, step=1, key=keys["low"])
+    highest = high.number_input("Highest", 1, 100, step=1, key=keys["high"])
+    share = weight.number_input("Weight", 0.1, 100.0, step=0.5, format="%g", key=keys["weight"])
+    if highest <= lowest:
+        st.error(f"The highest score of {plain(base.name)} must be above its lowest.")
+        return None
+    return Criterion(
+        name=base.name,
+        description=description.strip() or base.description,
+        scale_min=lowest,
+        scale_max=highest,
+        weight=share,
+    )
 
 
 def rows_editor(key: str, default: list[dict[str, str]]) -> list[dict[str, Any]]:
@@ -119,14 +220,28 @@ def rows_editor(key: str, default: list[dict[str, str]]) -> list[dict[str, Any]]
     return edited
 
 
+def model_input(label: str, *, key: str) -> str | None:
+    """Optional: which model wrote an output. Returns None when left blank."""
+    name = st.text_input(
+        label,
+        key=kept(key),
+        max_chars=200,
+        placeholder="Model name, optional",
+        help="The judge never sees this. If the model is from the judge's own family, the "
+        "result warns that the judge may favour it.",
+    )
+    return name.strip() or None
+
+
 def candidates_from_rows(
     rows: Sequence[Mapping[str, Any]],
-) -> tuple[dict[str, str], list[str]]:
-    """Candidates by id from an edited table, and the ids that more than one row uses.
+) -> tuple[dict[str, str], dict[str, str | None], list[str]]:
+    """Candidates and their models by id from an edited table, and the ids used twice.
 
     Rows without an output are skipped, and a row without an id gets its row number.
     """
     candidates: dict[str, str] = {}
+    models: dict[str, str | None] = {}
     repeated: list[str] = []
     for number, row in enumerate(rows, start=1):
         output = str(row.get("output") or "")
@@ -136,11 +251,16 @@ def candidates_from_rows(
         if name in candidates and name not in repeated:
             repeated.append(name)
         candidates[name] = output
-    return candidates, repeated
+        models[name] = str(row.get("model") or "").strip() or None
+    return candidates, models, repeated
 
 
-def instructions_input(key: str) -> str | None:
+def instructions_input(key: str, *, from_profile: bool = True) -> str | None:
     """Optional free-text guidance for the judge. Returns None when left blank."""
+    if from_profile and _new_form_values(f"{key}:instructions"):
+        instructions = st.session_state.get("form_instructions")
+        if instructions is not None:
+            fill(f"{key}:instructions", instructions)
     with st.expander("Judge instructions (optional)"):
         text = st.text_area(
             "Guidance for the judge",

@@ -67,6 +67,14 @@ def nav(page: Page, label: str) -> None:
     idle(page)
 
 
+def pick_judge(page: Page, name: str) -> None:
+    """Choose a judge in the controls at the top of an evaluation page."""
+    page.get_by_role("button", name=re.compile(r"Judge: ")).click()
+    page.get_by_text(name, exact=True).click()
+    idle(page)
+    page.keyboard.press("Escape")
+
+
 def shot(page: Page, name: str) -> None:
     page.screenshot(path=str(SHOTS / f"{name}.png"), full_page=True)
 
@@ -89,7 +97,6 @@ with sync_playwright() as p:
 
     # --- Overview ----------------------------------------------------------------------
     check("overview: title", text_visible(page, r"^LLM-as-Judge$"))
-    check("overview: live judge offered", text_visible(page, r"Live LLM \(groq\)"))
     check("overview: live judging banner", text_visible(page, r"Live judging with"))
     check("sidebar: demo quota shown", text_visible(page, r"6/6 live judge calls left"))
     no_exceptions(page, "overview")
@@ -97,6 +104,8 @@ with sync_playwright() as p:
 
     # --- Playground: live pairwise -----------------------------------------------------
     nav(page, "Playground")
+    check("playground: names its judge", text_visible(page, r"Judge: groq/openai/gpt-oss-120b"))
+    check("playground: says what a click costs", text_visible(page, r"Takes 1 judge call"))
     page.get_by_text("Summary", exact=True).first.click()
     idle(page)
     task_box = page.get_by_label("Task").first
@@ -112,12 +121,14 @@ with sync_playwright() as p:
     check("playground: live verdict", text_visible(page, r"preferred overall|tie overall", 120_000))
     check("playground: live badge", text_visible(page, r"Judged by groq/openai/gpt-oss-120b"))
     check("sidebar: quota decremented", text_visible(page, r"5/6 live judge calls left"))
+    page.get_by_role("button", name="Save to history").first.click()
+    idle(page)
+    check("playground: result saved", text_visible(page, r"Saved in the 'playground' experiment"))
     no_exceptions(page, "playground live")
     shot(page, "02_playground_live")
 
     # --- Switch to mock ----------------------------------------------------------------
-    page.get_by_text("Mock (offline, not an LLM)").click()
-    idle(page)
+    pick_judge(page, "Mock (offline, not an LLM)")
     page.get_by_role("button", name="Compare", exact=True).click()
     idle(page)
     check("playground: mock badge", text_visible(page, r"Mock judge \(not an LLM\)"))
@@ -250,6 +261,20 @@ with sync_playwright() as p:
     no_exceptions(page, "analytics")
     shot(page, "09a_analytics")
 
+    # --- Judge profiles ----------------------------------------------------------------
+    nav(page, "Judge profiles")
+    page.get_by_label("Name", exact=True).fill("Both ways")
+    page.get_by_text("Judge pairs in both orders").last.click()
+    idle(page)
+    page.get_by_role("button", name="Save profile").click()
+    idle(page)
+    check("profiles: saved", text_visible(page, r"Saved 'Both ways'"))
+    page.get_by_role("button", name="Use", exact=True).click()
+    idle(page)
+    check("profiles: in use", text_visible(page, r"Profile 'Both ways', both orders"))
+    no_exceptions(page, "profiles")
+    shot(page, "09c_profiles")
+
     # --- Settings ----------------------------------------------------------------------
     nav(page, "Settings")
     check("settings: limits section", text_visible(page, r"^Limits in effect$"))
@@ -264,8 +289,7 @@ with sync_playwright() as p:
 
     # --- Quota exhaustion on the live judge --------------------------------------------
     nav(page, "Playground")
-    page.get_by_text("Live LLM (groq)").click()
-    idle(page)
+    pick_judge(page, "Live LLM (groq)")
     page.get_by_role("tab", name="Compare two outputs").click()
     page.get_by_text("Summary", exact=True).first.click()
     idle(page)
@@ -279,7 +303,7 @@ with sync_playwright() as p:
             exhausted = True
             break
     check("quota: session budget enforced", exhausted, f"after {attempts} more compare(s)")
-    check("quota: offers mock instead", text_visible(page, r"Pick 'Mock' in the sidebar"))
+    check("quota: offers mock instead", text_visible(page, r"Pick 'Mock' under Judge"))
     no_exceptions(page, "quota")
     shot(page, "10_quota")
     browser.close()

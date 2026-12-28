@@ -49,6 +49,7 @@ PAGES = [
     "compare",
     "analytics",
     "reliability",
+    "profiles",
     "settings",
     "about",
 ]
@@ -83,7 +84,7 @@ def test_every_page_renders(app, page):
 def test_overview_explains_the_mock_judge(app):
     assert app.title[0].value == "LLM-as-Judge"
     assert any("offline mock judge" in i.value for i in app.info)
-    assert app.radio(key="judge_mode").value == "mock"
+    assert app.session_state["judge_mode"] == "mock"
 
 
 def test_playground_compares_two_outputs(app):
@@ -559,6 +560,12 @@ def _fill_comparison(at: AppTest) -> None:
     at.text_area(key="pw:b").set_value("An interface.")
 
 
+def _pick(at: AppTest, form: str, *names: str) -> AppTest:
+    """Choose criteria, which may be new ones, without running the page yet."""
+    at.multiselect(key=f"{form}:criteria").set_value(list(names))
+    return at
+
+
 uploads = pytest.mark.skipif(
     not hasattr(AppTest, "file_uploader"), reason="this Streamlit can't simulate uploads"
 )
@@ -589,9 +596,9 @@ def test_settings_page_opens_with_every_value_the_server_accepts(tmp_path, monke
 def test_a_custom_criterion_that_names_a_preset_counts_once(app):
     _open(app, "playground")
     _fill_comparison(app)
-    app.text_input(key="pw:custom").set_value("helpfulness, Politeness, POLITENESS").run()
-    weights = [s.label for s in app.slider if (s.key or "").startswith("pw:w:")]
-    assert weights == ["Helpfulness", "Politeness"]
+    _pick(app, "pw", "helpfulness", "Politeness", "POLITENESS").run()
+    weights = [n.key for n in app.number_input if (n.key or "").startswith("pw:weight:")]
+    assert weights == ["pw:weight:Helpfulness", "pw:weight:Politeness"]
     app.button(key="pw:run").click().run()
     assert not app.exception and not app.error
 
@@ -599,7 +606,7 @@ def test_a_custom_criterion_that_names_a_preset_counts_once(app):
 def test_an_unusable_custom_criterion_is_explained_and_left_out(app):
     _open(app, "playground")
     _fill_comparison(app)
-    app.text_input(key="pw:custom").set_value("long " * 30).run()
+    _pick(app, "pw", "Helpfulness", "long " * 30).run()
     assert not app.exception
     assert any("at most 120 characters" in e.value for e in app.error)
     app.button(key="pw:run").click().run()
@@ -783,7 +790,7 @@ def test_a_comparison_stays_until_its_inputs_change(app):
     app.button(key="pw:run").click().run()
     verdict = [s.value for s in app.subheader]
     assert verdict
-    app.sidebar.toggle(key="mitigate_bias").set_value(True).run()
+    app.toggle(key="mitigate_bias").set_value(True).run()
     assert [s.value for s in app.subheader] == verdict
     app.text_area(key="pw:b").set_value("Something else entirely.").run()
     assert not app.subheader  # a verdict about other text would mislead
@@ -798,12 +805,13 @@ def test_a_comparison_stays_until_its_inputs_change(app):
         ("reliability", "rel:run"),
     ],
 )
-def test_other_results_stay_when_the_sidebar_is_used(app, page, button):
+def test_other_results_stay_when_the_judge_is_changed(app, page, button):
     _open(app, page)
     app.button(key=button).click().run()
     metrics = [(m.label, m.value) for m in app.metric]
     assert metrics
-    app.sidebar.toggle(key="mitigate_bias").set_value(True).run()
+    app.session_state["mitigate_bias"] = True
+    app.run()
     assert not app.exception
     assert [(m.label, m.value) for m in app.metric] == metrics
 
@@ -947,23 +955,30 @@ def test_text_is_drawn_again_when_a_click_reopens_the_same_page(app):
 def test_criteria_weights_and_the_verdict_survive_a_visit_to_another_page(app):
     _open(app, "playground")
     _fill_comparison(app)
-    app.multiselect(key="pw:criteria").set_value(["Safety"])
-    app.text_input(key="pw:custom").set_value("Politeness").run()
-    app.slider(key="pw:w:Politeness").set_value(3.0).run()
+    _pick(app, "pw", "Safety", "Politeness").run()
+    app.text_area(key="pw:description:Politeness").set_value("No insults.")
+    app.number_input(key="pw:weight:Politeness").set_value(3.0).run()
     app.button(key="pw:run").click().run()
     verdict = [s.value for s in app.subheader]
     assert verdict
     _visit_another_page(app, "playground")
-    assert app.multiselect(key="pw:criteria").value == ["Safety"]
-    assert app.text_input(key="pw:custom").value == "Politeness"
-    assert app.slider(key="pw:w:Politeness").value == 3.0
+    assert app.multiselect(key="pw:criteria").value == ["Safety", "Politeness"]
+    assert app.text_area(key="pw:description:Politeness").value == "No insults."
+    assert app.number_input(key="pw:weight:Politeness").value == 3.0
     assert [s.value for s in app.subheader] == verdict
 
 
 @pytest.mark.parametrize(
     ("page", "edited", "after"),
     [
-        ("playground", [{"id": "one", "output": "First."}, {"id": None, "output": "Second."}], 2),
+        (
+            "playground",
+            [
+                {"id": "one", "output": "First.", "model": "qwen3-32b"},
+                {"id": None, "output": "Second.", "model": None},
+            ],
+            2,
+        ),
         ("rag", [{"passage": "Only passage."}], 1),
         ("rag", [], 1),  # every row deleted: a blank row keeps the table's columns
     ],

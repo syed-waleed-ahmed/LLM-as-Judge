@@ -10,6 +10,7 @@ import streamlit as st
 
 from dashboard import charts
 from dashboard.inputs import criteria_picker
+from dashboard.judge_bar import judge_bar, run_button
 from dashboard.layout import chart_theme
 from dashboard.render import render_human_agreement, render_summary
 from dashboard.results import (
@@ -43,6 +44,7 @@ st.caption(
     "human_winner column (A, B, tie, or votes such as A|A|tie) also show how well the judge "
     "agrees with people."
 )
+judge_bar()
 
 source = st.radio("Source", ["Bundled sample", "Upload a file"], horizontal=True, key="ds:source")
 records, report = [], None
@@ -126,7 +128,12 @@ if records:
             )
         )
 
-    clicked = st.button(f"Evaluate {len(records)} row(s)", type="primary", key="ds:run")
+    clicked = run_button(
+        f"Evaluate {len(records)} row(s)",
+        key="ds:run",
+        calls=len(records),
+        pairs=report is not None and report.kind == "pairwise",
+    )
     if clicked:
         forget_results("ds")
     if clicked and (criteria or st.error("Choose at least one criterion.")):

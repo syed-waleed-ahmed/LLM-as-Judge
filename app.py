@@ -22,8 +22,8 @@ ROOT = Path(__file__).resolve().parent
 reload_if_stale(ROOT)  # before anything below imports the package
 
 from dashboard.inputs import keep_inputs  # noqa: E402
-from dashboard.layout import render_readable_accents, render_sidebar, render_sidebar_status  # noqa: E402
-from dashboard.session import package_version_mismatch  # noqa: E402
+from dashboard.layout import render_readable_accents, render_sidebar_status  # noqa: E402
+from dashboard.session import keep_judge_choices, package_version_mismatch  # noqa: E402
 from dashboard.text import plain  # noqa: E402
 from llm_judge.experiments import StoreUnavailableError  # noqa: E402
 
@@ -63,14 +63,15 @@ navigation = st.navigation(
             st.Page(f"{VIEWS}/run.py", title="Run", visibility="hidden"),
         ],
         "App": [
+            st.Page(f"{VIEWS}/profiles.py", title="Judge profiles", icon=":material/tune:"),
             st.Page(f"{VIEWS}/settings.py", title="Settings", icon=":material/settings:"),
             st.Page(f"{VIEWS}/about.py", title="About", icon=":material/info:"),
         ],
     }
 )
 keep_inputs(navigation.url_path)
+keep_judge_choices()
 render_readable_accents()
-render_sidebar()
 try:
     navigation.run()
 except StoreUnavailableError as exc:

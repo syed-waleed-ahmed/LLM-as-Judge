@@ -539,3 +539,11 @@ def test_row_flags_put_the_strongest_reason_first(scores, codes, flags):
     )
     assert row_flags(row, tie_margin=0.05) == flags
     assert row_flags(row.model_copy(update={"ok": False}), tie_margin=0.05) == []
+
+
+def test_differing_criteria_are_named_in_words():
+    from llm_judge.experiments.compare import _short
+
+    assert _short(["Safety", "Helpfulness"]) == "Safety, Helpfulness"  # was a Python list
+    assert _short([]) == "none"
+    assert _short(True) == "on"

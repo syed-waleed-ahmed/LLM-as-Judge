@@ -17,6 +17,7 @@ T = TypeVar("T")
 #: Marks results saved by this copy of the module. After a reload (dashboard/reload.py) the
 #: old ones are instances of classes that no longer exist, so they aren't shown again.
 _LOADED = object()
+_KEEP_EXPLORING = "Pick 'Mock' under Judge at the top of the page to keep exploring."
 
 
 def run_safely(action: Callable[[], T]) -> T | None:
@@ -24,7 +25,7 @@ def run_safely(action: Callable[[], T]) -> T | None:
     try:
         result = action()
     except QuotaExceededError as exc:
-        st.warning(f"{plain(exc)} Pick 'Mock' in the sidebar to keep exploring.")
+        st.warning(f"{plain(exc)} {_KEEP_EXPLORING}")
         return None
     except ConfigurationError as exc:
         st.error(f"Configuration problem: {plain(exc)}")
@@ -53,7 +54,7 @@ def show_stop_reason(stop_reason: str | None) -> None:
     """Explain a dataset run that stopped early (e.g. a used-up call budget)."""
     if stop_reason:
         st.warning(
-            f"{plain(stop_reason)} Pick 'Mock' in the sidebar to keep exploring.",
+            f"{plain(stop_reason)} {_KEEP_EXPLORING}",
             icon=":material/hourglass_empty:",
         )
 

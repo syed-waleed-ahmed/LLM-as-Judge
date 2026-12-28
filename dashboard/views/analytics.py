@@ -233,7 +233,7 @@ with bias_tab:
     ):
         st.caption(
             "None of these runs used position-bias mitigation, so position inconsistency "
-            "couldn't be measured. Turn it on in the sidebar to measure it directly."
+            "couldn't be measured. Judge both orders to measure it directly."
         )
 
 # --- reliability (operational) ---------------------------------------------------------

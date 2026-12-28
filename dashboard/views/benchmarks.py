@@ -6,6 +6,7 @@ from typing import Any
 
 import streamlit as st
 
+from dashboard.judge_bar import judge_bar, run_button
 from dashboard.render import render_summary
 from dashboard.results import (
     forget_results,
@@ -26,6 +27,7 @@ st.caption(
     "(system-alpha, system-beta) are neutral labels, not real models. They're too small to "
     "rank real models; use them to see the pipeline work end to end."
 )
+judge_bar()
 
 name = st.selectbox(
     "Benchmark",
@@ -53,7 +55,7 @@ def record(saved: dict[str, Any]) -> None:
     )
 
 
-if st.button("Run benchmark", type="primary", key="bm:run"):
+if run_button("Run benchmark", key="bm:run", calls=len(records), pairs=sample.kind == "pairwise"):
     forget_results("bm")
     judge = current_judge()
     bar = st.progress(0.0, text="Starting...")
@@ -76,8 +78,8 @@ if saved := saved_result("bm", name):
     if run.succeeded:
         if provider_name(saved["judge"].provider) == "mock":
             st.warning(
-                "These scores come from the mock heuristic, not an LLM. Switch to the live "
-                "judge in the sidebar for real judgments.",
+                "These scores come from the mock heuristic, not an LLM. Pick a live judge at "
+                "the top of the page for real judgments.",
                 icon=":material/science:",
             )
         render_summary(summarize(run), key="bm")

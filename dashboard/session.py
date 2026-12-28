@@ -18,6 +18,7 @@ import hashlib
 import os
 import re
 from pathlib import Path
+from typing import Any
 
 import streamlit as st
 
@@ -34,6 +35,14 @@ from llm_judge.providers import (
 
 #: Judging settings a visitor may change for their own session (Settings page).
 SESSION_SETTINGS = ("temperature", "tie_margin")
+#: The setting that names each built-in provider's model.
+MODEL_SETTINGS = {
+    "groq": "groq_model",
+    "ollama": "ollama_model",
+    "openai_compatible": "openai_model",
+}
+#: The choices of judge that outlive the page they were made on.
+_JUDGE_CHOICES = ("judge_mode", "mitigate_bias", *(f"set:{name}" for name in SESSION_SETTINGS))
 #: Rows one dataset run evaluates at most, outside the public demo.
 _MAX_ROWS = 200
 _DEMO_MAX_CRITERIA = 8
@@ -81,31 +90,50 @@ def live_status(settings: Settings) -> tuple[bool, str]:
 
 
 def judge_mode() -> str:
-    """``"live"`` or ``"mock"``, as chosen in the sidebar."""
+    """``"live"`` or ``"mock"``, as chosen at the top of an evaluation page."""
     return str(st.session_state.get("judge_mode", "mock"))
 
 
+def mitigates_bias() -> bool:
+    """Whether this session judges pairs in both orders."""
+    return bool(st.session_state.get("mitigate_bias", False))
+
+
 def session_settings() -> Settings:
-    """The settings with this session's choices from the Settings page applied."""
+    """The settings with this session's choices applied: the Settings page's, and a profile's."""
     settings = app_settings()
-    overrides = {
-        name: st.session_state[f"set:{name}"]
+    state = st.session_state
+    overrides: dict[str, Any] = {
+        name: state[f"set:{name}"]
         for name in SESSION_SETTINGS
-        if st.session_state.get(f"set:{name}") is not None
+        if state.get(f"set:{name}") is not None
     }
+    if state.get("judge:provider"):
+        overrides["provider"] = state["judge:provider"]
+        if state.get("judge:model") and (field := MODEL_SETTINGS.get(state["judge:provider"])):
+            overrides[field] = state["judge:model"]
+        # A judge can't fall back to itself, and the registry refuses a setup that says so.
+        overrides["fallback_providers"] = ",".join(
+            name
+            for name in settings.fallback_providers.split(",")
+            if name.strip() != state["judge:provider"]
+        )
     return settings.model_copy(update=overrides) if overrides else settings
 
 
-def keep_session_settings() -> None:
-    """Keep the Settings page's choices while other pages are open.
+def keep_judge_choices() -> None:
+    """Start with a live judge if there is one, and keep the visitor's choices on every page.
 
     Streamlit drops a widget's value once its page isn't shown, so without this the choices
     would be gone by the time a visitor judges anything. Writing a value back keeps it.
     """
-    for name in SESSION_SETTINGS:
-        key = f"set:{name}"
-        if key in st.session_state:
-            st.session_state[key] = st.session_state[key]
+    state = st.session_state
+    options = ["live", "mock"] if live_status(session_settings())[0] else ["mock"]
+    if state.get("judge_mode") not in options:
+        state["judge_mode"] = options[0]
+    for key in _JUDGE_CHOICES:
+        if key in state:
+            state[key] = state[key]
 
 
 def with_demo_caps(settings: Settings) -> Settings:
@@ -176,18 +204,23 @@ def demo_budgets(settings: Settings) -> tuple[CallBudget, CallBudget]:
 
 def current_judge(*, mitigate: bool | None = None, temperature: float | None = None) -> Judge:
     """The judge for this session, with demo safeguards applied when enabled."""
-    # Per-session choices from the Settings page; an explicit argument still wins.
+    # This session's choices; an explicit argument still wins.
     session = with_demo_caps(session_settings())
     if temperature is None:
         temperature = session.temperature
     if mitigate is None:
-        mitigate = bool(st.session_state.get("mitigate_bias", False))
+        mitigate = mitigates_bias()
     live = judge_mode() == "live"
-    # A demo session keeps its runs in memory only, next to the texts on its pages, so its runs
-    # can hold the judged texts too.
+    # Everything a visitor can't change stays as the server has it. A demo session keeps its
+    # runs in memory only, next to the texts on its pages, so its runs hold the texts too.
+    own = {
+        name: getattr(session, name)
+        for name in ("provider", "fallback_providers", *MODEL_SETTINGS.values())
+    }
     server = app_settings()
     server = server.model_copy(
         update={
+            **own,
             "temperature": temperature,
             "store_inputs": server.store_inputs or server.demo_mode,
         }

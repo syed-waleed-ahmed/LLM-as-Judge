@@ -106,13 +106,13 @@ exception or browser console error. See the script's docstring for setup.
 
 ### Smoke test after deploying
 
-1. **Overview** loads. The sidebar shows *Live LLM (groq)* when a key is
-   configured, and only *Mock* otherwise.
+1. **Overview** loads. On the Playground, *Judge* at the top of the page offers
+   *Live LLM (groq)* when a key is configured, and only *Mock* otherwise.
 2. **Playground → Compare two outputs.** Load the *Summary* example, then
    click Compare. You should see a red "Judged by groq/<model>" badge, the scores
    and the per-criterion chart. The sidebar quota caption goes down by one (by two
    with bias mitigation on).
-3. Switch the sidebar to **Mock** and compare again. You should see a yellow
+3. Open *Judge* at the top of the page, pick **Mock** and compare again. You should see a yellow
    "Mock judge (not an LLM)" badge.
 4. **Benchmarks:** run `safety`. **Compare runs:** run it a second time and
    compare the two runs. The verdict is usually "No significant change".

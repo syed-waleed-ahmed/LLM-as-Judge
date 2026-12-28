@@ -4,9 +4,16 @@ from __future__ import annotations
 
 import streamlit as st
 
+from dashboard.activity import health_of, score_agreement_of
 from dashboard.inspector import render_row, row_columns, row_table, run_criteria
 from dashboard.layout import end_page
-from dashboard.render import render_judge_badge, render_summary
+from dashboard.render import (
+    pass_threshold_input,
+    render_judge_badge,
+    render_label_agreement,
+    render_score_agreement,
+    render_summary,
+)
 from dashboard.runs import (
     COMPARE_PAGE,
     EXPERIMENTS_PAGE,
@@ -132,7 +139,10 @@ views: dict[str, tuple[str, list[StoredRow]]] = {
 if run.kind != "pairwise":  # a single score has no other side to be close to
     del views["close"]
 
-rows_tab, summary_tab, setup_tab = st.tabs(["Rows", "Summary", "How it was judged"])
+health = health_of(run)
+labelled = health.labels or health.scores
+tabs = ["Rows", "Summary", *(["Agreement with people"] if labelled else []), "How it was judged"]
+rows_tab, summary_tab, *people_tab, setup_tab = st.tabs(tabs)
 
 with rows_tab:
     state = st.session_state
@@ -207,6 +217,14 @@ with summary_tab:
         st.caption(f"The run took {run.duration_seconds:,.1f} s.")
     if run.notes:
         st.markdown(f"**Notes**  \n{plain(run.notes)}")
+
+for tab in people_tab:
+    with tab:
+        if health.labels:
+            render_label_agreement(health.labels)
+        else:
+            threshold = pass_threshold_input("run:pass")
+            render_score_agreement(score_agreement_of(run, threshold))
 
 with setup_tab:
     criteria = run_criteria(run)

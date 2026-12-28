@@ -71,6 +71,7 @@ instructions.
 | `llm_judge.jobs` | `JobManager` (a bounded background queue for dataset runs, with `submit`, `get`, `list`, `cancel` and `shutdown`) and `Job` (`info`, `wait`, `cancel`) |
 | `llm_judge.datasets` | `load_dataset`, `load_rows` (in-memory rows only, for untrusted input), `validate_dataset`, `DatasetRunner` (its `fingerprint(records)` names the rows and how they are judged, for example for a checkpoint), `write_outcomes`, `summarize`, `load_sample`, `sample_records`, `split_records` |
 | `llm_judge.experiments` | `ExperimentStore(location)` (a SQLite path, `:memory:` or a `postgresql://` URL; `.backend`, and `.location` with the password redacted; `save_review`, `list_reviews`, `save_profile`, `list_profiles`; `list_runs` and `count_runs` filter and search), `record_dataset_run`, `compare_runs`, `row_deltas`, `row_flags` (why a row deserves a look), `run_health` (flagged rows, failures by cause, time per verdict and agreement with labels, from a run's stored rows), `run_report`, `confidence_interval` |
+| `llm_judge.calibration` | `measure_score_agreement(outcomes_or_stored_rows, pass_threshold=None)`, `agreement_with_scores(rows)` for a recorded run, `corrected_rate(passed, sensitivity=, specificity=)`, `score_agreement_markdown`, `score_agreement_rows`, `ScoreAgreementReport` |
 | `llm_judge.human_agreement` | `measure_human_agreement(outcomes)`, `agreement_with_labels(rows)` for a recorded run, `human_agreement_markdown`, `human_agreement_rows`, `HumanAgreementReport` |
 | `llm_judge.reliability` | `measure_consistency`, `judge_agreement`, `cohen_kappa`, `spearman` |
 | `llm_judge.providers` | `LLMProvider` (implement `complete_json`) or `RequestProvider` (`complete_request(JudgeRequest) -> JudgeReply`, which adds tokens), `GroqProvider`, `OllamaProvider`, `OpenAICompatibleProvider`, `MockProvider`, `QuotaProvider`, `CallBudget`, `build_provider`, `register_provider`, `provider_names` |
@@ -103,7 +104,7 @@ Global options: `--provider {groq,ollama,openai_compatible,mock}` and
 | `llm-judge agent` | Agent evaluation from `--trace-file` |
 | `llm-judge consistency` | Repeated-judgment consistency (`--samples`, `--temperature`) |
 | `llm-judge batch` | Dataset evaluation with checkpoints (`--resume`, `--max-calls`, `--sample`, `--limit`, `--skip-invalid`, `--experiment`) |
-| `llm-judge validate` | Measure the judge against the `human_winner` labels of a pairwise dataset (`--report` for Markdown, `--single-order`, and the `batch` options) |
+| `llm-judge validate` | Measure the judge against the `human_winner` labels of a pairwise dataset or the `human_score` labels of a graded one (`--report` for Markdown, `--single-order` for pairs, `--human-scale` and `--pass-threshold` for grades, and the `batch` options) |
 | `llm-judge benchmark` | Run a bundled sample or a dataset file and print per-model statistics |
 | `llm-judge datasets` | `validate`, `samples`, `export` |
 | `llm-judge experiments` | `list`, `runs`, `show`, `compare` (`--fail-on-regression`), `agreement`, `report` (Markdown, optional `--baseline`), `export`, `delete` |

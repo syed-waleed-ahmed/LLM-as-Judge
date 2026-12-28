@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
+from ..calibration import measure_score_agreement, score_agreement_markdown
 from ..datasets import (
     KINDS,
     SAMPLE_DATASETS,
     DatasetKind,
     DatasetRunner,
     PairwiseRecord,
+    PointwiseRecord,
     Record,
     RunReport,
     load_dataset,
@@ -43,6 +46,7 @@ from .output import (
     print_human_agreement,
     print_json,
     print_run_summary,
+    print_score_agreement,
     write_text,
 )
 
@@ -51,8 +55,34 @@ _OUTPUT_SUFFIXES = (".csv", ".jsonl", ".ndjson", ".json")
 # --- options ------------------------------------------------------------------------------
 
 
+def _human_scale(value: str) -> tuple[float, float]:
+    match = re.fullmatch(r"(-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)", value.strip())
+    if not match or not float(match[1]) < float(match[2]):
+        raise argparse.ArgumentTypeError("use the lowest and highest score, such as 1-5")
+    return float(match[1]), float(match[2])
+
+
+def _pass_threshold(value: str) -> float:
+    number = float(value)
+    if not 0 < number <= 1:
+        raise argparse.ArgumentTypeError("must be above 0 and at most 1")
+    return number
+
+
+def _add_human_scale(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--human-scale",
+        type=_human_scale,
+        default=None,
+        metavar="LOW-HIGH",
+        help="Lowest and highest score people could give in the human_score column, such as "
+        "1-5 (default: 0-1).",
+    )
+
+
 def _add_run_options(p: argparse.ArgumentParser, *, labelled: bool = False) -> None:
-    """Options shared by the dataset commands; ``labelled`` ones are always pairwise."""
+    """Options shared by the dataset commands. ``labelled``: the rows are compared with people."""
+    _add_human_scale(p)
     if not labelled:
         p.add_argument(
             "--kind",
@@ -73,7 +103,7 @@ def _add_run_options(p: argparse.ArgumentParser, *, labelled: bool = False) -> N
             "--single-order",
             action="store_true",
             help="Judge each pair once instead of in both orders: half the calls, but "
-            "position bias is not measured.",
+            "position bias is not measured. Pairwise data only.",
         )
     else:
         p.add_argument(
@@ -145,7 +175,12 @@ def _check_output_path(path: str) -> None:
 
 def _load_records(args: argparse.Namespace, source: str, kind: DatasetKind | None) -> list[Record]:
     """The valid rows of a dataset file; with invalid ones it needs --skip-invalid."""
-    records, report = load_dataset(source, kind=kind, settings=load_settings(args))
+    records, report = load_dataset(
+        source, kind=kind, settings=load_settings(args), human_scale=args.human_scale
+    )
+    labels = [i.message for i in report.issues if i.field == "human_score" and not i.row]
+    for message in labels:
+        print(f"Warning: {message} Example: --human-scale 1-5", file=sys.stderr)
     if not report.ok:
         print_dataset_report(args, report)
         if not (args.skip_invalid and records):
@@ -154,15 +189,32 @@ def _load_records(args: argparse.Namespace, source: str, kind: DatasetKind | Non
     return records
 
 
-def _labelled_only(args: argparse.Namespace, records: list[Record]) -> list[Record]:
-    labelled: list[Record] = [r for r in records if isinstance(r, PairwiseRecord) and r.human_votes]
+def _is_labelled(record: Record) -> bool:
+    return bool(record.human_votes if isinstance(record, PairwiseRecord) else record.human_score)
+
+
+def _to_validate(args: argparse.Namespace, records: list[Record]) -> list[Record]:
+    """The rows worth judging: the labelled ones, and all of them for a corrected pass rate."""
+    pairwise = isinstance(records[0], PairwiseRecord) if records else True
+    if pairwise and (args.pass_threshold or args.human_scale):
+        raise CliError("--pass-threshold and --human-scale are for graded data, not for pairs")
+    if not pairwise and args.single_order:
+        raise CliError("--single-order is for pairwise data; a single output has no order")
+    labelled = [r for r in records if _is_labelled(r)]
     if not labelled:
         raise CliError(
             "no row has a human label; add a human_winner column with A, B or tie "
             "(several votes: 'A|A|tie')"
+            if pairwise
+            else "no row has a human label that can be used; add a human_score column with "
+            "people's scores (several: '4|5|4'), and --human-scale if they are not from 0 to 1"
         )
-    if len(labelled) < len(records):
-        info(args, f"Skipping {len(records) - len(labelled)} row(s) without a human label.")
+    others = len(records) - len(labelled)
+    if others and args.pass_threshold:
+        info(args, f"{others} row(s) have no human label. Their pass rate will be corrected.")
+        return records
+    if others:
+        info(args, f"Skipping {others} row(s) without a human label.")
     return labelled
 
 
@@ -299,16 +351,27 @@ def _batch(args: argparse.Namespace) -> int:
 def add_validate(commands: Commands) -> None:
     p = commands.add_parser(
         "validate",
-        help="Measure the judge against human labels: agreement, position and length bias.",
+        help="Measure the judge against human labels: agreement, bias and pass rates.",
+        description="Pairwise data needs a human_winner column, and graded data a human_score "
+        "column.",
     )
     p.add_argument(
         "--input",
         required=True,
-        help="Pairwise dataset with a human_winner column: A, B or tie, or several votes "
-        "as 'A|A|tie'.",
+        help="Pairwise dataset with a human_winner column (A, B or tie, or several votes as "
+        "'A|A|tie'), or graded dataset with a human_score column (such as 0.8, pass, or 4|5|4).",
     )
     p.add_argument("--output", required=True, help="Every verdict: .csv, .jsonl or .json.")
     p.add_argument("--report", default=None, help="Also write a Markdown report to this file.")
+    p.add_argument(
+        "--pass-threshold",
+        type=_pass_threshold,
+        default=None,
+        metavar="SCORE",
+        help="Graded data: count scores of at least this much (0 to 1) as a pass, and report how "
+        "often the judge passes what people pass. Rows without a label are judged too, and their "
+        "pass rate is corrected for the judge's errors.",
+    )
     _add_run_options(p, labelled=True)
     _add_checkpoint_options(p)
     p.set_defaults(handler=_validate)
@@ -316,25 +379,36 @@ def add_validate(commands: Commands) -> None:
 
 def _validate(args: argparse.Namespace) -> int:
     _check_output_path(args.output)
-    records = _load_records(args, args.input, "pairwise")
-    records = _select(args, _labelled_only(args, records))
+    records = _select(args, _to_validate(args, _load_records(args, args.input, None)))
     criteria = build_criteria(args.criteria, args.weights) if args.criteria else None
     checkpoint = _checkpoint_path(args)
     run, judge = _run(args, records, criteria, checkpoint)
     write_outcomes(run.outcomes, args.output)
     _record_if_asked(args, run, judge, args.input)
-    if run.interrupted and not run.succeeded:
+    if run.interrupted and not any(o.ok and _is_labelled(o.record) for o in run.outcomes):
         return _finish(run, checkpoint)  # nothing to measure yet
-    report = measure_human_agreement(run.outcomes, tie_margin=judge.settings.tie_margin)
-    if args.json:
-        print_json(report)
-    else:
-        print_human_agreement(report)
+    markdown = _print_agreement(args, run, judge)
     info(args, f"\nWrote {len(run.outcomes)} verdict(s) to {args.output}.")
     if args.report:
-        out = write_text(args.report, human_agreement_markdown(report))
-        info(args, f"Wrote the report to {out}")
+        info(args, f"Wrote the report to {write_text(args.report, markdown)}")
     return _finish(run, checkpoint)
+
+
+def _print_agreement(args: argparse.Namespace, run: RunReport, judge: Judge) -> str:
+    """Compare the run with its labels, print the result and return it as Markdown."""
+    if isinstance(run.outcomes[0].record, PointwiseRecord):
+        scores = measure_score_agreement(run.outcomes, pass_threshold=args.pass_threshold)
+        if args.json:
+            print_json(scores)
+        else:
+            print_score_agreement(scores)
+        return score_agreement_markdown(scores)
+    pairs = measure_human_agreement(run.outcomes, tie_margin=judge.settings.tie_margin)
+    if args.json:
+        print_json(pairs)
+    else:
+        print_human_agreement(pairs)
+    return human_agreement_markdown(pairs)
 
 
 # --- benchmark ----------------------------------------------------------------------------
@@ -392,6 +466,7 @@ def add_datasets(commands: Commands) -> None:
     validate = actions.add_parser("validate", help="Check a dataset file and report problems.")
     validate.add_argument("path", help="Dataset file.")
     validate.add_argument("--kind", choices=KINDS, default=None)
+    _add_human_scale(validate)
     validate.add_argument("--json", action="store_true", help="Print the full report as JSON.")
     validate.set_defaults(handler=_check_dataset)
 
@@ -405,7 +480,9 @@ def add_datasets(commands: Commands) -> None:
 
 
 def _check_dataset(args: argparse.Namespace) -> int:
-    report = validate_dataset(args.path, kind=args.kind, settings=load_settings(args))
+    report = validate_dataset(
+        args.path, kind=args.kind, settings=load_settings(args), human_scale=args.human_scale
+    )
     if args.json:
         print_json(report)
     else:

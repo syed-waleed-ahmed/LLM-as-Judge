@@ -13,6 +13,7 @@ from collections.abc import Sequence
 
 from pydantic import BaseModel, Field
 
+from ..calibration import ScoreLabelAgreement, agreement_with_scores
 from ..human_agreement import LabelAgreement, agreement_with_labels
 from ..providers.fallback import fallback_judges
 from .flags import row_flags, run_tie_margin
@@ -40,6 +41,8 @@ class RunHealth(BaseModel):
     latency_p95: float | None = None
     #: How often the verdicts match the ``human_winner`` labels of a pairwise dataset.
     labels: LabelAgreement | None = None
+    #: How close the grades are to the ``human_score`` labels of a graded dataset.
+    scores: ScoreLabelAgreement | None = None
 
 
 def run_health(run: RunInfo, rows: Sequence[StoredRow]) -> RunHealth:
@@ -61,6 +64,7 @@ def run_health(run: RunInfo, rows: Sequence[StoredRow]) -> RunHealth:
         latency_median=_percentile(seconds, 0.5),
         latency_p95=_percentile(seconds, 0.95),
         labels=agreement_with_labels(rows),
+        scores=agreement_with_scores(rows),
     )
 
 

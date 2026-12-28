@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -201,6 +202,59 @@ def test_analytics_shows_agreement_with_people_over_time(start, store):
     assert judge["y"] == [1.0, 0.5]
     table = at.dataframe[0].value
     assert list(table["votes"]) == [4, 8] and list(table["run"]) == ["labels A", "labels A|B"]
+
+
+def _scored(store, scores: Sequence[str | None], name: str) -> RunInfo:
+    """A graded run in which the judge gives each output one point more than the last."""
+    records = [
+        PointwiseRecord(id=f"q{i}", task_description=f"Task {i}", output=f"o{i}", human_score=score)
+        for i, score in enumerate(scores)
+    ]
+    grade = re.compile(r"\no(\d)\n")
+    return _record(
+        store,
+        records,
+        lambda text: make_pointwise_payload(("Clarity", 1 + int(grade.search(text)[1]))),
+        name,
+        experiment="graded",
+    )
+
+
+def test_analytics_shows_how_grades_follow_human_scores(start, store):
+    _scored(store, [None] * 6, "no labels")
+    _scored(store, ["0", "0.2", "0.4", "0.6", "0.8", "1"], "same order")
+    _scored(store, ["1", "0.8"], "two labels")
+    at = start("analytics")
+    at.session_state["an:tab"] = "Agreement with people"
+    at.run()
+    assert not at.exception, at.exception
+    [chart] = at.get("plotly_chart")
+    assert json.loads(chart.proto.spec)["data"][0]["y"] == [1.0]  # two rows have no correlation
+    table = at.dataframe[0].value.set_index("run")
+    assert list(table.index) == ["same order", "two labels"]
+    assert table["number"].to_list()[0] == 1 and table["number"].isna().to_list() == [False, True]
+
+
+@pytest.mark.parametrize("kind", ["graded", "pairwise", "unlabelled"])
+def test_a_run_shows_its_agreement_with_people(start, store, kind):
+    if kind == "graded":
+        run = _scored(store, ["0", "0.2", "0.4", "0.6", "0.8", "1"], "labelled")
+    else:
+        extra = {"human_winner": "A|B"} if kind == "pairwise" else {}
+        payload = make_payload(make_entry("Clarity", 9, 2))
+        run = _record(store, _pairs(4, **extra), lambda _: payload, "pairs")
+    at = start()
+    at.query_params["id"] = run.id
+    _open(at, "run")
+    tabs = [tab.label for tab in at.tabs]
+    assert ("Agreement with people" in tabs) is (kind != "unlabelled")
+    figures = {m.label: m.value for m in at.metric}
+    assert figures.get("Agreement with human votes") == ("50.0%" if kind == "pairwise" else None)
+    if kind == "graded":
+        at.number_input(key="run:pass").set_value(0.5).run()
+        assert not at.exception, at.exception
+        measures = {m for d in at.dataframe if "Measure" in d.value for m in d.value["Measure"]}
+        assert {"Rank correlation with people", "Fails what people fail"} <= measures
 
 
 def test_analytics_shows_time_tokens_and_why_rows_failed(start, store):

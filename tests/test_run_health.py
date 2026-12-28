@@ -5,12 +5,19 @@ from __future__ import annotations
 import pytest
 
 from llm_judge import Judge
+from llm_judge.calibration import agreement_with_scores, measure_score_agreement
 from llm_judge.config import Settings
-from llm_judge.datasets import DatasetRunner, PairwiseRecord
+from llm_judge.datasets import DatasetRunner, PairwiseRecord, PointwiseRecord
 from llm_judge.experiments import ExperimentStore, StoredRow, record_dataset_run, run_health
 from llm_judge.human_agreement import agreement_with_labels, measure_human_agreement
 
-from .conftest import FnProvider, make_entry, make_payload, pairwise_records
+from .conftest import (
+    FnProvider,
+    make_entry,
+    make_payload,
+    make_pointwise_payload,
+    pairwise_records,
+)
 
 
 @pytest.fixture
@@ -106,6 +113,22 @@ def test_a_recorded_run_agrees_with_its_labels_as_the_live_report_does(store):
     assert stored.majority_baseline == live.majority_baseline
 
 
+def test_a_graded_run_is_as_close_to_people_as_the_live_report_says(store):
+    records = [
+        PointwiseRecord(id=f"r{i}", task_description="t", output=f"o{i}", human_score=score)
+        for i, score in enumerate(["0", "0.2|0.4", "0.4", "0.9", "1", None])
+    ]
+    scores = iter([2, 1, 5, 7, 10, 3])
+    run, report = _run(store, records, lambda _: make_pointwise_payload(("Clarity", next(scores))))
+    live = measure_score_agreement(report.outcomes, resamples=10)
+    stored = run_health(run, store.get_rows(run.id)).scores
+    assert stored is not None
+    assert (stored.rows, stored.votes) == (live.items, live.votes) == (5, 6)
+    assert stored.rank_correlation == live.rank_correlation is not None
+    assert (stored.mean_error, stored.baseline_error) == (live.mean_error, live.baseline_error)
+
+
 def test_a_run_without_labels_has_no_agreement(store):
     run, _ = _run(store, pairwise_records(2), lambda _: make_payload(make_entry("Clarity", 9, 2)))
     assert agreement_with_labels(store.get_rows(run.id)) is None
+    assert agreement_with_scores(store.get_rows(run.id)) is None

@@ -16,7 +16,7 @@ flowchart TB
     subgraph Application
         DS[datasets<br/>readers · validation · runner]
         EXP[experiments<br/>SQLite or Postgres store · comparison · reports]
-        REL[reliability · human_agreement<br/>consistency · agreement · validation]
+        REL[reliability · human_agreement · calibration<br/>consistency · agreement · validation]
         JOBS[jobs<br/>bounded job queue]
     end
     subgraph Core["Evaluation core"]
@@ -57,7 +57,7 @@ flowchart TB
 | Layer | Modules | Responsibility |
 |---|---|---|
 | Interfaces | `cli/`, `api/`, `app.py` + `dashboard/` | Parse input, call the core, present results. No evaluation logic. |
-| Application | `datasets/`, `experiments/`, `reliability.py`, `human_agreement.py`, `jobs.py` | Datasets at scale, persistence, statistics, background work |
+| Application | `datasets/`, `experiments/`, `reliability.py`, `human_agreement.py`, `calibration.py`, `estimates.py`, `jobs.py` | Datasets at scale, persistence, statistics, background work |
 | Core | `judge.py`, `pointwise.py`, `ranking.py`, `rag.py`, `agents.py` | Evaluation modes |
 | Core helpers | `prompts.py`, `parsing.py`, `scoring.py`, `diagnostics.py`, `metrics.py`, `models.py`, `csv_safety.py` | Prompting, validation, arithmetic, warnings, schemas |
 | Providers | `providers/` | LLM backends behind one protocol; quotas |
@@ -138,7 +138,10 @@ outcome to a JSONL checkpoint so that interrupted runs resume safely.
 `experiments.record_dataset_run` persists the outcomes with reproducibility
 metadata, and `compare_runs` pairs rows by id to detect regressions with
 confidence intervals. `human_agreement.measure_human_agreement` scores the
-outcomes of a labelled pairwise run against its human votes. Labels are left
+outcomes of a labelled pairwise run against its human votes, and
+`calibration.measure_score_agreement` those of a graded run against human
+scores. Only a single run's pass rate is ever corrected for the judge's errors,
+never a comparison, because one set of labels can reverse it. Labels are left
 out of the row fingerprint, because the judge never sees them, so relabelling
 a dataset keeps its checkpoint valid.
 

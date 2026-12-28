@@ -373,6 +373,38 @@ def test_a_labelled_upload_is_scored_against_the_human_votes(app, labelled):
     assert any("not an LLM" in c.value and "numbers" in c.value for c in app.caption) is labelled
 
 
+@pytest.mark.skipif(
+    not hasattr(AppTest, "file_uploader"), reason="this Streamlit can't simulate uploads"
+)
+def test_human_scores_on_another_scale_are_used_once_it_is_named(app):
+    rows = "".join(
+        f"Explain DNS,{'DNS maps the names of hosts to IPs ' * i},{1 + i % 5}\n"
+        for i in range(1, 7)
+    )
+    content = f"task_description,output,human_score\n{rows}".encode()
+    _open(app, "datasets")
+    app.radio(key="ds:source").set_value("Upload a file").run()
+    app.file_uploader(key="ds:upload").set_value(("graded.csv", content, "text/csv")).run()
+    assert any("lowest and highest score" in w.value for w in app.warning)
+    for box, value in zip([n for n in app.number_input if "human" in n.label], (1, 5), strict=True):
+        box.set_value(value)
+    app.run()
+    assert not any("human score" in w.value for w in app.warning)
+
+    app.button(key="ds:run").click().run()
+    assert not app.exception, app.exception
+    assert any("6 row(s) with 6 human score(s)" in c.value for c in app.caption)
+
+    def measures() -> set[str]:
+        return {m for d in app.dataframe if "Measure" in d.value for m in d.value["Measure"]}
+
+    assert "Rank correlation with people" in measures()
+    assert "Passes what people pass" not in measures()
+    app.number_input(key="ds:pass").set_value(0.5).run()
+    assert not app.exception, app.exception
+    assert "Passes what people pass" in measures()
+
+
 def test_demo_mode_is_labelled(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("JUDGE_PROVIDER", "mock")

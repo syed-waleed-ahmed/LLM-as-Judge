@@ -102,7 +102,7 @@ this project handles the parts that usually get skipped:
 |---|---|
 | **Library, CLI, UI & REST API** | One evaluation core, four ways to use it. |
 | **Evaluation modes** | Pairwise (A vs B), pointwise, reference-based, multi-candidate ranking, RAG (faithfulness, context precision/recall) and agent trajectories. |
-| **Judge validation** | `llm-judge validate` scores the judge against your human labels: agreement, kappa, position and length bias, each with a confidence interval and a yardstick. |
+| **Judge validation** | `llm-judge validate` scores the judge against your human labels, for pairs and for single grades: agreement, kappa, rank correlation, position and length bias, and a corrected pass rate, each with a confidence interval and a yardstick. |
 | **Judge reliability** | Repeated-judgment consistency with confidence intervals; inter-judge agreement (Cohen's kappa, Spearman). |
 | **Multi-criteria** | Score on several criteria at once (built-in or custom), with optional weights. |
 | **Bias mitigation** | Optional A/B order swapping to reduce position bias. |
@@ -197,7 +197,7 @@ A multi-page dashboard over the same engine:
 |---|---|
 | **Overview** | Recent runs with their failed rows and the flagged rows that nobody has reviewed, whether each experiment got better or worse since its last run, and the calls and tokens of the last 30 days. Without runs, where to begin |
 | **Playground** | Compare two outputs, grade one, check against a reference, or rank candidates. Describe your own criteria, their scales and weights, name the models behind the outputs, and save a result to the history |
-| **Datasets** | Upload CSV/JSON/JSONL/YAML (or pick a sample), validate, evaluate, chart, download and record results; with a `human_winner` column, see how well the judge agrees with people. A run goes on while you use other pages, can be cancelled, and continues with the rows that are left |
+| **Datasets** | Upload CSV/JSON/JSONL/YAML (or pick a sample), validate, evaluate, chart, download and record results; with a `human_winner` or `human_score` column, see how well the judge agrees with people. A run goes on while you use other pages, can be cancelled, and continues with the rows that are left |
 | **Benchmarks** | Run a bundled sample and see per-system statistics |
 | **RAG evaluation** | Faithfulness, answer relevance, context precision and recall, with claim-level verdicts |
 | **Agent evaluation** | Paste or upload a trace: deterministic checks plus a judged grade |
@@ -512,7 +512,10 @@ CLI: `llm-judge agent --trace-file trace.json`.
 ### Validating the judge against human labels
 
 A judge's verdicts are only worth something if they match what people would
-say about *your* data. Label some pairs yourself, then measure it:
+say about *your* data. Label some rows yourself, then measure it. Pairs take a
+`human_winner` column, and single outputs a `human_score` column.
+
+#### Pairs
 
 ```csv
 id,task_description,output_a,output_b,human_winner
@@ -550,7 +553,52 @@ the position check. From Python, call
 `llm_judge.human_agreement.measure_human_agreement(report.outcomes)` on any
 labelled pairwise run.
 
-The default judge has been measured this way on public MT-Bench votes. In a
+#### Single outputs
+
+```csv
+id,task_description,output,human_score
+1,Explain DNS,"DNS maps names to IP addresses.",5
+2,Explain DNS,"It's internet stuff.",1|2
+3,Explain DNS,"DNS is a phone book for hosts.",
+```
+
+`human_score` is a number, `pass` or `fail`, or several people's scores
+separated by `|`. Name the lowest and highest score people could give; without
+it, scores go from 0 to 1. It works the same with a `reference` column.
+
+```bash
+llm-judge validate --input graded.csv --output grades.jsonl --human-scale 1-5
+llm-judge validate --input graded.csv --output grades.jsonl --human-scale 1-5 --pass-threshold 0.7
+```
+
+| Question | Reported | Read against |
+|---|---|---|
+| Does the judge rank outputs as people do? | Spearman's rank correlation | 0 is no relation, 1 the same order |
+| Are its scores right? | The mean distance to people's scores | Always giving the average human score |
+| Is it lenient or harsh? | The judge's score minus people's | 0 |
+| Does it pick the right level? | Quadratically weighted kappa, when people chose among up to 11 levels | 0 is chance, 1 is perfect |
+| How well could it do? | How far the judge is from a person | How far two people are apart (needs several scores per row) |
+| What is its pass rate worth? | How often it passes what people pass, and fails what they fail (with `--pass-threshold`) | 100% |
+
+With `--pass-threshold` (from 0 to 1), the rows without a label are judged too,
+and their pass rate is **corrected for the judge's errors**. A judge that passes
+10% of the bad outputs reports the wrong rate, and judging more rows doesn't
+help. The correction is the Rogan-Gladen estimate with the interval of
+[Lee et al.](https://arxiv.org/abs/2511.21140), and has these limits:
+
+- The labelled rows must be a random part of the same data.
+- It's refused with fewer than 10 rows that people passed or 10 that they
+  failed, and for a judge that can't be told from a coin flip.
+- Never compare two systems by rates that the same labels corrected: the
+  comparison [can come out reversed](https://arxiv.org/abs/2605.06939). Compare
+  their runs instead, which this project never corrects.
+
+From Python, call
+`llm_judge.calibration.measure_score_agreement(report.outcomes)`.
+
+#### The default judge
+
+The default judge has been measured on public MT-Bench votes. In a
 30-pair pilot it agreed with 72% of the human votes (95% interval 54% to 85%),
 and with 82% of those where neither side said tie (64% to 92%). See
 the [benchmarks](docs/project/benchmarks.md#agreement-with-people-mt-bench)
@@ -584,8 +632,8 @@ from the columns:
 | Kind | Required columns | Optional |
 |---|---|---|
 | `pairwise` | `task_description`, `output_a`, `output_b` | `id`, `model_a`, `model_b`, `human_winner` |
-| `pointwise` | `task_description`, `output` | `id`, `model` |
-| `reference` | `task_description`, `output`, `reference` | `id`, `model` |
+| `pointwise` | `task_description`, `output` | `id`, `model`, `human_score` |
+| `reference` | `task_description`, `output`, `reference` | `id`, `model`, `human_score` |
 
 Common column names such as `prompt`, `question`, `response` and
 `ground_truth` are mapped automatically. An `id` column is optional; the row
@@ -864,7 +912,9 @@ src/llm_judge/           # Installable package (src layout)
 ├─ rag.py                # RAG verdicts -> faithfulness, context precision/recall
 ├─ agents.py             # Agent trace checks + judged trajectory grade
 ├─ reliability.py        # Consistency, Cohen's kappa, Spearman agreement
-├─ human_agreement.py    # The judge measured against human labels
+├─ human_agreement.py    # The judge measured against human votes on pairs
+├─ calibration.py        # The judge measured against human scores, corrected pass rates
+├─ estimates.py          # Rates, means and correlations with their intervals
 ├─ batch.py              # v1 batch API (kept for compatibility)
 ├─ cache.py              # Opt-in in-memory cache of identical temperature-0 results
 ├─ csv_safety.py         # Neutralises spreadsheet formulas in exported CSV cells

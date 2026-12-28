@@ -92,8 +92,8 @@ def welcome() -> None:
         st.markdown(
             "- Judge pairs **in both orders**. A judge can prefer whichever answer it reads "
             "first, and only the second order shows that.\n"
-            "- Add a `human_winner` column to a dataset, and its run shows how often the judge "
-            "**agrees with people**.\n"
+            "- Add people's verdicts to a dataset, in a `human_winner` or `human_score` column, "
+            "and its run shows how well the judge **agrees with people**.\n"
             "- **Repeat** a judgment on the Reliability page to see how much the scores vary.\n"
             "- Read the **flagged rows**. A warning never changes a score, so the decision "
             "stays yours."

@@ -496,6 +496,8 @@ def _flat_graded_row(outcome: RowOutcome, record: PointwiseRecord) -> dict[str, 
         row["exact_match"] = metrics.exact_match if metrics else ""
         row["missing_information"] = " | ".join(result.missing_information) if result else ""
         row["unsupported_claims"] = " | ".join(result.unsupported_claims) if result else ""
+    if record.human_score:
+        row["human_score"] = record.human_score
     return row
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import tempfile
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
@@ -13,9 +14,15 @@ from dashboard.background import DatasetRun, dataset_run, record_controls
 from dashboard.inputs import criteria_picker, instructions_input, kept
 from dashboard.judge_bar import judge_bar
 from dashboard.layout import chart_theme
-from dashboard.render import render_human_agreement, render_summary
+from dashboard.render import (
+    pass_threshold_input,
+    render_human_agreement,
+    render_score_agreement,
+    render_summary,
+)
 from dashboard.session import app_settings, row_limit
 from dashboard.text import plain
+from llm_judge.calibration import measure_score_agreement
 from llm_judge.datasets import (
     SAMPLE_DATASETS,
     DatasetReport,
@@ -31,8 +38,19 @@ from llm_judge.exceptions import LLMJudgeError
 from llm_judge.human_agreement import measure_human_agreement
 
 
-def _uploaded_file() -> tuple[str, str, list[Record], DatasetReport] | None:
-    """The uploaded dataset, read once: its id, its name, its rows and what was found in it.
+@dataclass(frozen=True)
+class _Upload:
+    """An uploaded dataset, read once for each scale of its human scores."""
+
+    id: str
+    name: str
+    human_scale: tuple[float, float] | None
+    records: list[Record]
+    report: DatasetReport
+
+
+def _uploaded_file() -> _Upload | None:
+    """The uploaded dataset.
 
     Streamlit forgets a file when another page opens. This keeps it, because a run of its rows
     can go on meanwhile and its results belong to them.
@@ -48,21 +66,43 @@ def _uploaded_file() -> tuple[str, str, list[Record], DatasetReport] | None:
         elif state.pop("ds:file-in-box", False):
             state.pop("ds:file", None)
         if kept_file := state.get("ds:file"):
-            st.caption(f"Still using {plain(kept_file[1])}. Upload another file to replace it.")
+            st.caption(f"Still using {plain(kept_file.name)}. Upload another file to replace it.")
         return kept_file
     state["ds:file-in-box"] = True
-    file: tuple[str, str, list[Record], DatasetReport] | None = state.get("ds:file")
-    if file is None or file[0] != upload.file_id:
+    low, high = (state.get(f"ds:{end}:{upload.file_id}") for end in ("lowest", "highest"))
+    scale = (low, high) if low is not None and high is not None and low < high else None
+    file: _Upload | None = state.get("ds:file")
+    if file is None or (file.id, file.human_scale) != (upload.file_id, scale):
         file = None
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / f"upload{Path(upload.name).suffix.lower()}"
             path.write_bytes(upload.getvalue())
             try:
-                file = (upload.file_id, upload.name, *load_dataset(path, settings=settings))
+                found = load_dataset(path, settings=settings, human_scale=scale)
+                file = _Upload(upload.file_id, upload.name, scale, *found)
             except LLMJudgeError as exc:
                 st.error(f"Can't read this file: {plain(str(exc).replace(path.name, upload.name))}")
         state["ds:file"] = file
+    if file and (scale or any(i.field == "human_score" for i in file.report.issues)):
+        _ask_for_scale(upload.file_id, scale)
     return file
+
+
+def _ask_for_scale(file_id: str, scale: tuple[float, float] | None) -> None:
+    if scale is None:
+        st.warning(
+            "The human scores in this file are not all between 0 and 1, so they are left out. "
+            "Enter the lowest and highest score that people could give to use them.",
+            icon=":material/straighten:",
+        )
+    with st.container(horizontal=True):
+        for label, end, example in (
+            ("Lowest human score", "lowest", "e.g. 1"),
+            ("Highest human score", "highest", "e.g. 5"),
+        ):
+            st.number_input(
+                label, value=None, placeholder=example, key=f"ds:{end}:{file_id}", width=200
+            )
 
 
 def _results(run: DatasetRun, report: RunReport, experiment: str) -> None:
@@ -72,6 +112,10 @@ def _results(run: DatasetRun, report: RunReport, experiment: str) -> None:
         render_human_agreement(
             measure_human_agreement(report.outcomes, tie_margin=run.judge.settings.tie_margin)
         )
+    if any(o.ok and getattr(o.record, "human_score", None) for o in report.outcomes):
+        st.markdown("#### Agreement with human scores")
+        threshold = pass_threshold_input(kept("ds:pass"))
+        render_score_agreement(measure_score_agreement(report.outcomes, pass_threshold=threshold))
     scores = [getattr(o.result, "overall_score", None) for o in report.outcomes if o.ok]
     values = [score for score in scores if isinstance(score, float)]
     if values:
@@ -105,9 +149,9 @@ settings = app_settings()
 st.title("Datasets")
 st.caption(
     "CSV, JSON, JSONL or YAML. The kind is inferred from the columns: output_a/output_b "
-    "(pairwise), output (pointwise), or output + reference (reference). Pairwise rows with a "
-    "human_winner column (A, B, tie, or votes such as A|A|tie) also show how well the judge "
-    "agrees with people."
+    "(pairwise), output (pointwise), or output + reference (reference). To see how well the "
+    "judge agrees with people, add a human_winner column to pairs (A, B, tie, or votes such as "
+    "A|A|tie), or a human_score column to single outputs (0.8, pass, or scores such as 4|5|4)."
 )
 judge_bar()
 
@@ -131,7 +175,7 @@ if source == "Bundled sample":
     )
     records, report = load_dataset(load_sample(name, settings=settings), settings=settings)
 elif upload := _uploaded_file():
-    upload_id, name, records, report = upload
+    upload_id, name, records, report = upload.id, upload.name, upload.records, upload.report
 
 if report is not None:
     with st.expander(
@@ -172,7 +216,7 @@ if records:
     experiment = experiment.strip()
     run = dataset_run(
         "ds",
-        (picker_key, len(records), criteria, guidance),
+        (picker_key, len(records), criteria, guidance, report and report.fingerprint),
         records,
         criteria,
         instructions=guidance,

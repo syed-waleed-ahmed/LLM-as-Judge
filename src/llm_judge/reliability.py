@@ -27,9 +27,11 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, Field
 
+from . import estimates
 from .criteria import CriteriaInput
+from .estimates import confidence_interval
 from .exceptions import LLMJudgeError, ValidationError
-from .experiments import ExperimentError, ExperimentStore, confidence_interval
+from .experiments import ExperimentError, ExperimentStore
 from .models import JudgeResult, PointwiseResult
 
 if TYPE_CHECKING:
@@ -200,33 +202,11 @@ def cohen_kappa(labels_a: Sequence[str], labels_b: Sequence[str]) -> float:
     return (observed - expected) / (1 - expected)
 
 
-def _ranks(values: Sequence[float]) -> list[float]:
-    order = sorted(range(len(values)), key=lambda i: values[i])
-    ranks = [0.0] * len(values)
-    i = 0
-    while i < len(order):
-        j = i
-        while j + 1 < len(order) and values[order[j + 1]] == values[order[i]]:
-            j += 1
-        average = (i + j) / 2 + 1  # ties share the average rank
-        for k in range(i, j + 1):
-            ranks[order[k]] = average
-        i = j + 1
-    return ranks
-
-
 def spearman(xs: Sequence[float], ys: Sequence[float]) -> float | None:
     """Spearman rank correlation (None when either side has no variation)."""
     if len(xs) != len(ys) or len(xs) < 2:
         raise ValidationError("Spearman needs two equally long sequences of at least 2 values.")
-    rx, ry = _ranks(xs), _ranks(ys)
-    mx, my = fmean(rx), fmean(ry)
-    cov = sum((a - mx) * (b - my) for a, b in zip(rx, ry, strict=True))
-    var_x = sum((a - mx) ** 2 for a in rx)
-    var_y = sum((b - my) ** 2 for b in ry)
-    if var_x == 0 or var_y == 0:
-        return None
-    return cov / (var_x * var_y) ** 0.5
+    return estimates.spearman(xs, ys)
 
 
 class JudgeAgreement(BaseModel):

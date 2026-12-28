@@ -68,6 +68,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   percentile time per verdict, tokens, cost, and why rows failed, and filters by judge.
 - `run_health` in `llm_judge.experiments` and `agreement_with_labels` in
   `llm_judge.human_agreement` give the same figures for a stored run.
+- `llm-judge validate` measures graded runs too. Pointwise and reference datasets take a
+  `human_score` column (`--human-scale 1-5` names its scale), and the report shows the rank
+  correlation with people, the distance to their scores, leniency, weighted kappa and how far
+  people are apart themselves. The Datasets page, the page of a run and Analytics show it as well.
+- `--pass-threshold` reports how often the judge passes what people pass, and corrects the pass
+  rate of the rows without a label for the judge's errors. It is refused with too few labels or a
+  judge near chance, and never used to compare runs. From Python: `llm_judge.calibration`.
 - `DatasetRunner.fingerprint(records)`, `Job.wait()` and `Judge.pause_remaining()`.
 - Filters and search for recorded runs in `list_runs`, `count_runs` and `GET /api/v1/runs`, and
   `row_deltas` and `row_flags` in `llm_judge.experiments`.

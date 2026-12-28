@@ -25,22 +25,18 @@ own noise and biases are part of what is measured.
 
 from __future__ import annotations
 
-import math
-import random
 from collections.abc import Sequence
-from statistics import NormalDist, fmean, stdev
+from statistics import fmean
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from ..estimates import confidence_interval
 from ..providers.fallback import fallback_judges
 from .store import ExperimentError, ExperimentStore, RunInfo, StoredRow
 
 Verdict = Literal["regression", "improvement", "no_significant_change", "insufficient_data"]
 
-_T_MAX_PAIRS = 29
-_BOOTSTRAP_RESAMPLES = 2000
-_BOOTSTRAP_MAX_PAIRS = 5000
 _TOP_ROWS = 20
 _MIN_PAIRS = 3  # two rows that move by the same amount would leave an interval of no width
 
@@ -95,43 +91,6 @@ def _metric(row: StoredRow, kind: str) -> float | None:
             return None
         return row.overall_score_a - row.overall_score_b
     return row.overall_score
-
-
-# Two-sided 95% points of Student's t for 1 to 9 degrees of freedom.
-_T_975 = (12.7062, 4.3027, 3.1824, 2.7764, 2.5706, 2.4469, 2.3646, 2.3060, 2.2622)
-
-
-def _t_975(freedom: int) -> float:
-    """The 97.5% quantile of Student's t (the table, then the Cornish-Fisher expansion)."""
-    if freedom <= len(_T_975):
-        return _T_975[freedom - 1]
-    z = NormalDist().inv_cdf(0.975)
-    return (
-        z
-        + (z**3 + z) / (4 * freedom)
-        + (5 * z**5 + 16 * z**3 + 3 * z) / (96 * freedom**2)
-        + (3 * z**7 + 19 * z**5 + 17 * z**3 - 15 * z) / (384 * freedom**3)
-    )
-
-
-def confidence_interval(
-    deltas: list[float], *, seed: int = 0
-) -> tuple[float, float, Literal["t", "bootstrap", "normal"]]:
-    """95% CI for the mean of at least two values (see the module docstring)."""
-    n = len(deltas)
-    if n <= _T_MAX_PAIRS:
-        mean = fmean(deltas)
-        half = _t_975(n - 1) * stdev(deltas) / math.sqrt(n)
-        return mean - half, mean + half, "t"
-    if n <= _BOOTSTRAP_MAX_PAIRS:
-        rng = random.Random(seed)
-        means = sorted(fmean(rng.choices(deltas, k=n)) for _ in range(_BOOTSTRAP_RESAMPLES))
-        low = means[int(0.025 * _BOOTSTRAP_RESAMPLES)]
-        high = means[int(0.975 * _BOOTSTRAP_RESAMPLES) - 1]
-        return low, high, "bootstrap"
-    mean = fmean(deltas)
-    half = 1.96 * stdev(deltas) / math.sqrt(n)
-    return mean - half, mean + half, "normal"
 
 
 def _criteria_means(rows: list[StoredRow], names: list[str]) -> dict[str, float]:

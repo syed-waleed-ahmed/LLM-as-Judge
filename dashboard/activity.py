@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 import streamlit as st
 
+from llm_judge.calibration import ScoreAgreementReport, measure_score_agreement
 from llm_judge.experiments import (
     RunComparison,
     RunHealth,
@@ -43,6 +44,18 @@ def comparison_of(baseline: RunInfo, candidate: RunInfo) -> RunComparison:
     if app_settings().demo_mode:
         return compare_runs(experiment_store(), baseline.id, candidate.id)
     return _cached_comparison(baseline.id, candidate.id, experiment_store().location)
+
+
+@st.cache_data(show_spinner=False, max_entries=128)
+def _cached_scores(run_id: str, threshold: float | None, location: str) -> ScoreAgreementReport:
+    return measure_score_agreement(experiment_store().get_rows(run_id), pass_threshold=threshold)
+
+
+def score_agreement_of(run: RunInfo, threshold: float | None) -> ScoreAgreementReport:
+    """The graded run against its human scores, of which it has at least one."""
+    if app_settings().demo_mode:
+        return measure_score_agreement(rows_of(run), pass_threshold=threshold)
+    return _cached_scores(run.id, threshold, experiment_store().location)
 
 
 def reviewed_rows() -> dict[str, set[str]]:

@@ -17,8 +17,13 @@ from llm_judge import (
     Usage,
     Winner,
 )
+from llm_judge.calibration import ScoreAgreementReport, score_agreement_rows
 from llm_judge.datasets import DatasetSummary
-from llm_judge.human_agreement import HumanAgreementReport, human_agreement_rows
+from llm_judge.human_agreement import (
+    HumanAgreementReport,
+    LabelAgreement,
+    human_agreement_rows,
+)
 
 from . import charts
 from .layout import chart_theme
@@ -297,12 +302,54 @@ def render_ranking(result: RankingResult, key: str) -> None:
 def render_human_agreement(report: HumanAgreementReport) -> None:
     """How a labelled run compares with its human votes, each number next to its yardstick."""
     st.markdown("#### Agreement with human labels")
-    headers = ("Measure", "Result", "95% interval", "Read it against")
-    st.dataframe(
-        [dict(zip(headers, row, strict=True)) for row in human_agreement_rows(report)],
-        hide_index=True,
+    _measures(human_agreement_rows(report), report.notes)
+
+
+def render_label_agreement(found: LabelAgreement) -> None:
+    """How often the verdicts of a recorded run match the human votes on its rows."""
+    agreement = found.agreement
+    st.metric("Agreement with human votes", f"{agreement.value:.1%}")
+    st.markdown(
+        f"On {found.rows} labelled row(s) with {found.votes} vote(s); 95% interval "
+        f"{agreement.ci_low:.1%} to {agreement.ci_high:.1%}. Always answering "
+        f"'{found.majority_label}' would match {found.majority_baseline:.1%}."
     )
-    for note in report.notes:
+    st.caption(
+        "Cohen's kappa, position bias and length bias are in the report of `llm-judge validate`, "
+        "and on the Datasets page after a run: they need the texts."
+    )
+
+
+def render_score_agreement(report: ScoreAgreementReport) -> None:
+    """How far the grades of a labelled run are from people's scores."""
+    st.caption(
+        f"{report.items} row(s) with {report.votes} human score(s). Every score is on a scale "
+        "from 0 to 1."
+    )
+    _measures(score_agreement_rows(report), report.notes)
+
+
+def pass_threshold_input(key: str) -> float | None:
+    """The score that counts as a pass, or None to leave pass rates out."""
+    return st.number_input(
+        "Pass threshold (optional)",
+        min_value=0.01,
+        max_value=1.0,
+        value=None,
+        step=0.05,
+        placeholder="e.g. 0.7",
+        key=key,
+        width=240,
+        help="Counts a score of at least this much, from 0 to 1, as a pass, for the judge and for "
+        "people. Shows how often the judge passes what people pass, and corrects its pass rate on "
+        "the rows without a human score.",
+    )
+
+
+def _measures(rows: Sequence[tuple[str, str, str, str]], notes: Sequence[str]) -> None:
+    headers = ("Measure", "Result", "95% interval", "Read it against")
+    st.dataframe([dict(zip(headers, row, strict=True)) for row in rows], hide_index=True)
+    for note in notes:
         st.caption(note)
 
 

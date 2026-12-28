@@ -17,8 +17,9 @@ Quick start::
 
 from __future__ import annotations
 
+from ..estimates import confidence_interval
 from .backends import StoreUnavailableError
-from .compare import RowDelta, RunComparison, compare_runs, confidence_interval, row_deltas
+from .compare import RowDelta, RunComparison, compare_runs, row_deltas
 from .flags import row_flags, run_tie_margin
 from .health import RunHealth, run_health
 from .recording import record_dataset_run, reproducibility_config

@@ -5,13 +5,14 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
 from pydantic import BaseModel
 
 from ..agents import AgentResult
+from ..calibration import ScoreAgreementReport, score_agreement_rows
 from ..datasets import DatasetReport, DatasetSummary
 from ..experiments import RunComparison
 from ..human_agreement import HumanAgreementReport, human_agreement_rows
@@ -256,10 +257,19 @@ def print_run_summary(summary: DatasetSummary) -> None:
 
 def print_human_agreement(report: HumanAgreementReport) -> None:
     print(f"\n{report.judge} on {report.items} labelled row(s), {report.votes} human vote(s)\n")
-    for measure, value, interval, against in human_agreement_rows(report):
+    _print_measures(human_agreement_rows(report), report.notes)
+
+
+def print_score_agreement(report: ScoreAgreementReport) -> None:
+    print(f"\n{report.judge} on {report.items} labelled row(s), {report.votes} human score(s)\n")
+    _print_measures(score_agreement_rows(report), report.notes)
+
+
+def _print_measures(rows: Sequence[tuple[str, str, str, str]], notes: Sequence[str]) -> None:
+    for measure, value, interval, against in rows:
         print(f"  {measure:<43} {value:>12}  [{interval}]")
         print(f"  {'':<43} {'':>12}  {against}")
-    for note in report.notes:
+    for note in notes:
         print(f"\n  note: {note}")
 
 

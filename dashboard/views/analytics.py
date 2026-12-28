@@ -291,6 +291,13 @@ def warnings() -> None:
 
 
 def agreement() -> None:
+    if pairwise:
+        _agreement_with_votes()
+    else:
+        _agreement_with_scores()
+
+
+def _agreement_with_votes() -> None:
     st.caption(
         "How often the verdicts match people's, for runs whose dataset has a human_winner "
         "column. Read each figure against always giving the most common label: a judge that is "
@@ -298,12 +305,7 @@ def agreement() -> None:
     )
     labelled = [(r, labels) for r in selected if (labels := health_of(r).labels)]
     if not labelled:
-        st.info(
-            "None of these runs has human labels."
-            if pairwise
-            else "Labels are compared for pairwise runs, where people name the better output.",
-            icon=":material/how_to_vote:",
-        )
+        st.info("None of these runs has human labels.", icon=":material/how_to_vote:")
         return
     st.plotly_chart(
         charts.interval_trend(
@@ -352,9 +354,79 @@ def agreement() -> None:
             "baseline": number("Most common label", format="percent"),
         },
     )
+    _agreement_notes([(r, found.rows) for r, found in labelled])
+
+
+def _agreement_with_scores() -> None:
+    st.caption(
+        "How close the judge's scores are to people's, for runs whose dataset has a human_score "
+        "column. The rank correlation says whether both put the outputs in the same order: 1 is "
+        "the same order, 0 is no relation."
+    )
+    labelled = [(r, scores) for r in selected if (scores := health_of(r).scores)]
+    if not labelled:
+        st.info("None of these runs has human scores.", icon=":material/how_to_vote:")
+        return
+    ranked = [(r, rho) for r, found in labelled if (rho := found.rank_correlation)]
+    numbers = {r.id: i for i, (r, _) in enumerate(ranked, 1)}  # as on the chart's axis
+    if ranked:
+        st.plotly_chart(
+            charts.interval_trend(
+                [r.name for r, _ in ranked],
+                [(rho.value, rho.ci_low, rho.ci_high) for _, rho in ranked],
+                theme=theme,
+                name="Judge",
+                y_title="Rank correlation with people",
+                number=".2f",
+                value_range=(min(0, *(rho.ci_low for _, rho in ranked)), 1),
+            ),
+            key="an:agreement",
+            config=charts.CHART_CONFIG,
+        )
+    st.dataframe(
+        [
+            {
+                "number": numbers.get(r.id),
+                "run": r.name,
+                "created": local_datetime(r.created_at),
+                "judge": judge_name(r),
+                "rows": found.rows,
+                "votes": found.votes,
+                "correlation": found.rank_correlation and found.rank_correlation.value,
+                "low": found.rank_correlation and found.rank_correlation.ci_low,
+                "high": found.rank_correlation and found.rank_correlation.ci_high,
+                "error": found.mean_error.value,
+                "baseline": found.baseline_error,
+            }
+            for r, found in labelled
+        ],
+        hide_index=True,
+        column_config={
+            "number": number("No.", width=45),
+            "run": "Run",
+            "created": time_column(),
+            "judge": "Judge",
+            "rows": number("Labelled rows"),
+            "votes": number("Scores"),
+            "correlation": number("Rank correlation", format="%.2f"),
+            "low": number("95% from", format="%.2f"),
+            "high": number("to", format="%.2f"),
+            "error": number("Mean distance", format="%.3f"),
+            "baseline": number(
+                "Always the average",
+                format="%.3f",
+                help="The mean distance of always giving the average human score. A judge that is "
+                "further off adds nothing.",
+            ),
+        },
+    )
+    _agreement_notes([(r, found.rows) for r, found in labelled])
+
+
+def _agreement_notes(labelled: list[tuple[RunInfo, int]]) -> None:
     if any(r.judge_provider == "mock" for r, _ in labelled):
         st.caption("The mock judge is a text heuristic. It says nothing about an LLM judge.")
-    if any(found.rows < 30 for _, found in labelled):
+    if any(rows < 30 for _, rows in labelled):
         st.caption(
             "Below about 30 labelled rows the intervals are rough. Overlapping intervals are no "
             "sign of a change."

@@ -27,9 +27,8 @@ over to another task.
 
 from __future__ import annotations
 
-import random
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from statistics import fmean
 from typing import TYPE_CHECKING
@@ -37,6 +36,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, Field
 
 from .datasets import PairwiseRecord, RowOutcome
+from .estimates import Estimate, bootstrap, rate
 from .exceptions import ValidationError
 from .metrics import count_words
 from .models import JudgeResult, Winner
@@ -47,17 +47,9 @@ if TYPE_CHECKING:
 
 LABELS = ("A", "B", "tie")
 DEFAULT_RESAMPLES = 2000
-_Z = 1.959964  # two-sided 95%
-_SMALL_SAMPLE = 30
+#: Labelled rows below which an interval is only a rough guide.
+SMALL_SAMPLE = 30
 _TIE_MARGINS = (0.0, 0.02, 0.04, 0.06, 0.08, 0.1, 0.15, 0.2)
-
-
-class Estimate(BaseModel):
-    """A value with its 95% confidence interval."""
-
-    value: float
-    ci_low: float
-    ci_high: float
 
 
 class HumanCeiling(BaseModel):
@@ -197,7 +189,10 @@ def measure_human_agreement(
     for outcome in outcomes:
         record = outcome.record
         if not isinstance(record, PairwiseRecord):
-            raise ValidationError("Agreement with human labels needs a pairwise dataset.")
+            raise ValidationError(
+                "Agreement with human labels needs a pairwise dataset. For graded ones, see "
+                "llm_judge.calibration.measure_score_agreement."
+            )
         if not record.human_votes:
             unlabelled += 1
         elif not outcome.ok or not isinstance(outcome.result, JudgeResult):
@@ -211,9 +206,6 @@ def measure_human_agreement(
         raise ValidationError(
             "No judged row has a human label. Add a human_winner column with A, B or tie."
         )
-
-    def bootstrap(statistic: Callable[[Sequence[int]], float | None]) -> Estimate | None:
-        return _bootstrap(len(items), statistic, resamples, seed)
 
     judges = sorted({_judge_name(result) for result in results})
     prompt_version = results[0].metadata.get("prompt_version")
@@ -230,12 +222,14 @@ def measure_human_agreement(
         votes=total,
         unlabelled=unlabelled,
         failed=len(errors),
-        agreement=_rate([(i.matches(i.verdict), len(i.votes)) for i in items]),
+        agreement=rate([(i.matches(i.verdict), len(i.votes)) for i in items]),
         agreement_without_ties=(
-            _rate([(i.matches(i.verdict), n) for i, n in decisive]) if decisive else None
+            rate([(i.matches(i.verdict), n) for i, n in decisive]) if decisive else None
         ),
         votes_without_ties=sum(n for _, n in decisive),
-        cohen_kappa=bootstrap(lambda index: _kappa([kappa_counts[i] for i in index])),
+        cohen_kappa=bootstrap(
+            len(items), lambda index: _kappa([kappa_counts[i] for i in index]), resamples, seed
+        ),
         majority_label=majority_label,
         majority_baseline=round(votes[majority_label] / total, 4),
         confusion={
@@ -273,7 +267,7 @@ def agreement_with_labels(rows: Sequence[StoredRow]) -> LabelAgreement | None:
     return LabelAgreement(
         rows=len(matches),
         votes=votes.total(),
-        agreement=_rate(matches),
+        agreement=rate(matches),
         majority_label=majority_label,
         majority_baseline=round(votes[majority_label] / votes.total(), 4),
     )
@@ -324,14 +318,14 @@ def _human_ceiling(items: list[_Item], resamples: int, seed: int) -> HumanCeilin
         judge.append(item.matches(item.verdict) / n)
     if not human:
         return None
-    gap = _bootstrap(
+    gap = bootstrap(
         len(human), lambda index: fmean([judge[i] - human[i] for i in index]), resamples, seed
     )
     assert gap is not None  # a mean is always defined
     return HumanCeiling(
         items=len(human),
-        human=_rate([(value, 1) for value in human]),
-        judge=_rate([(value, 1) for value in judge]),
+        human=rate([(value, 1) for value in human]),
+        judge=rate([(value, 1) for value in judge]),
         gap=gap,
     )
 
@@ -350,7 +344,7 @@ def _position(items: list[_Item], resamples: int, seed: int) -> PositionCheck | 
         single.append((one_order, len(item.votes)))
         gains.append(item.matches(item.verdict) - one_order)
         votes.append(len(item.votes))
-    gain = _bootstrap(
+    gain = bootstrap(
         len(pairs),
         lambda index: sum([gains[i] for i in index]) / sum([votes[i] for i in index]),
         resamples,
@@ -360,10 +354,10 @@ def _position(items: list[_Item], resamples: int, seed: int) -> PositionCheck | 
     picks = [(first, sides) for first, sides in first_picks if sides]
     return PositionCheck(
         items=len(pairs),
-        flip_rate=_rate([(original != swapped, 1) for _, (original, swapped) in pairs]),
-        reversal_rate=_rate([({*orders} == {"A", "B"}, 1) for _, orders in pairs]),
-        first_position_rate=_rate(picks) if picks else None,
-        single_order_agreement=_rate(single),
+        flip_rate=rate([(original != swapped, 1) for _, (original, swapped) in pairs]),
+        reversal_rate=rate([({*orders} == {"A", "B"}, 1) for _, orders in pairs]),
+        first_position_rate=rate(picks) if picks else None,
+        single_order_agreement=rate(single),
         both_orders_gain=gain,
     )
 
@@ -379,7 +373,7 @@ def _length(items: list[_Item], resamples: int, seed: int) -> LengthCheck | None
         votes.append(sides)
     if not votes:
         return None
-    excess = _bootstrap(
+    excess = bootstrap(
         len(votes),
         lambda index: sum([judge[i] - human[i] for i in index]) / sum([votes[i] for i in index]),
         resamples,
@@ -388,8 +382,8 @@ def _length(items: list[_Item], resamples: int, seed: int) -> LengthCheck | None
     assert excess is not None  # every counted item has at least one vote
     return LengthCheck(
         votes=sum(votes),
-        judge_longer_rate=_rate(list(zip(judge, votes, strict=True))),
-        human_longer_rate=_rate(list(zip(human, votes, strict=True))),
+        judge_longer_rate=rate(list(zip(judge, votes, strict=True))),
+        human_longer_rate=rate(list(zip(human, votes, strict=True))),
         excess=excess,
     )
 
@@ -421,9 +415,9 @@ def _notes(report: HumanAgreementReport, *, mock: bool) -> list[str]:
             "The mock judge is a text heuristic, not an LLM: these numbers say nothing "
             "about a real judge."
         )
-    if report.items < _SMALL_SAMPLE:
+    if report.items < SMALL_SAMPLE:
         notes.append(
-            f"Only {report.items} labelled row(s) were judged. Below about {_SMALL_SAMPLE} the "
+            f"Only {report.items} labelled row(s) were judged. Below about {SMALL_SAMPLE} the "
             "intervals are rough; label more rows before relying on them."
         )
     if report.failed:
@@ -526,17 +520,18 @@ def human_agreement_rows(report: HumanAgreementReport) -> list[tuple[str, str, s
     return rows
 
 
+def markdown_table(*rows: Sequence[str]) -> list[str]:
+    """The lines of a Markdown table whose first row is its header."""
+    header, *body = (f"| {' | '.join(row)} |" for row in rows)
+    return [header, "|" + "---|" * len(rows[0]), *body, ""]
+
+
 def human_agreement_markdown(report: HumanAgreementReport) -> str:
     """A self-contained Markdown report, ready to commit next to the dataset."""
-
-    def table(*rows: Sequence[str]) -> list[str]:
-        header, *body = (f"| {' | '.join(row)} |" for row in rows)
-        return [header, "|" + "---|" * len(rows[0]), *body, ""]
-
     lines = [
         "# Judge agreement with human labels",
         "",
-        *table(
+        *markdown_table(
             ("Setting", "Value"),
             ("Judge", report.judge),
             ("Prompt version", report.prompt_version or "-"),
@@ -546,7 +541,7 @@ def human_agreement_markdown(report: HumanAgreementReport) -> str:
         ),
         "## Findings",
         "",
-        *table(
+        *markdown_table(
             ("Measure", "Result", "95% interval", "Read it against"),
             *human_agreement_rows(report),
         ),
@@ -554,7 +549,7 @@ def human_agreement_markdown(report: HumanAgreementReport) -> str:
         "",
         "Human votes (rows) by the judge's verdict (columns).",
         "",
-        *table(
+        *markdown_table(
             ("Human", *(f"Judge {label}" for label in LABELS)),
             *(
                 (human, *(str(report.confusion[human][label]) for label in LABELS))
@@ -567,7 +562,7 @@ def human_agreement_markdown(report: HumanAgreementReport) -> str:
         "Choosing the best margin here and quoting its agreement overstates it: confirm the "
         "choice on rows you didn't use to make it.",
         "",
-        *table(
+        *markdown_table(
             ("Tie margin", "Agreement", "Cohen's kappa", "Judge ties"),
             *(
                 (
@@ -586,44 +581,6 @@ def human_agreement_markdown(report: HumanAgreementReport) -> str:
 
 
 # --- estimators ---------------------------------------------------------------------------
-
-
-def _estimate(value: float, low: float, high: float) -> Estimate:
-    return Estimate(value=round(value, 4), ci_low=round(low, 4), ci_high=round(high, 4))
-
-
-def _rate(items: Sequence[tuple[float, int]]) -> Estimate:
-    """A pooled rate from ``(matches, trials)`` per item, with a clustered Wilson interval.
-
-    The Wilson interval uses the effective number of trials: the count of
-    independent trials that would vary as much as these clusters do. At 0 or 1
-    there is no variation to learn from, so each item counts once.
-    """
-    trials = sum(n for _, n in items)
-    rate = sum(hits for hits, _ in items) / trials
-    effective = float(len(items))
-    if 0 < rate < 1:
-        spread = sum((hits - rate * n) ** 2 for hits, n in items)
-        variance = spread / trials**2 * len(items) / max(1, len(items) - 1)
-        effective = min(trials, rate * (1 - rate) / variance) if variance else float(trials)
-    z2 = _Z**2 / effective
-    centre = (rate + z2 / 2) / (1 + z2)
-    half = _Z * (rate * (1 - rate) / effective + z2 / (4 * effective)) ** 0.5 / (1 + z2)
-    return _estimate(rate, max(0.0, centre - half), min(1.0, centre + half))
-
-
-def _bootstrap(
-    n: int, statistic: Callable[[Sequence[int]], float | None], resamples: int, seed: int
-) -> Estimate | None:
-    """``statistic`` over item indices, with a percentile bootstrap interval over items."""
-    value = statistic(range(n))
-    if value is None:
-        return None
-    rng = random.Random(seed)
-    draws = (statistic(rng.choices(range(n), k=n)) for _ in range(resamples))
-    ordered = sorted(d for d in draws if d is not None) or [value]
-    tail = int(0.025 * len(ordered))
-    return _estimate(value, ordered[tail], ordered[len(ordered) - 1 - tail])
 
 
 def _kappa_counts(item: _Item, verdict: str) -> tuple[int, ...]:

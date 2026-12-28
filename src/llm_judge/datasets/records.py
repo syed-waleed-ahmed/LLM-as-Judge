@@ -22,8 +22,8 @@ REQUIRED_FIELDS: dict[DatasetKind, tuple[str, ...]] = {
 }
 OPTIONAL_FIELDS: dict[DatasetKind, tuple[str, ...]] = {
     "pairwise": ("id", "model_a", "model_b", "human_winner"),
-    "pointwise": ("id", "model"),
-    "reference": ("id", "model"),
+    "pointwise": ("id", "model", "human_score"),
+    "reference": ("id", "model", "human_score"),
 }
 
 #: Common column names in public datasets, mapped to canonical field names.
@@ -86,11 +86,58 @@ class PairwiseRecord(_Record):
         return tuple(self.human_winner.split("|")) if self.human_winner else ()
 
 
+#: Verdicts in words that mean the best or the worst score, on any scale.
+_WORDS = {
+    **dict.fromkeys(("pass", "yes", "true"), 1.0),
+    **dict.fromkeys(("fail", "no", "false"), 0.0),
+}
+
+
+def read_human_score(value: object, scale: tuple[float, float] = (0.0, 1.0)) -> str:
+    """People's scores in ``value`` as text on a scale from 0 to 1, the scale of the judge.
+
+    ``value`` is a number, ``pass`` or ``fail``, or several people's scores as ``4|5|4``.
+    ``scale`` holds the lowest and the highest score that people could give.
+    """
+    low, high = scale
+    scores = []
+    for part in str(value).split("|"):
+        word = part.strip().lower()
+        try:
+            score = _WORDS[word] if word in _WORDS else (float(word) - low) / (high - low)
+        except ValueError:
+            raise ValueError(
+                f"unreadable human score '{part.strip()[:40]}'; use a number, pass or fail, and "
+                "separate several people's scores with '|'"
+            ) from None
+        if not -1e-9 <= score <= 1 + 1e-9:  # NaN fails this too
+            raise ValueError(f"human score {word} is not between {low:g} and {high:g}")
+        scores.append(min(1.0, max(0.0, score)))
+    return "|".join(f"{score:.6g}" for score in scores)
+
+
 class PointwiseRecord(_Record):
-    """One output to grade on its own."""
+    """One output to grade on its own.
+
+    ``human_score`` optionally holds what people gave it, from 0 to 1 like the judge's overall
+    score, or several people's scores as ``0.75|1``. The judge never sees it. It is what
+    :func:`llm_judge.calibration.measure_score_agreement` checks the judge against.
+    :func:`load_dataset` converts scores from another scale.
+    """
 
     output: str = Field(..., min_length=1)
     model: str | None = None
+    human_score: str | None = None
+
+    @field_validator("human_score", mode="before")
+    @classmethod
+    def _known_scores(cls, value: object) -> str | None:
+        return None if value is None else read_human_score(value)
+
+    @property
+    def human_scores(self) -> tuple[float, ...]:
+        """Each person's score, from 0 to 1; empty without a label."""
+        return tuple(map(float, self.human_score.split("|"))) if self.human_score else ()
 
 
 class ReferenceRecord(PointwiseRecord):
@@ -170,7 +217,7 @@ def record_fingerprint(record: Record) -> str:
     The id is excluded, and so is the human label: the judge never sees it, so
     correcting a label doesn't invalidate the verdicts already paid for.
     """
-    content = record.model_dump(exclude={"id", "human_winner"})
+    content = record.model_dump(exclude={"id", "human_winner", "human_score"})
     payload = json.dumps(content, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
@@ -179,7 +226,7 @@ def dataset_fingerprint(records: Sequence[Record]) -> str:
     """Version identifier of a dataset: changes when any id, row, label or row order changes."""
     digest = hashlib.sha256()
     for record in records:
-        label = record.human_winner if isinstance(record, PairwiseRecord) else None
+        label = record.human_winner if isinstance(record, PairwiseRecord) else record.human_score
         suffix = f":{label}" if label else ""
         digest.update(f"{record.id}:{record_fingerprint(record)}{suffix}\n".encode())
     return digest.hexdigest()[:16]

@@ -34,6 +34,7 @@ from .models import RESULT_SCHEMA_VERSION, EvaluationWarning, JudgeText
 from .parsing import extract_json_object
 from .prompts import PROMPT_VERSION, new_boundary
 from .providers.base import ChatMessage, judge_identity, shorten
+from .reply_schemas import rag_schema
 
 if TYPE_CHECKING:
     from .judge import Judge
@@ -236,7 +237,11 @@ def run_rag(
     ]
     started = time.perf_counter()
     with track_calls() as calls:
-        raw = judge.complete_and_parse(messages, lambda text: parse_rag_reply(text, len(ctx)))
+        raw = judge.complete_and_parse(
+            messages,
+            lambda text: parse_rag_reply(text, len(ctx)),
+            schema=rag_schema(with_reference=reference is not None),
+        )
     latency = round(time.perf_counter() - started, 3)
     warnings.extend(calls.warnings())
 

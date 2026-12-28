@@ -17,12 +17,13 @@ import httpx
 from ..exceptions import ConfigurationError, ProviderError
 from .base import (
     RETRYABLE_STATUS,
+    ChatMessage,
     JudgeReply,
-    JudgeRequest,
     ProviderHealth,
-    RequestProvider,
+    SchemaProvider,
     UsageTracker,
     read_reply,
+    response_format,
     retry_after_seconds,
     shorten,
 )
@@ -30,7 +31,7 @@ from .base import (
 logger = logging.getLogger(__name__)
 
 
-class OpenAICompatibleProvider(RequestProvider):
+class OpenAICompatibleProvider(SchemaProvider):
     """:class:`~llm_judge.providers.base.LLMProvider` for OpenAI-compatible APIs."""
 
     name = "openai_compatible"
@@ -44,8 +45,10 @@ class OpenAICompatibleProvider(RequestProvider):
         temperature: float = 0.0,
         timeout: float = 60.0,
         json_mode: bool = True,
+        strict_json: bool = True,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
+        super().__init__(strict_json=strict_json and json_mode)
         if not base_url:
             raise ConfigurationError("An OpenAI-compatible provider needs a base URL.")
         if not model:
@@ -63,14 +66,14 @@ class OpenAICompatibleProvider(RequestProvider):
             base_url=self.base_url, headers=headers, timeout=timeout, transport=transport
         )
 
-    def complete_request(self, request: JudgeRequest) -> JudgeReply:
+    def _send(self, messages: list[ChatMessage], schema: dict[str, Any] | None) -> JudgeReply:
         body: dict[str, Any] = {
             "model": self.model,
-            "messages": request.messages,
+            "messages": messages,
             "temperature": self._temperature,
         }
         if self._json_mode:
-            body["response_format"] = {"type": "json_object"}
+            body["response_format"] = response_format(schema)
         try:
             response = self._client.post("/chat/completions", json=body)
         except httpx.TimeoutException as exc:
@@ -91,6 +94,7 @@ class OpenAICompatibleProvider(RequestProvider):
                 retry_after=(
                     retry_after_seconds(response.headers, response.text) if retryable else None
                 ),
+                status=response.status_code,
             )
 
         try:

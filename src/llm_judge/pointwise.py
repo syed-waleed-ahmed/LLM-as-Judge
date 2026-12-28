@@ -38,6 +38,7 @@ from .parsing import extract_json_object
 from .prompts import PROMPT_VERSION, guidance_block, new_boundary, scale_phrase
 from .providers.base import ChatMessage, judge_identity
 from .providers.embeddings import EmbeddingProvider, cosine_similarity
+from .reply_schemas import pointwise_schema
 from .scoring import match_criteria, weighted_mean
 
 if TYPE_CHECKING:
@@ -250,7 +251,9 @@ def run_pointwise(
     started = time.perf_counter()
     with track_calls() as calls:
         result = judge.complete_and_parse(
-            messages, lambda raw: _finalise(resolved, parse_pointwise_reply(raw))
+            messages,
+            lambda raw: _finalise(resolved, parse_pointwise_reply(raw)),
+            schema=pointwise_schema(resolved, with_reference=reference is not None),
         )
     latency = round(time.perf_counter() - started, 3)
     warnings.extend(result.warnings)

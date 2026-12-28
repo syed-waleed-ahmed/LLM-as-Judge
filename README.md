@@ -713,9 +713,10 @@ All settings are read from the environment (or `.env`). See
 | `JUDGE_OPENAI_BASE_URL` | — | Base URL of an OpenAI-compatible API (e.g. `.../v1`). |
 | `JUDGE_OPENAI_MODEL` | — | Model name on that endpoint. |
 | `JUDGE_OPENAI_API_KEY` | — | Optional bearer token for that endpoint. |
-| `JUDGE_OPENAI_JSON_MODE` | `true` | Send `response_format: json_object` (disable for servers that reject it). |
+| `JUDGE_OPENAI_JSON_MODE` | `true` | Ask for JSON replies with `response_format` (disable for servers that reject it). |
 | `JUDGE_FALLBACK_PROVIDERS` | *(empty)* | Opt-in fallback providers, comma-separated and tried in order when the primary fails (not `mock`). |
 | `JUDGE_TEMPERATURE` | `0.0` | Sampling temperature (0 = deterministic). |
+| `JUDGE_STRICT_JSON` | `true` | Hold replies to a JSON schema where the server and model support it, else use JSON mode. |
 | `JUDGE_REQUEST_TIMEOUT` | `60` | Per-request timeout in seconds. |
 | `JUDGE_MAX_RETRIES` | `3` | Retries for transient failures. |
 | `JUDGE_MAX_PARSE_RETRIES` | `1` | Repair retries for malformed or schema-violating replies. |

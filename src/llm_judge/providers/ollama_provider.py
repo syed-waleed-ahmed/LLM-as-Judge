@@ -21,10 +21,10 @@ import httpx
 from ..exceptions import ConfigurationError, ProviderError
 from .base import (
     RETRYABLE_STATUS,
+    ChatMessage,
     JudgeReply,
-    JudgeRequest,
     ProviderHealth,
-    RequestProvider,
+    SchemaProvider,
     UsageTracker,
     read_reply,
     retry_after_seconds,
@@ -47,7 +47,7 @@ def _same_model(requested: str, available: str) -> bool:
     return norm(requested) == norm(available)
 
 
-class OllamaProvider(RequestProvider):
+class OllamaProvider(SchemaProvider):
     """:class:`~llm_judge.providers.base.LLMProvider` for a local Ollama server."""
 
     name = "ollama"
@@ -60,8 +60,10 @@ class OllamaProvider(RequestProvider):
         temperature: float = 0.0,
         num_ctx: int = 0,
         timeout: float = 120.0,
+        strict_json: bool = True,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
+        super().__init__(strict_json=strict_json)
         if not model:
             raise ConfigurationError("OllamaProvider needs a model name, e.g. 'llama3.2'.")
         self.base_url = base_url.rstrip("/")
@@ -73,12 +75,12 @@ class OllamaProvider(RequestProvider):
             self._options["num_ctx"] = num_ctx
         self._client = httpx.Client(base_url=self.base_url, timeout=timeout, transport=transport)
 
-    def complete_request(self, request: JudgeRequest) -> JudgeReply:
+    def _send(self, messages: list[ChatMessage], schema: dict[str, Any] | None) -> JudgeReply:
         body: dict[str, Any] = {
             "model": self.model,
-            "messages": request.messages,
+            "messages": messages,
             "stream": False,
-            "format": "json",
+            "format": schema or "json",
             "options": self._options,
             # Refuse a prompt that doesn't fit, and end a reply at the limit, rather than
             # dropping text to make room. Servers from before October 2025 ignore both.
@@ -114,6 +116,7 @@ class OllamaProvider(RequestProvider):
                 retry_after=(
                     retry_after_seconds(response.headers, response.text) if retryable else None
                 ),
+                status=response.status_code,
             )
 
         try:

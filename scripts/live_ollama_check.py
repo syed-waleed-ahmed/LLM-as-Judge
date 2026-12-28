@@ -10,20 +10,24 @@ image and pulls a small judge model and an embedding model. To run it locally:
   python scripts/live_ollama_check.py [base-url] [judge-model] [embedding-model]
 
 Small local models are weaker judges, so this checks the integration (requests,
-parsing, validation, metadata and similarity ordering), not judgment quality.
+strict replies, parsing, validation, metadata, the context window and similarity
+ordering), not judgment quality.
 Each check gets a second attempt, because small models occasionally produce
 replies that the judge's repair retry can't save.
 """
 
 from __future__ import annotations
 
+import json
 import sys
 import time
 from collections.abc import Callable
 
 from llm_judge.config import Settings
+from llm_judge.exceptions import ProviderError
 from llm_judge.judge import Judge
-from llm_judge.providers import OllamaProvider, OpenAICompatibleProvider
+from llm_judge.models import Usage
+from llm_judge.providers import JudgeRequest, OllamaProvider, OpenAICompatibleProvider
 from llm_judge.providers.embeddings import (
     EmbeddingProvider,
     OllamaEmbeddings,
@@ -82,6 +86,47 @@ def pairwise() -> str:
     score = result.criteria[0]
     a, b = score.output_a_score, score.output_b_score
     return f"winner {result.overall_winner.value}, A {a:g} vs B {b:g}"
+
+
+def usage() -> str:
+    result = judge.evaluate("Say hello.", "Hello.", "Goodbye.", "Relevance")
+    used = Usage.model_validate(result.metadata["usage"])
+    assert used.prompt_tokens > 0 and used.completion_tokens > 0, used
+    assert used.calls_without_tokens == 0, used
+    return used.describe()
+
+
+def _held_to_a_schema(backend: OllamaProvider | OpenAICompatibleProvider) -> str:
+    """The only answer that the schema allows is one no model would give by itself."""
+    schema = {
+        "type": "object",
+        "properties": {"answer": {"type": "string", "enum": ["zebra-42"]}},
+        "required": ["answer"],
+        "additionalProperties": False,
+    }
+    question = "What is the capital of France? Reply with a JSON object with the key answer."
+    reply = backend.complete_request(JudgeRequest([{"role": "user", "content": question}], schema))
+    assert json.loads(reply.text) == {"answer": "zebra-42"}, reply.text
+    return reply.text
+
+
+def strict_replies() -> str:
+    return _held_to_a_schema(provider)
+
+
+def openai_compatible_strict_replies() -> str:
+    return _held_to_a_schema(OpenAICompatibleProvider(f"{BASE}/v1", JUDGE_MODEL, timeout=600))
+
+
+def too_long_for_the_window() -> str:
+    small = OllamaProvider(JUDGE_MODEL, base_url=BASE, num_ctx=2048, timeout=600)
+    text = "The quick brown fox jumps over the lazy dog. " * 600  # about 6,000 tokens
+    try:
+        Judge(small, settings).evaluate("Summarise the story.", text, "A fox.", "Relevance")
+    except ProviderError as exc:
+        assert "JUDGE_OLLAMA_NUM_CTX" in str(exc), exc
+        return "refused, and the error names the setting"
+    raise AssertionError("a prompt that doesn't fit was judged")
 
 
 def pointwise() -> str:
@@ -146,9 +191,13 @@ print(f"Ollama at {BASE}: judge {JUDGE_MODEL}, embeddings {EMBED_MODEL}", flush=
 check("provider health", health, attempts=1)
 check("pairwise judgment", pairwise)
 check("pointwise grade", pointwise)
+check("tokens of a judgment", usage)
+check("reply held to a schema", strict_replies)
+check("texts longer than the context window are refused", too_long_for_the_window, attempts=1)
 check("embeddings rank a paraphrase above unrelated text", embeddings, attempts=1)
 check("reference grading with semantic similarity", reference_with_semantic_similarity)
 check("openai_compatible provider (Ollama /v1)", openai_compatible_judgment)
+check("reply held to a schema (Ollama /v1)", openai_compatible_strict_replies)
 check("OpenAI-compatible embeddings (Ollama /v1)", openai_compatible_embeddings, attempts=1)
 
 print("\nALL PASSED" if not failures else f"\n{len(failures)} FAILED: {failures}")

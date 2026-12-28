@@ -3,18 +3,24 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from typing import Protocol, TypedDict, runtime_checkable
+from typing import Any, Protocol, TypedDict, runtime_checkable
 
-from ..exceptions import ProviderError, ReplyCutOffError
+from ..exceptions import ProviderError, ReplyCutOffError, ResponseParsingError
+
+logger = logging.getLogger(__name__)
 
 #: HTTP status codes that indicate a transient, retryable server-side condition.
 RETRYABLE_STATUS = frozenset({408, 409, 425, 429, 500, 502, 503, 504})
+
+#: HTTP status codes of a server that can't use something in the request.
+_REFUSED_STATUS = frozenset({400, 422})
 
 
 class ChatMessage(TypedDict):
@@ -71,9 +77,14 @@ def judge_identity(provider: LLMProvider) -> dict[str, str]:
 
 @dataclass(frozen=True)
 class JudgeRequest:
-    """One call to a judge model."""
+    """One call to a judge model.
+
+    ``schema`` is the JSON Schema of the reply. A provider passes it on if its server takes
+    one. The caller checks the reply either way.
+    """
 
     messages: list[ChatMessage]
+    schema: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -109,6 +120,51 @@ class RequestProvider:
 
     def complete_json(self, messages: list[ChatMessage]) -> str:
         return self.complete_request(JudgeRequest(messages)).text
+
+
+class SchemaProvider(RequestProvider):
+    """A provider whose server may hold the reply to a JSON Schema.
+
+    Which servers and models can is not something they announce, so the first refusal settles
+    it: the call is made again in the server's plain JSON mode, and if that works, so are all
+    later ones. ``strict_json=False`` never sends a schema.
+    """
+
+    def __init__(self, *, strict_json: bool) -> None:
+        self._strict_json = strict_json
+
+    def _send(self, messages: list[ChatMessage], schema: dict[str, Any] | None) -> JudgeReply:
+        """Make one call, with the reply held to ``schema``, or in JSON mode without one."""
+        raise NotImplementedError
+
+    def complete_request(self, request: JudgeRequest) -> JudgeReply:
+        if request.schema is None or not self._strict_json:
+            return self._send(request.messages, None)
+        try:
+            return self._send(request.messages, request.schema)
+        except ProviderError as exc:
+            if exc.status not in _REFUSED_STATUS:
+                raise
+            refusal = exc
+        try:
+            reply = self._send(request.messages, None)
+        except ResponseParsingError:  # an answer, although not a good one
+            self._strict_json = False
+            raise
+        # A second refusal was raised above: then the schema wasn't what the server minded.
+        self._strict_json = False
+        logger.info("%s takes no reply schema; using JSON mode. (%s)", self.model, refusal)
+        return reply
+
+
+def response_format(schema: dict[str, Any] | None) -> dict[str, Any]:
+    """The ``response_format`` of an OpenAI-style request."""
+    if schema is None:
+        return {"type": "json_object"}
+    return {
+        "type": "json_schema",
+        "json_schema": {"name": "judgment", "strict": True, "schema": schema},
+    }
 
 
 def complete(provider: LLMProvider, request: JudgeRequest) -> JudgeReply:

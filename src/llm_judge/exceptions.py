@@ -29,14 +29,21 @@ class ProviderError(LLMJudgeError):
     timeouts, 5xx responses) and therefore worth retrying. ``retry_after`` is
     the provider's own hint, in seconds, for how long to wait before retrying
     (from a ``Retry-After`` header or a "try again in 6s" message), if it gave one.
+    ``status`` is the HTTP status of the server's answer, if there was one.
     """
 
     def __init__(
-        self, message: str, *, retryable: bool = False, retry_after: float | None = None
+        self,
+        message: str,
+        *,
+        retryable: bool = False,
+        retry_after: float | None = None,
+        status: int | None = None,
     ) -> None:
         super().__init__(message)
         self.retryable = retryable
         self.retry_after = retry_after
+        self.status = status
 
 
 class ResponseParsingError(LLMJudgeError):

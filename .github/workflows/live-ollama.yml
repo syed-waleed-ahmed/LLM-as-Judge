@@ -14,6 +14,8 @@ on:
       - "src/llm_judge/providers/ollama_provider.py"
       - "src/llm_judge/providers/embeddings.py"
       - "src/llm_judge/providers/openai_compatible.py"
+      - "src/llm_judge/providers/base.py"
+      - "src/llm_judge/reply_schemas.py"
       - "src/llm_judge/judge.py"
       - "src/llm_judge/pointwise.py"
       - "scripts/live_ollama_check.py"

@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from ..exceptions import ConfigurationError, ProviderError, ResponseParsingError
 from .base import (
     RETRYABLE_STATUS,
+    ChatMessage,
     JudgeReply,
-    JudgeRequest,
     ProviderHealth,
-    RequestProvider,
+    SchemaProvider,
     UsageTracker,
     hide_account_ids,
     read_reply,
+    response_format,
     retry_after_seconds,
 )
 
@@ -33,7 +35,7 @@ def _failed_generation(exc: Exception) -> str | None:
     return None
 
 
-class GroqProvider(RequestProvider):
+class GroqProvider(SchemaProvider):
     """Concrete :class:`~llm_judge.providers.base.LLMProvider` for Groq.
 
     The heavy ``groq`` import is deferred to ``__init__`` so the package remains
@@ -51,7 +53,9 @@ class GroqProvider(RequestProvider):
         *,
         temperature: float = 0.0,
         timeout: float = 60.0,
+        strict_json: bool = True,
     ) -> None:
+        super().__init__(strict_json=strict_json)
         if not api_key:
             raise ConfigurationError("A Groq API key is required to create GroqProvider.")
         try:
@@ -68,7 +72,7 @@ class GroqProvider(RequestProvider):
         self.usage = UsageTracker()
         self._temperature = temperature
 
-    def complete_request(self, request: JudgeRequest) -> JudgeReply:
+    def _send(self, messages: list[ChatMessage], schema: dict[str, Any] | None) -> JudgeReply:
         """Call Groq and return its JSON reply.
 
         Raises :class:`ProviderError` with ``retryable`` set appropriately so the
@@ -77,9 +81,9 @@ class GroqProvider(RequestProvider):
         try:
             response = self._client.chat.completions.create(  # type: ignore[call-overload]
                 model=self.model,
-                messages=request.messages,
+                messages=messages,
                 temperature=self._temperature,
-                response_format={"type": "json_object"},
+                response_format=response_format(schema),
             )
         except Exception as exc:  # normalised into ProviderError below
             if "json_validate_failed" in str(exc):
@@ -153,6 +157,7 @@ class GroqProvider(RequestProvider):
                 "current model (run `llm-judge health`, or see "
                 "https://console.groq.com/docs/models).",
                 retryable=False,
+                status=status,
             )
         response = getattr(exc, "response", None)
         headers = getattr(response, "headers", None)
@@ -160,4 +165,5 @@ class GroqProvider(RequestProvider):
             f"Groq API error: {message}",
             retryable=retryable,
             retry_after=retry_after_seconds(headers, str(exc)) if retryable else None,
+            status=status,
         )

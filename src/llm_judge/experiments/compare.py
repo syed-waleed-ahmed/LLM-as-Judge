@@ -149,6 +149,7 @@ _COMPARED_SETTINGS = {
     "temperature": "temperature",
     "tie margin": "tie_margin",
     "input limit": "max_input_chars",
+    "strict replies": "strict_json",
 }
 
 

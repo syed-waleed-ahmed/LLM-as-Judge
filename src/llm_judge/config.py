@@ -91,6 +91,8 @@ class Settings(BaseSettings):
 
     # Generation / request behaviour.
     temperature: float = Field(default=0.0, ge=0.0, le=2.0, alias="JUDGE_TEMPERATURE")
+    # Hold replies to a JSON schema where the server supports it, else use its JSON mode.
+    strict_json: bool = Field(default=True, alias="JUDGE_STRICT_JSON")
     request_timeout: float = Field(default=60.0, gt=0, alias="JUDGE_REQUEST_TIMEOUT")
     max_retries: int = Field(default=3, ge=0, le=10, alias="JUDGE_MAX_RETRIES")
 

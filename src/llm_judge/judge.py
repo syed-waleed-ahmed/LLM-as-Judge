@@ -90,6 +90,7 @@ from .providers.embeddings import EmbeddingProvider, build_embedder
 from .providers.quota import QuotaExceededError
 from .rag import RagResult, run_rag
 from .ranking import Strategy, run_ranking
+from .reply_schemas import pairwise_schema
 from .scoring import criterion_key, decide_winner, match_criteria, weighted_mean
 
 logger = logging.getLogger(__name__)
@@ -598,8 +599,16 @@ class Judge:
         limit = self.settings.max_instructions_chars
         return _truncate("instructions", instructions, limit, warnings)
 
-    def complete_and_parse(self, messages: list[ChatMessage], parse: Callable[[str], _T]) -> _T:
+    def complete_and_parse(
+        self,
+        messages: list[ChatMessage],
+        parse: Callable[[str], _T],
+        *,
+        schema: dict[str, Any] | None = None,
+    ) -> _T:
         """Call the provider and parse the reply, with repair retries.
+
+        ``schema`` is the JSON Schema of the reply, for providers that can enforce it.
 
         Provider errors are retried by :meth:`_call_with_retries`. Replies that
         ``parse`` rejects with :class:`ResponseParsingError` are retried up to
@@ -614,7 +623,7 @@ class Judge:
             try:
                 # A provider may itself reject invalid JSON (e.g. Groq's JSON mode);
                 # that is handled exactly like a reply that fails our own parsing.
-                raw = self._call_with_retries(conversation)
+                raw = self._call_with_retries(JudgeRequest(conversation, schema))
                 return parse(raw)
             except ResponseParsingError as exc:
                 rejected = raw if raw is not None else exc.raw_response
@@ -624,6 +633,8 @@ class Judge:
                     raise
                 logger.warning("Judge reply rejected (attempt %d/%d): %s", attempt, attempts, exc)
                 conversation = list(messages)
+                if raw is None:  # the schema itself may be what this model can't get right
+                    schema = None
                 if isinstance(exc, ReplyCutOffError):
                     # Echoing the reply would only leave less room for the next one.
                     last = conversation[-1]
@@ -683,10 +694,12 @@ class Judge:
             },
         ]
         return self.complete_and_parse(
-            messages, lambda raw: self._normalise(criteria, parse_judge_result(raw))
+            messages,
+            lambda raw: self._normalise(criteria, parse_judge_result(raw)),
+            schema=pairwise_schema(criteria),
         )
 
-    def _call_with_retries(self, messages: list[ChatMessage]) -> str:
+    def _call_with_retries(self, request: JudgeRequest) -> str:
         """Call the provider, retrying only on retryable :class:`ProviderError`s."""
         call = retry(
             reraise=True,
@@ -701,13 +714,13 @@ class Judge:
                 state.outcome.exception() if state.outcome else "unknown",
             ),
         )(self._call_provider)
-        return call(messages)
+        return call(request)
 
-    def _call_provider(self, messages: list[ChatMessage]) -> str:
+    def _call_provider(self, request: JudgeRequest) -> str:
         """Call the provider once, honouring and recording its requests to wait."""
         self._cooldown.wait()
         try:
-            reply = complete(self.provider, JudgeRequest(messages))
+            reply = complete(self.provider, request)
         except ResponseParsingError as exc:
             if exc.reply is not None:
                 record_reply(exc.reply)

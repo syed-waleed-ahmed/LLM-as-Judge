@@ -24,6 +24,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Results say what they used: `metadata.usage` counts the judge calls, repair retries and both
   orders included, and their tokens. Rankings and dataset runs add up their parts, and the CLI and
   the run report show it. With your own prices in `JUDGE_PRICES`, they also show the cost.
+- Replies are held to a JSON schema where the server and the model support it: Groq's default
+  model, Ollama and most OpenAI-compatible servers, including LM Studio, which has no plain JSON
+  mode. A server that refuses the schema is asked in JSON mode from then on. Turn it off with
+  `JUDGE_STRICT_JSON=false`.
+- `ProviderError.status`, the HTTP status of a server's error.
 
 ### Changed
 

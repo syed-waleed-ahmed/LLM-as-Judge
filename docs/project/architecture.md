@@ -106,20 +106,24 @@ sequenceDiagram
 4. **Warnings never change scores.** Suspected injection, verbosity bias,
    self-preference and order sensitivity are reported beside the scores, never
    folded into them.
-5. **Untrusted content is fenced.** Inputs sit between boundary markers that
+5. **A schema helps, the checks decide.** Where a server can hold the model to
+   a JSON schema (`reply_schemas.py`), it does, so replies don't miss fields or
+   misspell criteria. A server that refuses the schema is asked in JSON mode
+   from then on. Every reply is still parsed, matched and clamped.
+6. **Untrusted content is fenced.** Inputs sit between boundary markers that
    carry an unpredictable per-request token. Text inside an input can't forge
    the end of its own block.
-6. **No silent fallback.** The configured provider and model are what run,
+7. **No silent fallback.** The configured provider and model are what run,
    or the call fails with a clear error. Results always name the judge.
    Fallback to other providers exists only when explicitly configured
    (`JUDGE_FALLBACK_PROVIDERS`). Each result it touches records the provider
    that failed and the one that answered, and carries a `provider_fallback`
    warning.
-7. **Free-tier first.** SQLite (standard library) for storage, an in-process
+8. **Free-tier first.** SQLite (standard library) for storage, an in-process
    job queue, and an offline mock judge. Every external service is optional,
    and the queue and store sit behind narrow interfaces so they can be swapped
    later.
-8. **Additive schemas.** Results carry `schema_version` and the prompts carry
+9. **Additive schemas.** Results carry `schema_version` and the prompts carry
    `PROMPT_VERSION`, so stored runs remain interpretable as the system evolves.
 
 ## Data flow at scale

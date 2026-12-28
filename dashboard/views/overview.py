@@ -18,6 +18,7 @@ from dashboard.activity import (
 )
 from dashboard.judge_bar import judge_bar
 from dashboard.layout import align_links, end_page
+from dashboard.render import metric_row
 from dashboard.reviews import REVIEW_PAGE
 from dashboard.runs import (
     COMPARE_PAGE,
@@ -133,9 +134,7 @@ def month_so_far(runs: Sequence[RunInfo]) -> None:
         )
     if usage.cost is not None:
         figures.append(("Cost", f"{usage.cost:,.4g}{more}", "At the prices in JUDGE_PRICES."))
-    with st.container(horizontal=True, gap="medium"):
-        for label, value, explanation in figures:
-            st.metric(label, value, help=explanation, width="content")
+    metric_row(*figures)
 
 
 def recent_runs(runs: Sequence[RunInfo]) -> None:
@@ -209,7 +208,8 @@ def experiment_trend(series: Series) -> None:
         # Green or red would say that the change counts, and only the verdict can.
         delta_color="normal" if clear else "off",
         delta_arrow="auto" if clear else "off",
-        chart_data=scores if len(scores) > 1 else None,
+        # The line fills its box, so between two runs any change would look like a steep one.
+        chart_data=scores if len(scores) > 2 else None,
     )
     if comparison is None:
         box.caption("One run so far. Record another to see what changed.")
@@ -233,7 +233,11 @@ judge_bar()
 month_so_far(runs)
 align_links()
 series = recent_series(runs, _EXPERIMENTS)
-left, right = st.columns([3, 2], gap="large") if series else (st.container(), None)
+# Streamlit stacks columns on a phone only. In a window between the two, a card got too narrow
+# for its own figure.
+st.html('<style>.st-key-overview [data-testid="stColumn"] { min-width: min(14rem, 100%); }</style>')
+body = st.container(key="overview")
+left, right = body.columns([3, 2], gap="medium") if series else (body, None)
 with left:
     recent_runs(runs)
 if right is not None:

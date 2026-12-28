@@ -10,7 +10,7 @@ from dashboard import charts
 from dashboard.inputs import kept
 from dashboard.judge_bar import judge_bar, run_button
 from dashboard.layout import chart_theme
-from dashboard.render import render_judge_badge
+from dashboard.render import metric_row, render_judge_badge
 from dashboard.results import ask, saved_result
 from dashboard.runs import COMPARE_PAGE, RUN_PAGE, run_label
 from dashboard.session import (
@@ -93,13 +93,12 @@ with consistency_tab:
     if saved := saved_result("rel", inputs):
         report = saved["report"]
         render_judge_badge(saved)
-        c1, c2, c3 = st.columns(3)
-        c1.metric(
-            "Agreement with modal verdict",
-            "n/a" if report.agreement_rate is None else f"{report.agreement_rate:.0%}",
+        rate = report.agreement_rate
+        metric_row(
+            ("Agreement with modal verdict", "n/a" if rate is None else f"{rate:.0%}"),
+            ("Modal verdict", report.modal_winner or "-"),
+            ("Successful samples", f"{report.succeeded}/{report.samples}"),
         )
-        c2.metric("Modal verdict", report.modal_winner or "-")
-        c3.metric("Successful samples", f"{report.succeeded}/{report.samples}")
         if report.mean is not None:
             st.plotly_chart(
                 charts.ruling_line(
@@ -158,17 +157,19 @@ with agreement_tab:
         run_b = right.selectbox("Run B", others, format_func=labels.__getitem__, key="rel:rb")
         if run_a is not None and run_b is not None:
             agreement = judge_agreement(experiment_store(), run_a, run_b)
-            c1, c2, c3 = st.columns(3)
-            c1.metric("Matched rows", agreement.matched_rows)
+            figures = [("Matched rows", str(agreement.matched_rows))]
             if agreement.cohen_kappa is not None:
-                c2.metric("Winner agreement", f"{agreement.raw_agreement:.0%}")
-                c3.metric("Cohen's kappa", f"{agreement.cohen_kappa:+.2f}")
+                figures += [
+                    ("Winner agreement", f"{agreement.raw_agreement:.0%}"),
+                    ("Cohen's kappa", f"{agreement.cohen_kappa:+.2f}"),
+                ]
             if agreement.mean_absolute_difference is not None:
-                c2.metric(
-                    "Spearman rho",
-                    "n/a" if agreement.spearman is None else f"{agreement.spearman:+.2f}",
-                )
-                c3.metric("Mean |score difference|", f"{agreement.mean_absolute_difference:.3f}")
+                rho = agreement.spearman
+                figures += [
+                    ("Spearman rho", "n/a" if rho is None else f"{rho:+.2f}"),
+                    ("Mean |score difference|", f"{agreement.mean_absolute_difference:.3f}"),
+                ]
+            metric_row(*figures)
             for note in agreement.notes:
                 st.caption(note)
             if agreement.matched_rows:

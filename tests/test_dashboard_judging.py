@@ -74,6 +74,19 @@ def _store(tmp_path) -> ExperimentStore:
     return ExperimentStore(str(tmp_path / "experiments.db"))
 
 
+def test_both_orders_start_as_the_environment_says(live):
+    """The dashboard ignored JUDGE_MITIGATE_POSITION_BIAS: it always started with one order."""
+    at = _open(live(JUDGE_MITIGATE_POSITION_BIAS="true"), "playground")
+    assert at.toggle(key="mitigate_bias").value is True
+    _fill_comparison(at)
+    at.button(key="pw:run").click().run()
+    assert not at.exception
+    assert len(live.built[-1].prompts) == 2
+    # It's only where a session starts: a visitor's own choice holds on every page.
+    at.toggle(key="mitigate_bias").set_value(False).run()
+    assert _open(at, "benchmarks").toggle(key="mitigate_bias").value is False
+
+
 def _captions(at: AppTest) -> str:
     return "\n".join(c.value for c in at.caption)
 

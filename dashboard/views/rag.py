@@ -6,7 +6,7 @@ import streamlit as st
 
 from dashboard.inputs import kept, rows_editor
 from dashboard.judge_bar import judge_bar, run_button
-from dashboard.render import render_judge_badge, render_warnings
+from dashboard.render import metric_row, render_judge_badge, render_warnings
 from dashboard.results import ask, saved_result
 from dashboard.session import app_settings, current_judge
 from dashboard.text import plain
@@ -76,18 +76,19 @@ if result := saved_result("rag", inputs):
     def pct(value: float | None) -> str:
         return "n/a" if value is None else f"{value:.0%}"
 
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Faithfulness", pct(result.faithfulness), help="Claims supported by contexts")
-    c2.metric("Answer relevance", pct(result.answer_relevance))
-    c3.metric(
-        "Context precision",
-        pct(result.context_precision),
-        help="Average precision of relevant contexts in rank order",
-    )
-    c4.metric(
-        "Context recall",
-        pct(result.context_recall),
-        help="Reference statements covered by the contexts (needs a reference)",
+    metric_row(
+        ("Faithfulness", pct(result.faithfulness), "Claims supported by contexts"),
+        ("Answer relevance", pct(result.answer_relevance)),
+        (
+            "Context precision",
+            pct(result.context_precision),
+            "Average precision of relevant contexts in rank order",
+        ),
+        (
+            "Context recall",
+            pct(result.context_recall),
+            "Reference statements covered by the contexts (needs a reference)",
+        ),
     )
     render_warnings(result.warnings)
     st.markdown("#### Claims in the answer")

@@ -39,6 +39,16 @@ _WINNER_BADGE = {
 }
 
 
+def metric_row(*figures: tuple[str, int | str, str | None] | tuple[str, int | str]) -> None:
+    """Figures side by side, as (label, value) or (label, value, explanation).
+
+    Each is as wide as its text and the row wraps. Equal columns cut a figure in a narrow window.
+    """
+    with st.container(horizontal=True, gap="medium"):
+        for label, value, *explanation in figures:
+            st.metric(label, value, help=next(iter(explanation), None), width="content")
+
+
 def render_judge_badge(metadata: dict[str, Any]) -> None:
     judge = metadata.get("judge")
     if not isinstance(judge, dict):
@@ -265,13 +275,12 @@ def render_pointwise(
     title = "Reference grading" if result.mode == "reference" else "Pointwise grading"
     st.subheader(f"{title}: {result.overall_score:.2f} overall")
     tops = {c.name: c.scale_max for c in criteria}
-    columns = st.columns(max(1, len(result.criteria)))
-    for column, score in zip(columns, result.criteria, strict=True):
+    figures = []
+    for score in result.criteria:
         top = tops.get(score.criterion)
-        column.metric(
-            plain(score.criterion),
-            f"{score.score:g} of {top:g}" if top is not None else f"{score.score:g}",
-        )
+        shown = f"{score.score:g} of {top:g}" if top is not None else f"{score.score:g}"
+        figures.append((plain(score.criterion), shown))
+    metric_row(*figures)
     if notes := _effort(result.metadata):
         st.caption(" ".join(notes))
     if result.feedback:
@@ -396,13 +405,16 @@ def _measures(rows: Sequence[tuple[str, str, str, str]], notes: Sequence[str]) -
 
 
 def render_summary(summary: DatasetSummary, key: str) -> None:
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Rows evaluated", f"{summary.succeeded}/{summary.total}")
-    c2.metric("Failed", summary.failed)
+    figures = [
+        ("Rows evaluated", f"{summary.succeeded}/{summary.total}"),
+        ("Failed", str(summary.failed)),
+    ]
     if summary.kind == "pairwise":
-        c3.metric("Wins A / B / ties", f"{summary.wins_a} / {summary.wins_b} / {summary.ties}")
+        wins = f"{summary.wins_a} / {summary.wins_b} / {summary.ties}"
+        figures.append(("Wins A / B / ties", wins))
     elif summary.mean_overall_score is not None:
-        c3.metric("Mean overall score", f"{summary.mean_overall_score:.3f}")
+        figures.append(("Mean overall score", f"{summary.mean_overall_score:.3f}"))
+    metric_row(*figures)
     if summary.mean_token_f1 is not None:
         st.caption(
             f"Mean token F1 against the reference: {summary.mean_token_f1:.3f}. Rows with "

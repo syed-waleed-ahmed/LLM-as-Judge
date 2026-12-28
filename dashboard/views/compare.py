@@ -7,6 +7,7 @@ import streamlit as st
 from dashboard import charts
 from dashboard.inspector import render_row_change
 from dashboard.layout import chart_theme, end_page
+from dashboard.render import metric_row
 from dashboard.runs import find_run, rows_of, run_label
 from dashboard.session import experiment_store
 from dashboard.tables import KEYBOARD_HINT, chosen_rows, selectable_table
@@ -75,8 +76,8 @@ opened = state.get("page_opened") or "cmp:base" not in state or "cmp:cand" not i
 if opened or state["cmp:base"] not in runs or state["cmp:cand"] not in runs:
     state["cmp:base"], state["cmp:cand"] = first_pair()
 
-left, middle, right = st.columns([5, 1, 5], vertical_alignment="bottom")
-baseline_id = left.selectbox(
+pickers = st.container(horizontal=True, vertical_alignment="bottom")
+baseline_id = pickers.selectbox(
     "Baseline",
     [r.id for r in runs.values() if others(r)],
     format_func=label,
@@ -85,8 +86,8 @@ baseline_id = left.selectbox(
 options = others(runs[baseline_id])
 if state["cmp:cand"] not in options:  # the new baseline is of another kind, or the candidate
     state["cmp:cand"] = options[0]
-middle.button("Swap", key="cmp:swap", on_click=swap, width="stretch")
-candidate_id = right.selectbox("Candidate", options, format_func=label, key="cmp:cand")
+pickers.button("Swap", key="cmp:swap", on_click=swap)
+candidate_id = pickers.selectbox("Candidate", options, format_func=label, key="cmp:cand")
 st.query_params.from_dict({"baseline": baseline_id, "candidate": candidate_id})
 min_effect = st.slider(
     "Minimum effect size",
@@ -131,12 +132,13 @@ if comparison.mean_delta is not None:
         key="cmp:ruling",
         config=charts.CHART_CONFIG,
     )
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Baseline mean", f"{comparison.baseline_mean:.3f}")
-    c2.metric("Candidate mean", f"{comparison.candidate_mean:.3f}")
-    # A figure of its own, not a green or red delta: only the verdict says whether it counts.
-    c3.metric("Mean change", f"{comparison.mean_delta:+z.3f}")
-    c4.metric("Matched rows", comparison.matched_rows)
+    metric_row(
+        ("Baseline mean", f"{comparison.baseline_mean:.3f}"),
+        ("Candidate mean", f"{comparison.candidate_mean:.3f}"),
+        # A figure of its own, not a green or red delta: only the verdict says whether it counts.
+        ("Mean change", f"{comparison.mean_delta:+z.3f}"),
+        ("Matched rows", comparison.matched_rows),
+    )
     st.caption(
         "On the line, the diamond is the mean change and the bar its 95% confidence "
         f"interval, [{comparison.ci_low:+.3f}, {comparison.ci_high:+.3f}] "

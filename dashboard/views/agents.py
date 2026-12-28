@@ -9,7 +9,7 @@ from pydantic import ValidationError as PydanticValidationError
 
 from dashboard.inputs import kept
 from dashboard.judge_bar import judge_bar, run_button
-from dashboard.render import render_pointwise
+from dashboard.render import metric_row, render_pointwise
 from dashboard.results import ask, saved_result
 from dashboard.session import current_judge
 from dashboard.text import plain
@@ -81,13 +81,12 @@ if run_button("Evaluate", key="ag:run"):
 
 if result := saved_result("ag", text):
     m = result.metrics
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Steps", m.steps)
-    c2.metric("Tool calls", m.tool_calls)
-    c3.metric("Invalid / failed calls", f"{m.invalid_tool_calls} / {m.failed_tool_calls}")
-    c4.metric(
-        "Expected tools used",
-        "n/a" if m.expected_tool_recall is None else f"{m.expected_tool_recall:.0%}",
+    recall = m.expected_tool_recall
+    metric_row(
+        ("Steps", m.steps),
+        ("Tool calls", m.tool_calls),
+        ("Invalid / failed calls", f"{m.invalid_tool_calls} / {m.failed_tool_calls}"),
+        ("Expected tools used", "n/a" if recall is None else f"{recall:.0%}"),
     )
     if result.checks:
         st.markdown("#### Trajectory checks")

@@ -94,7 +94,8 @@ def judge_mode() -> str:
 
 def mitigates_bias() -> bool:
     """Whether this session judges pairs in both orders."""
-    return bool(st.session_state.get("mitigate_bias", False))
+    default = app_settings().mitigate_position_bias
+    return bool(st.session_state.get("mitigate_bias", default))
 
 
 def session_settings() -> Settings:
@@ -129,6 +130,7 @@ def keep_judge_choices() -> None:
     options = ["live", "mock"] if live_status(session_settings())[0] else ["mock"]
     if state.get("judge_mode") not in options:
         state["judge_mode"] = options[0]
+    state.setdefault("mitigate_bias", app_settings().mitigate_position_bias)
     for key in _JUDGE_CHOICES:
         if key in state:
             state[key] = state[key]

@@ -124,6 +124,14 @@ def test_the_overview_shows_recent_runs_and_what_in_them_needs_a_look(start, sto
     assert "1 flagged" in _links(start())  # a reviewed row no longer waits
 
 
+def test_two_runs_have_no_trend_line(start, store):
+    """It fills its box, so a change of 0.001 between two runs looked like a steep one."""
+    for score in (5.0, 5.01):
+        _graded(store, score, f"v{score}")
+    bot = next(m for m in start().metric if m.label == "bot")
+    assert bot.delta and not bot.proto.chart_data
+
+
 def test_a_change_is_colored_only_when_it_counts(start, store):
     for score in (5.0, 5.1, 8.0):
         _graded(store, score, f"v{score}")
@@ -133,6 +141,7 @@ def test_a_change_is_colored_only_when_it_counts(start, store):
     assert bot.proto.color == bot.proto.MetricColor.GREEN
     assert any("Better than the run before" in c.value for c in at.caption)
     assert _links(at)["Compare the last two runs"].startswith("baseline=")
+    assert len(bot.proto.chart_data) == 3
 
     _graded(store, 8.05, "v8.05")
     at = start()

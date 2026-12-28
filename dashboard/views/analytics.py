@@ -15,7 +15,7 @@ from dashboard import charts
 from dashboard.activity import health_of
 from dashboard.inputs import kept
 from dashboard.layout import align_links, chart_theme, end_page
-from dashboard.render import flag_name
+from dashboard.render import flag_name, metric_row
 from dashboard.runs import (
     KIND_NAMES,
     RUN_PAGE,
@@ -190,11 +190,12 @@ def distribution() -> None:
         st.caption("This run has no successfully scored rows.")
         return
     st.plotly_chart(figure, key="an:hist", config=charts.CHART_CONFIG)
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Rows", len(scores))
-    c2.metric("Mean", charts.lead(fmean(scores)) if pairwise else f"{fmean(scores):.3f}")
-    c3.metric("Median", charts.lead(median(scores)) if pairwise else f"{median(scores):.3f}")
-    c4.metric("Spread (SD)", f"{pstdev(scores):.3f}")
+    metric_row(
+        ("Rows", len(scores)),
+        ("Mean", charts.lead(fmean(scores)) if pairwise else f"{fmean(scores):.3f}"),
+        ("Median", charts.lead(median(scores)) if pairwise else f"{median(scores):.3f}"),
+        ("Spread (SD)", f"{pstdev(scores):.3f}"),
+    )
 
 
 def criteria() -> None:

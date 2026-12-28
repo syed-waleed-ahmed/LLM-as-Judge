@@ -8,8 +8,9 @@ from pathlib import Path
 from fastapi import APIRouter, Response
 
 from ...datasets import SAMPLE_DATASETS, DatasetReport, load_dataset, load_rows, load_sample
+from ...jobs import JobInfo
 from ..errors import ApiError
-from ..schemas import BenchmarkJobRequest, JobInfo, SampleOut, ValidateRequest
+from ..schemas import BenchmarkJobRequest, SampleOut, ValidateRequest
 from ..state import State
 from .jobs import IdempotencyKey, submit_job
 

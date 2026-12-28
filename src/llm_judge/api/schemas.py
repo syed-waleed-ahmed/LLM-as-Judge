@@ -9,6 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from ..agents import AgentTrace
 from ..datasets import DatasetKind, DatasetSummary
 from ..experiments import Experiment, RunInfo
+from ..jobs import JobInfo as JobInfo
+from ..jobs import JobStatus as JobStatus
 from ..models import Criterion, JudgeResult, PointwiseResult
 
 
@@ -157,24 +159,6 @@ class BatchResponse(BaseModel):
     rows: list[RowResult]
     #: Why the batch stopped before the last row (a spent call budget or provider quota).
     stop_reason: str | None = None
-
-
-JobStatus = Literal["queued", "running", "completed", "failed", "cancelled"]
-
-
-class JobInfo(BaseModel):
-    id: str
-    status: JobStatus
-    kind: DatasetKind
-    total: int
-    done: int
-    created_at: str
-    started_at: str | None = None
-    finished_at: str | None = None
-    error: str | None = None
-    experiment: str | None = None
-    run_id: str | None = None
-    summary: DatasetSummary | None = None
 
 
 class RowsPage(BaseModel):

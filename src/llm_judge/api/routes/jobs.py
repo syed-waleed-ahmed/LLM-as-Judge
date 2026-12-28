@@ -10,9 +10,9 @@ from fastapi import APIRouter, Depends, Header, Request, Response
 
 from ...datasets import DatasetRunner, Record, RunReport, kind_of
 from ...experiments import record_dataset_run
+from ...jobs import IdempotencyConflictError, Job, JobInfo, QueueFullError
 from ..errors import ApiError
-from ..jobs import IdempotencyConflictError, Job, QueueFullError
-from ..schemas import BenchmarkJobRequest, CriterionInput, JobInfo, JobRequest, RowsPage
+from ..schemas import BenchmarkJobRequest, CriterionInput, JobRequest, RowsPage
 from ..state import AppState, State, require_admin
 from .common import clamp_page, to_criteria, to_records, to_row_result
 

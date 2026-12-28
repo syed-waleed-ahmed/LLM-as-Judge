@@ -17,7 +17,7 @@ flowchart TB
         DS[datasets<br/>readers · validation · runner]
         EXP[experiments<br/>SQLite or Postgres store · comparison · reports]
         REL[reliability · human_agreement<br/>consistency · agreement · validation]
-        JOBS[api.jobs<br/>bounded job queue]
+        JOBS[jobs<br/>bounded job queue]
     end
     subgraph Core["Evaluation core"]
         J[judge.py<br/>pairwise engine]
@@ -57,7 +57,7 @@ flowchart TB
 | Layer | Modules | Responsibility |
 |---|---|---|
 | Interfaces | `cli/`, `api/`, `app.py` + `dashboard/` | Parse input, call the core, present results. No evaluation logic. |
-| Application | `datasets/`, `experiments/`, `reliability.py`, `human_agreement.py`, `api/jobs.py` | Datasets at scale, persistence, statistics, background work |
+| Application | `datasets/`, `experiments/`, `reliability.py`, `human_agreement.py`, `jobs.py` | Datasets at scale, persistence, statistics, background work |
 | Core | `judge.py`, `pointwise.py`, `ranking.py`, `rag.py`, `agents.py` | Evaluation modes |
 | Core helpers | `prompts.py`, `parsing.py`, `scoring.py`, `diagnostics.py`, `metrics.py`, `models.py`, `csv_safety.py` | Prompting, validation, arithmetic, warnings, schemas |
 | Providers | `providers/` | LLM backends behind one protocol; quotas |

@@ -46,9 +46,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `metadata.fallback` itself. Only its matches did.
 - The dashboard draws output A on the left of the verdict line and of the margin histogram, as in
   its forms, and names who leads (`A by 0.20`) instead of a signed number.
+- The background job queue moved from `llm_judge.api.jobs` to `llm_judge.jobs`, so it works
+  without the API's dependencies. The old import path still works.
 
 ### Fixed
 
+- A dataset job that was cancelled at the moment it started could report `cancelled` and run
+  anyway, and a job that just finished could lack its `finished_at` for an instant.
 - Comparing two runs now warns when they differ in temperature, tie margin or input limit, and
   when a fallback judged rows in one of them. A run is stored under its configured judge even if
   the fallback answered every row, so the run summary, the report, the CLI and the dashboard now

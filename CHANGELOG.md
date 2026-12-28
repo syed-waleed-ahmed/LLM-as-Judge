@@ -6,6 +6,21 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-28
+
+A judge can now be measured against people in every scoring mode. Each recorded verdict can be
+opened, read and reviewed in the dashboard, and each result says which judge gave it and what it
+used.
+
+Before you upgrade:
+
+- The experiment database is upgraded when it is first opened, and older versions of the library
+  then refuse it. A SQLite file is copied to `<file>.v1.bak` first; back up a PostgreSQL database
+  yourself.
+- The dashboard needs Streamlit 1.56 or newer.
+- Replies are held to a JSON schema where the server supports it. `JUDGE_STRICT_JSON=false`
+  brings back the plain JSON mode.
+
 ### Added
 
 - Two warnings. `identical_outputs`: both outputs are the same text, yet one won.
@@ -195,7 +210,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The dashboard judges pairs in both orders from the start if `JUDGE_MITIGATE_POSITION_BIAS` says
   so. It ignored that setting and always started with one order.
 - Figures on the dashboard are whole in a narrow window or on a tablet. Rows of three or four cut
-  them there ("+0.0…"), and a comparison's Swap button was cut at every width.
+  them there ("+0.0…").
 - The dashboard kept its old client after the Ollama or OpenAI-compatible settings changed. It
   also shares a rate-limit pause between pages and sessions now.
 - `--resume` refuses a checkpoint written with another `JUDGE_MAX_INPUT_CHARS`, so rows judged on
@@ -1124,7 +1139,8 @@ of scripts into an installable, tested, and documented framework.
 - Legacy flat modules (`config.py`, `judge.py`, `prompts.py`) superseded by the
   package.
 
-[Unreleased]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.6.4...HEAD
+[Unreleased]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.7.0...HEAD
+[2.7.0]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.6.4...v2.7.0
 [2.6.4]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.6.3...v2.6.4
 [2.6.3]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.6.2...v2.6.3
 [2.6.2]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.6.1...v2.6.2

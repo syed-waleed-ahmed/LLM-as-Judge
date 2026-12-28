@@ -56,6 +56,22 @@ has tests.
 | Privacy of evaluated content | The experiment store keeps hashes of raw inputs, not the inputs, unless the operator sets `JUDGE_STORE_INPUTS`. Then anyone with an API key can read the stored texts. A server with `JUDGE_API_JOBS_DIR` keeps the rows of a job there until the job ends. Public-demo sessions keep nothing after the session ends. | `experiments/store.py`, `job_files.py`, `dashboard/session.py` |
 | Vulnerable dependencies | `pip-audit` runs in CI, weekly as well as on every push, and fails on any advisory except the accepted ones below | `.github/workflows/ci.yml` |
 
+### Who can see what
+
+There are no user accounts. Decide who may reach a server, because inside it
+everyone is trusted alike:
+
+- **REST API.** Every key in `JUDGE_API_KEYS` can read every recorded run, and any
+  job whose id it knows. Separate keys give separate rate limits, not separate
+  data. Only deleting runs and listing jobs need the admin key.
+- **Dashboard.** It has no sign-in. Whoever can open it can read, review and delete
+  the recorded runs, and a reviewer's name is what they typed. Put it behind your
+  own login before you share it. In the public demo mode each visitor sees only
+  their own session.
+- **Judge providers.** What you judge is sent to the provider you configured, and
+  to each fallback or panel member. Use Ollama or the mock judge for texts that must
+  not leave your machine.
+
 ## Accepted advisories
 
 - **`GHSA-rr9w-vmjp-9cg9` (CVE-2026-137940), Pillow 13.0.0 and earlier.** Integer

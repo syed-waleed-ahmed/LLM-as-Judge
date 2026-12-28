@@ -105,6 +105,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `JUDGE_API_JOBS_DIR` keeps the API's jobs across restarts. A restarted server, also one that was
   killed, lists the jobs that ended and judges only the rows that are left of the others. The folder
   holds a job's texts until the job ends.
+- A page of [decisions](docs/project/decisions.md), with the reason and the price of each, and a
+  section in the security policy on who can see what.
 - `GET /api/v1/system/status` counts evaluations, failures by type, tokens and jobs since the
   server started. In Python, `Judge.activity()` does.
 

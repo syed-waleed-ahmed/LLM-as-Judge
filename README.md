@@ -57,6 +57,7 @@ two answers compared live, in both orders, and the reasons for the verdict.
 
 More documents: [Deployment](docs/project/deployment.md) ·
 [Architecture](docs/project/architecture.md) ·
+[Decisions](docs/project/decisions.md) ·
 [API reference](docs/project/api-reference.md) ·
 [Benchmarks](docs/project/benchmarks.md) · [Security policy](SECURITY.md)
 
@@ -70,8 +71,8 @@ tone, code readability, factual accuracy — where there is no exact-match groun
 truth. Doing it *well* in production requires more than a single API call, and
 this project handles the parts that usually get skipped:
 
-- **Structured, validated output.** The judge is pinned to a strict JSON schema
-  (via the provider's JSON mode), and every response is validated with Pydantic.
+- **Structured, validated output.** The judge is held to a strict JSON schema where
+  its server supports one, and every response is validated with Pydantic.
   The returned criteria must match the requested ones exactly. A malformed
   reply gets a bounded "repair" retry that tells the judge what was wrong.
 - **Position-bias mitigation.** LLM judges tend to favour whichever answer is

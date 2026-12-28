@@ -104,6 +104,7 @@ nav:
   - Reference:
       - API reference: project/api-reference.md
       - Architecture: project/architecture.md
+      - Decisions: project/decisions.md
   - Project:
       - Deployment: project/deployment.md
       - Security: project/security.md

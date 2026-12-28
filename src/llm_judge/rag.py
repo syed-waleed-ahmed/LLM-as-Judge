@@ -32,7 +32,7 @@ from .exceptions import ResponseParsingError, ValidationError
 from .models import RESULT_SCHEMA_VERSION, EvaluationWarning, JudgeText
 from .parsing import extract_json_object
 from .prompts import PROMPT_VERSION, new_boundary
-from .providers.base import ChatMessage, judge_identity
+from .providers.base import ChatMessage, judge_identity, shorten
 from .providers.fallback import fallback_warnings, track_fallbacks
 
 if TYPE_CHECKING:
@@ -285,6 +285,21 @@ def _result(
                 message=(
                     f"{len(unsupported)} of {len(raw.claims)} claim(s) are not "
                     "supported by the retrieved contexts (possible hallucination)."
+                ),
+            )
+        )
+    uncited = [c.claim for c in raw.claims if c.supported and not c.context_ids]
+    if uncited:
+        listed = "; ".join(f"'{shorten(claim, 80)}'" for claim in uncited[:3])
+        warnings.append(
+            EvaluationWarning(
+                code="claim_without_evidence",
+                candidate="answer",
+                message=(
+                    f"The judge called {len(uncited)} of {len(raw.claims)} claim(s) supported "
+                    f"without naming a passage that supports them ({listed}"
+                    f"{', ...' if len(uncited) > 3 else ''}). They count as supported in "
+                    "faithfulness; check them against the contexts."
                 ),
             )
         )

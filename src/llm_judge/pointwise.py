@@ -278,7 +278,11 @@ def run_pointwise(
         update["missing_information"] = []
         update["unsupported_claims"] = []
 
-    warnings.extend(self_preference_warnings(judge.provider.model, {"output": candidate_model}))
+    warnings.extend(
+        self_preference_warnings(
+            fallbacks.judges(judge.provider.model), {"output": candidate_model}
+        )
+    )
     update["warnings"] = warnings
     metadata: dict[str, object] = {
         "judge": judge_identity(judge.provider),

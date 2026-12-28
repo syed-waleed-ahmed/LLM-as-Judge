@@ -44,7 +44,12 @@ from .agents import AgentResult, AgentTrace, run_agent_evaluation
 from .cache import ResultCache, cache_key, shared_cache
 from .config import Settings, get_settings
 from .criteria import DEFAULT_REFERENCE_CRITERIA, CriteriaInput, resolve_criterion
-from .diagnostics import injection_warnings, self_preference_warnings, verbosity_warning
+from .diagnostics import (
+    identical_outputs_warning,
+    injection_warnings,
+    self_preference_warnings,
+    verbosity_warning,
+)
 from .exceptions import ProviderError, ResponseParsingError, ValidationError
 from .models import (
     Criterion,
@@ -290,9 +295,13 @@ class Judge:
         )
         if verbosity:
             warnings.append(verbosity)
+        identical = identical_outputs_warning(output_a, output_b, result.overall_winner)
+        if identical:
+            warnings.append(identical)
         warnings.extend(
             self_preference_warnings(
-                self.provider.model, {"A": candidate_a_model, "B": candidate_b_model}
+                fallbacks.judges(self.provider.model),
+                {"A": candidate_a_model, "B": candidate_b_model},
             )
         )
 

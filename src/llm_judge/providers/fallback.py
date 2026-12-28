@@ -36,9 +36,7 @@ from .quota import QuotaExceededError
 
 logger = logging.getLogger(__name__)
 
-_EVENTS: ContextVar[list[FallbackEvent] | None] = ContextVar(
-    "llm_judge_fallback_events", default=None
-)
+_EVENTS: ContextVar[FallbackLog | None] = ContextVar("llm_judge_fallback_events", default=None)
 
 
 @dataclass(frozen=True)
@@ -53,15 +51,28 @@ class FallbackEvent:
         return asdict(self)
 
 
+class FallbackLog(list[FallbackEvent]):
+    """The fallback events of one evaluation, and every model that answered part of it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        #: Models in the order of their first answer. Empty when no fallback is configured.
+        self.answered_by: list[str] = []
+
+    def judges(self, configured: str) -> list[str]:
+        """The models that judged: those that answered, else the ``configured`` one."""
+        return self.answered_by or [configured]
+
+
 def label(provider: LLMProvider) -> str:
     """``"name · model"`` for messages and metadata."""
     return f"{provider_name(provider)} · {provider.model}"
 
 
 @contextmanager
-def track_fallbacks() -> Iterator[list[FallbackEvent]]:
+def track_fallbacks() -> Iterator[FallbackLog]:
     """Collect the fallback events of the evaluation running inside this block."""
-    events: list[FallbackEvent] = []
+    events = FallbackLog()
     token = _EVENTS.set(events)
     try:
         yield events
@@ -132,9 +143,11 @@ class FallbackProvider:
                     label(chain[index + 1]),
                 )
                 continue
-            if index > 0:
-                events = _EVENTS.get()
-                if events is not None:
+            events = _EVENTS.get()
+            if events is not None:
+                if provider.model not in events.answered_by:
+                    events.answered_by.append(provider.model)
+                if index > 0:
                     events.append(FallbackEvent(label(chain[0]), label(provider), first_error))
             return text
         raise AssertionError("unreachable")  # pragma: no cover
@@ -168,6 +181,7 @@ class FallbackProvider:
 
 __all__ = [
     "FallbackEvent",
+    "FallbackLog",
     "FallbackProvider",
     "fallback_warnings",
     "label",

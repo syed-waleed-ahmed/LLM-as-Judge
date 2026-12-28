@@ -6,6 +6,21 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Two warnings. `identical_outputs`: both outputs are the same text, yet one won.
+  `claim_without_evidence`: the RAG judge called a claim supported without naming a passage.
+  Like every warning, they leave the scores alone.
+
+### Fixed
+
+- `self_preference_risk` looks at the models that judged. When a fallback had answered, it still
+  compared the candidates with the configured judge, so it could name the wrong candidate and
+  miss the one at risk.
+- `self_preference_risk` recognises related models whose names start differently, such as `o3` and
+  `gpt-4o`, `qwq` and `qwen3`, `mixtral` and `mistral`, or `us.anthropic.claude-sonnet-4` and
+  `claude-opus-4`. It no longer relates `gpt-j` and `gpt-neox` to OpenAI's models.
+
 ## [2.6.4] - 2026-12-25
 
 ### Changed

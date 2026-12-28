@@ -443,8 +443,10 @@ Results also carry **warnings** (they never change scores):
 |---|---|
 | `possible_prompt_injection` | An output contains text aimed at manipulating the judge. |
 | `possible_verbosity_bias` | The winner is much longer than the other output (`JUDGE_VERBOSITY_RATIO`). |
-| `self_preference_risk` | A candidate model is from the judge's own model family. |
+| `self_preference_risk` | A candidate model is related to a model that judged it: the same developer or base model (`o3` and `gpt-4o`, `qwq` and `qwen3`). |
 | `position_inconsistent` | The verdict changed when the outputs were swapped. |
+| `identical_outputs` | Both outputs are the same text, yet one won: the difference comes from the judge. |
+| `claim_without_evidence` | RAG: the judge called a claim supported without naming a passage. |
 | `score_out_of_range` | The judge scored outside the scale; the score was clamped. |
 | `input_truncated` | An input exceeded `JUDGE_MAX_INPUT_CHARS` and was truncated. |
 | `provider_fallback` | The primary provider failed and a configured fallback (`JUDGE_FALLBACK_PROVIDERS`) answered instead. |

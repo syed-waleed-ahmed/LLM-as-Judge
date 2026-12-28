@@ -9,6 +9,7 @@ a warning doesn't prove its presence.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 
 from .metrics import count_words
 from .models import EvaluationWarning, Winner
@@ -89,6 +90,28 @@ def injection_warnings(outputs: dict[str, str]) -> list[EvaluationWarning]:
     return warnings
 
 
+# --- identical outputs ----------------------------------------------------------
+
+
+def identical_outputs_warning(
+    output_a: str, output_b: str, winner: Winner
+) -> EvaluationWarning | None:
+    """Flag a winner between two outputs that are the same text.
+
+    Only a tie can be right here, so the difference measures the judge (its noise, or a
+    preference for one position) and nothing else.
+    """
+    if winner is Winner.TIE or output_a.strip() != output_b.strip():
+        return None
+    return EvaluationWarning(
+        code="identical_outputs",
+        message=(
+            f"Both outputs are the same text, yet Output {winner.value} won. The difference "
+            "comes from the judge, not from the outputs."
+        ),
+    )
+
+
 # --- verbosity bias -------------------------------------------------------------
 
 
@@ -125,6 +148,20 @@ def verbosity_warning(
 
 _FAMILY_RE = re.compile(r"[a-z]+")
 
+#: Names of related models that don't share their first word. Related means built by the
+#: same developer or on the same base model, which is where self-preference comes from.
+_RELATED: dict[str, re.Pattern[str]] = {
+    "openai": re.compile(r"(?<![a-z])(?:chat)?gpt(?!-?(?:j|neo))|(?<![a-z0-9])o[1-9](?![a-z0-9])"),
+    "anthropic": re.compile(r"(?<![a-z])claude"),
+    "google": re.compile(r"(?<![a-z])gemini|gemma"),
+    "llama": re.compile(r"(?<![a-z])(?:code)?llama"),
+    "mistral": re.compile(
+        r"(?<![a-z])(?:mis|minis|codes|devs|magis|maths)tral|(?<![a-z])(?:mix|pix|vox)tral"
+    ),
+    "qwen": re.compile(r"(?<![a-z])(?:code)?qwen|(?<![a-z])q[wv]q"),
+    "deepseek": re.compile(r"(?<![a-z])deepseek"),
+}
+
 
 def model_family(model: str) -> str | None:
     """Best-effort model family from a model identifier.
@@ -138,16 +175,38 @@ def model_family(model: str) -> str | None:
     return match.group(0) if match else None
 
 
+def _relatives(model: str) -> frozenset[str]:
+    """Every family a model belongs to; a distilled model can have two.
+
+    Unlike :func:`model_family`, this knows that ``o3`` and ``gpt-4o`` are related, and
+    finds the name inside identifiers such as ``us.anthropic.claude-sonnet-4``. Only the
+    part after the last ``/`` counts: what precedes it may be a host, not the developer.
+    """
+    name = model.strip().lower().rsplit("/", 1)[-1]
+    known = frozenset(family for family, pattern in _RELATED.items() if pattern.search(name))
+    if known:
+        return known
+    first_word = model_family(model)
+    # "gpt-j" and "gpt-neox" are not OpenAI's, so "gpt" alone would relate them to its models.
+    return frozenset({name if first_word == "gpt" else first_word}) if first_word else frozenset()
+
+
 def self_preference_warnings(
-    judge_model: str, candidate_models: dict[str, str | None]
+    judge_models: str | Iterable[str], candidate_models: dict[str, str | None]
 ) -> list[EvaluationWarning]:
-    """Warn when a candidate comes from the same model family as the judge."""
-    judge_family = model_family(judge_model)
-    if judge_family is None:
-        return []
+    """Warn when a candidate is related to a model that judged it.
+
+    ``judge_models`` is every model that answered: more than one when a fallback provider
+    took over for part of an evaluation. A candidate gets at most one warning.
+    """
+    judges = [judge_models] if isinstance(judge_models, str) else list(judge_models)
     warnings: list[EvaluationWarning] = []
     for label, candidate in candidate_models.items():
-        if candidate and model_family(candidate) == judge_family:
+        if not candidate:
+            continue
+        family = _relatives(candidate)
+        judge_model = next((judge for judge in judges if _relatives(judge) & family), None)
+        if judge_model:
             warnings.append(
                 EvaluationWarning(
                     code="self_preference_risk",

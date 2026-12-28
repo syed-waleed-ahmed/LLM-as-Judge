@@ -202,7 +202,8 @@ SIGNALS = {
     "position_inconsistent": "Verdict changed when the outputs were swapped (direct position-"
     "bias measurement; needs position-bias mitigation).",
     "possible_verbosity_bias": "The winner was much longer than the other output.",
-    "self_preference_risk": "A candidate came from the judge's own model family.",
+    "self_preference_risk": "A candidate is related to a model that judged it.",
+    "identical_outputs": "Both outputs were the same text, yet one won.",
     "possible_prompt_injection": "An output contained text aimed at the judge.",
     "provider_fallback": "A fallback provider answered instead of the configured judge.",
 }

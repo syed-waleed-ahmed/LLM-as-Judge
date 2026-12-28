@@ -15,7 +15,7 @@ from llm_judge.providers.fallback import fallback_warnings
 from llm_judge.providers.quota import QuotaExceededError
 from llm_judge.providers.registry import build_provider, fallback_names
 
-from .conftest import make_entry, make_payload, make_pointwise_payload
+from .conftest import make_entry, make_payload, make_pointwise_payload, slots
 
 PAIRWISE = make_payload(make_entry("Helpfulness", 8, 4))
 
@@ -205,3 +205,59 @@ def test_configured_fallback_wraps_the_primary_provider():
 def test_invalid_fallback_configuration_is_rejected(value, message):
     with pytest.raises(ConfigurationError, match=message):
         build_provider(_settings(fallback_providers=value))
+
+
+# --- self-preference looks at the judge that answered ---------------------------------
+
+
+def _self_preference(result) -> list[str | None]:
+    return [w.candidate for w in result.warnings if w.code == "self_preference_risk"]
+
+
+def test_self_preference_is_checked_against_the_fallback_that_answered():
+    judge = Judge(
+        FallbackProvider(_down(model="llama-3.3-70b"), [_Stub("ollama", "qwen3:32b")]), _settings()
+    )
+    result = judge.evaluate(
+        "t",
+        "a",
+        "b",
+        "Helpfulness",
+        candidate_a_model="qwen2.5:7b",
+        candidate_b_model="llama-3.1-8b",
+    )
+    # Llama judged nothing here, so only the Qwen candidate is at risk.
+    assert _self_preference(result) == ["A"]
+
+
+def test_self_preference_is_checked_against_every_judge_that_answered():
+    """One order is judged by the primary, the other by the fallback."""
+    primary = _Stub(
+        "groq",
+        "llama-3.3-70b",
+        error=ProviderError("timeout", retryable=False),
+        fails=lambda messages: slots(messages)[0] != "first",
+    )
+    judge = Judge(
+        FallbackProvider(primary, [_Stub("ollama", "qwen3:32b")]),
+        _settings(mitigate_position_bias=True),
+    )
+    result = judge.evaluate(
+        "t",
+        "first",
+        "second",
+        "Helpfulness",
+        candidate_a_model="qwen2.5:7b",
+        candidate_b_model="llama-3.1-8b",
+    )
+    assert len(result.metadata["fallback"]) == 1
+    assert sorted(_self_preference(result)) == ["A", "B"]
+
+
+def test_pointwise_self_preference_uses_the_fallback_that_answered():
+    backup = _Stub("ollama", "qwen3:32b", reply=make_pointwise_payload(("Helpfulness", 7)))
+    judge = Judge(FallbackProvider(_down(model="llama-3.3-70b"), [backup]), _settings())
+    assert _self_preference(judge.evaluate_pointwise("t", "o", candidate_model="qwen2.5")) == [
+        "output"
+    ]
+    assert _self_preference(judge.evaluate_pointwise("t", "o", candidate_model="llama-3.1")) == []

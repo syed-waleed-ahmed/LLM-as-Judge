@@ -7,7 +7,13 @@ from llm_judge.exceptions import ProviderError, ValidationError
 from llm_judge.judge import Judge
 from llm_judge.models import Winner
 
-from .conftest import FakeProvider, FlakyProvider, PositionBiasedProvider
+from .conftest import (
+    FakeProvider,
+    FlakyProvider,
+    PositionBiasedProvider,
+    make_entry,
+    make_payload,
+)
 
 
 def _judge(provider, settings):
@@ -169,3 +175,21 @@ def test_multiple_criteria(hermetic_settings):
     assert len(result.criteria) == 2
     # Means are equal (9+2)/2 == (3+8)/2 == 5.5 -> tie.
     assert result.overall_winner is Winner.TIE
+
+
+@pytest.mark.parametrize(
+    "scores,output_b,flagged",
+    [
+        ((9, 5), "Same text.", True),
+        ((9, 5), "  Same text.\n", True),  # the prompt strips the outputs, so these are equal
+        ((7, 7), "Same text.", False),  # a tie is the right answer
+        ((9, 5), "Other text.", False),
+    ],
+)
+def test_a_winner_between_identical_outputs_is_flagged(
+    hermetic_settings, scores, output_b, flagged
+):
+    provider = FakeProvider(make_payload(make_entry("Helpfulness", *scores)))
+    result = Judge(provider, hermetic_settings).evaluate("t", "Same text.", output_b, "Helpfulness")
+    warnings = [w for w in result.warnings if w.code == "identical_outputs"]
+    assert bool(warnings) is flagged

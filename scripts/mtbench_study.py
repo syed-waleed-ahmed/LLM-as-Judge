@@ -13,29 +13,50 @@ run extends a shorter one. On a free tier, add ``--max-calls 90`` to ``validate`
 repeat it with ``--resume`` on later days. ``publish`` also accepts an unfinished run's
 results. It writes labels and scores only, never the questions or answers.
 
+  python scripts/mtbench_study.py order mtbench/ --pairs 50 --max-calls 90
+
+``order`` judges the same pairs with the judge's usual reply, which gives the scores before
+the explanations, and with a reply that explains first. It reports the paired difference in
+agreement. Repeat the command to go on with an unfinished comparison.
+
 ``prepare`` and ``publish`` need pyarrow, which the ``ui`` extra installs.
 """
 
 from __future__ import annotations
 
 import argparse
+import copy
 import csv
 import hashlib
 import json
 import random
+import re
 import urllib.request
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from llm_judge import Judge
 from llm_judge.csv_safety import safe_rows
-from llm_judge.datasets import PairwiseRecord, RowOutcome
+from llm_judge.datasets import DatasetRunner, PairwiseRecord, RowOutcome, load_dataset
+from llm_judge.estimates import bootstrap
 from llm_judge.human_agreement import (
+    DEFAULT_RESAMPLES,
     HumanAgreementReport,
     human_agreement_rows,
+    markdown_table,
     measure_human_agreement,
 )
 from llm_judge.models import CriterionScore, JudgeResult, Winner
+from llm_judge.providers import CallBudget, LLMProvider, QuotaProvider, RequestProvider
+from llm_judge.providers.base import (
+    ChatMessage,
+    JudgeReply,
+    JudgeRequest,
+    complete,
+    provider_name,
+)
 
 REVISION = "f7d2896d2cc5d80f8b55c2bbc722613555233c25"
 BASE = f"https://huggingface.co/datasets/lmsys/mt_bench_human_judgments/resolve/{REVISION}/data"
@@ -193,16 +214,147 @@ def write_verdicts(
         writer.writerows(safe_rows(rows))
 
 
+# --- explanation or score first --------------------------------------------------------------
+
+_SCORES_THEN_REASONS = re.compile(
+    r'((?: +"output_[ab]_score": .*\n){2})((?: +"output_[ab]_explanation": .*\n){2})'
+)
+
+
+class ExplainFirst(RequestProvider):
+    """A judge that is asked for its explanations before its scores. Nothing else differs."""
+
+    def __init__(self, inner: LLMProvider) -> None:
+        self.inner = inner
+        self.name = provider_name(inner)
+        self.model = f"{inner.model} (explanation first)"  # keeps the checkpoints apart
+
+    def complete_request(self, request: JudgeRequest) -> JudgeReply:
+        system, *rest = request.messages
+        content, found = _SCORES_THEN_REASONS.subn(r"\2\1", system["content"])
+        if not found:
+            raise ValueError("The prompt changed: it has no scores followed by explanations.")
+        schema = copy.deepcopy(request.schema)
+        if schema:  # a server that enforces it writes the fields in this order
+            entry = schema["properties"]["criteria"]["items"]
+            sides = ("output_a", "output_b")
+            fields = [
+                "criterion",
+                *(f"{side}_explanation" for side in sides),
+                *(f"{side}_score" for side in sides),
+                "winner",
+            ]
+            entry["properties"] = {name: entry["properties"][name] for name in fields}
+            entry["required"] = fields
+        messages: list[ChatMessage] = [{"role": "system", "content": content}, *rest]
+        return complete(self.inner, replace(request, messages=messages, schema=schema))
+
+
+def compare_orders(
+    judge: Judge, records: Sequence[PairwiseRecord], folder: Path, chunk: int = 10
+) -> tuple[list[tuple[RowOutcome, RowOutcome]], str | None]:
+    """Judge every pair both ways. Returns the pairs that have both, and why it stopped early."""
+    other = copy.copy(judge)
+    other.provider = ExplainFirst(judge.provider)
+    runners = [
+        DatasetRunner(
+            arm, ["Helpfulness"], max_workers=1, checkpoint=folder / f"{name}.jsonl", resume=True
+        )
+        for name, arm in (("score-first", judge), ("explanation-first", other))
+    ]
+    both: list[tuple[RowOutcome, RowOutcome]] = []
+    # In small steps, so that a run that stops early has judged the same pairs both ways.
+    for start in range(0, len(records), chunk):
+        reports = [runner.run(records[start : start + chunk]) for runner in runners]
+        found = [{o.id: o for o in report.outcomes if o.ok} for report in reports]
+        both += [(first, found[1][row]) for row, first in found[0].items() if row in found[1]]
+        stopped = next((report.stop_reason for report in reports if report.interrupted), None)
+        if stopped:
+            return both, stopped
+    return both, None
+
+
+def order_report(pairs: Sequence[tuple[RowOutcome, RowOutcome]]) -> str:
+    """The agreement of each way with the human votes, and the paired difference."""
+    ways = [measure_human_agreement(list(way)) for way in zip(*pairs, strict=True)]
+    gains, votes = [], []
+    changed = 0
+    for score_first, explained in pairs:
+        record = score_first.record
+        assert isinstance(record, PairwiseRecord)
+        first, second = (
+            o.result.overall_winner.value
+            for o in (score_first, explained)
+            if isinstance(o.result, JudgeResult)
+        )
+        labels = record.human_votes
+        gains.append(labels.count(second) - labels.count(first))
+        votes.append(len(labels))
+        changed += first != second
+    gain = bootstrap(
+        len(pairs),
+        lambda index: sum(gains[i] for i in index) / sum(votes[i] for i in index),
+        DEFAULT_RESAMPLES,
+        SEED,
+    )
+    assert gain is not None
+    verdict = (
+        "The interval includes zero, so this shows no difference."
+        if gain.ci_low <= 0 <= gain.ci_high
+        else "The interval excludes zero."
+    )
+    lines = [
+        f"{ways[0].judge}: {len(pairs)} pairs, {sum(votes)} human votes, 95% intervals",
+        "",
+        *markdown_table(
+            ("Reply", "Agrees with a human vote"),
+            *(
+                (name, f"{r.value:.1%} ({r.ci_low:.1%} to {r.ci_high:.1%})")
+                for name, r in (
+                    ("Scores first (the default)", ways[0].agreement),
+                    ("Explanations first", ways[1].agreement),
+                )
+            ),
+        ),
+        f"Explaining first changed {changed} of {len(pairs)} verdicts and the agreement by "
+        f"{100 * gain.value:+.1f} points ({100 * gain.ci_low:+.1f} to {100 * gain.ci_high:+.1f}). "
+        + verdict,
+    ]
+    return "\n".join(lines)
+
+
+def _order(args: argparse.Namespace) -> int:
+    labelled = args.folder / "labelled.jsonl"
+    records, _ = load_dataset(labelled, kind="pairwise")
+    pairs = [record for record in records if isinstance(record, PairwiseRecord)][: args.pairs]
+    judge = Judge()
+    if args.max_calls:
+        budget = CallBudget(args.max_calls, name="--max-calls budget")
+        judge.provider = QuotaProvider(judge.provider, [budget])
+    both, stopped = compare_orders(judge, pairs, args.folder)
+    if both:
+        print(order_report(both))
+    if stopped:
+        print(f"\nStopped early: {stopped} Repeat the command to go on.")
+        return 130
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Prepare and publish the MT-Bench study.")
     commands = parser.add_subparsers(dest="command", required=True)
     prepare = commands.add_parser("prepare", help="Download the votes and write labelled.jsonl.")
     publish = commands.add_parser("publish", help="Compare results.jsonl with GPT-4's verdicts.")
-    for command in (prepare, publish):
+    order = commands.add_parser("order", help="Compare scores first with explanations first.")
+    for command in (prepare, publish, order):
         command.add_argument("folder", type=Path)
     publish.add_argument("--results", type=Path, help="Default: <folder>/results.jsonl.")
     publish.add_argument("--verdicts", type=Path, required=True, help="CSV to write.")
+    order.add_argument("--pairs", type=int, default=50, help="How many pairs (default 50).")
+    order.add_argument("--max-calls", type=int, help="Stop after this many judge requests.")
     args = parser.parse_args(argv)
+    if args.command == "order":
+        return _order(args)
 
     download(args.folder)
     if args.command == "prepare":

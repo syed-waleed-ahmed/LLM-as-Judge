@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, Field
 from pydantic import ValidationError as PydanticValidationError
 
+from .calls import track_calls
 from .criteria import CriteriaInput
 from .diagnostics import injection_warnings, self_preference_warnings
 from .exceptions import ResponseParsingError
@@ -37,7 +38,6 @@ from .parsing import extract_json_object
 from .prompts import PROMPT_VERSION, guidance_block, new_boundary, scale_phrase
 from .providers.base import ChatMessage, judge_identity
 from .providers.embeddings import EmbeddingProvider, cosine_similarity
-from .providers.fallback import fallback_warnings, track_fallbacks
 from .scoring import match_criteria, weighted_mean
 
 if TYPE_CHECKING:
@@ -248,13 +248,13 @@ def run_pointwise(
     ]
 
     started = time.perf_counter()
-    with track_fallbacks() as fallbacks:
+    with track_calls() as calls:
         result = judge.complete_and_parse(
             messages, lambda raw: _finalise(resolved, parse_pointwise_reply(raw))
         )
     latency = round(time.perf_counter() - started, 3)
     warnings.extend(result.warnings)
-    warnings.extend(fallback_warnings(fallbacks))
+    warnings.extend(calls.warnings())
 
     update: dict[str, object] = {"mode": "pointwise"}
     if reference is not None:
@@ -278,11 +278,7 @@ def run_pointwise(
         update["missing_information"] = []
         update["unsupported_claims"] = []
 
-    warnings.extend(
-        self_preference_warnings(
-            fallbacks.judges(judge.provider.model), {"output": candidate_model}
-        )
-    )
+    warnings.extend(self_preference_warnings(calls.judges(), {"output": candidate_model}))
     update["warnings"] = warnings
     metadata: dict[str, object] = {
         "judge": judge_identity(judge.provider),
@@ -292,7 +288,6 @@ def run_pointwise(
     }
     if instructions:
         metadata["instructions"] = instructions
-    if fallbacks:
-        metadata["fallback"] = [event.as_dict() for event in fallbacks]
+    metadata.update(calls.metadata())
     update["metadata"] = metadata
     return result.model_copy(update=update)

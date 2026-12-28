@@ -32,12 +32,23 @@ from typing import Any
 
 from ..exceptions import ConfigurationError, ProviderError
 from ..models import EvaluationWarning
-from .base import ChatMessage, LLMProvider, ProviderHealth, endpoint, provider_name
+from .base import (
+    JudgeReply,
+    JudgeRequest,
+    LLMProvider,
+    ProviderHealth,
+    RequestProvider,
+    complete,
+    endpoint,
+    provider_name,
+)
 from .quota import QuotaExceededError
 
 logger = logging.getLogger(__name__)
 
-_EVENTS: ContextVar[FallbackLog | None] = ContextVar("llm_judge_fallback_events", default=None)
+_EVENTS: ContextVar[list[FallbackEvent] | None] = ContextVar(
+    "llm_judge_fallback_events", default=None
+)
 
 
 @dataclass(frozen=True)
@@ -52,28 +63,15 @@ class FallbackEvent:
         return asdict(self)
 
 
-class FallbackLog(list[FallbackEvent]):
-    """The fallback events of one evaluation, and every model that answered part of it."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        #: Models in the order of their first answer. Empty when no fallback is configured.
-        self.answered_by: list[str] = []
-
-    def judges(self, configured: str) -> list[str]:
-        """The models that judged: those that answered, else the ``configured`` one."""
-        return self.answered_by or [configured]
-
-
 def label(provider: LLMProvider) -> str:
     """``"name · model"`` for messages and metadata."""
     return f"{provider_name(provider)} · {provider.model}"
 
 
 @contextmanager
-def track_fallbacks() -> Iterator[FallbackLog]:
+def track_fallbacks() -> Iterator[list[FallbackEvent]]:
     """Collect the fallback events of the evaluation running inside this block."""
-    events = FallbackLog()
+    events: list[FallbackEvent] = []
     token = _EVENTS.set(events)
     try:
         yield events
@@ -108,7 +106,7 @@ def fallback_warnings(events: Sequence[FallbackEvent]) -> list[EvaluationWarning
     return warnings
 
 
-class FallbackProvider:
+class FallbackProvider(RequestProvider):
     """Try ``primary`` first, then each of ``fallbacks`` in order, on provider errors."""
 
     def __init__(self, primary: LLMProvider, fallbacks: Sequence[LLMProvider]) -> None:
@@ -126,13 +124,13 @@ class FallbackProvider:
     def chain(self) -> list[LLMProvider]:
         return [self.primary, *self.fallbacks]
 
-    def complete_json(self, messages: list[ChatMessage]) -> str:
+    def complete_request(self, request: JudgeRequest) -> JudgeReply:
         errors: list[str] = []  # "label: error", for the combined message
         first_error = ""
         chain = self.chain
         for index, provider in enumerate(chain):
             try:
-                text = provider.complete_json(messages)
+                reply = complete(provider, request)
             except QuotaExceededError:
                 raise  # a spent budget is a policy limit, not an outage
             except ProviderError as exc:
@@ -152,12 +150,9 @@ class FallbackProvider:
                 )
                 continue
             events = _EVENTS.get()
-            if events is not None:
-                if provider.model not in events.answered_by:
-                    events.answered_by.append(provider.model)
-                if index > 0:
-                    events.append(FallbackEvent(label(chain[0]), label(provider), first_error))
-            return text
+            if events is not None and index > 0:
+                events.append(FallbackEvent(label(chain[0]), label(provider), first_error))
+            return reply
         raise AssertionError("unreachable")  # pragma: no cover
 
     def health(self) -> ProviderHealth:
@@ -189,7 +184,6 @@ class FallbackProvider:
 
 __all__ = [
     "FallbackEvent",
-    "FallbackLog",
     "FallbackProvider",
     "fallback_warnings",
     "label",

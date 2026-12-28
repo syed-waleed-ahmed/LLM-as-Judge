@@ -42,6 +42,7 @@ from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponen
 from . import __version__
 from .agents import AgentResult, AgentTrace, run_agent_evaluation
 from .cache import ResultCache, cache_key, shared_cache
+from .calls import record_reply, track_calls
 from .config import Settings, get_settings
 from .criteria import DEFAULT_REFERENCE_CRITERIA, CriteriaInput, resolve_criterion
 from .diagnostics import (
@@ -76,9 +77,16 @@ from .prompts import (
     new_boundary,
 )
 from .providers import registry
-from .providers.base import ChatMessage, LLMProvider, endpoint, judge_identity, provider_name
+from .providers.base import (
+    ChatMessage,
+    JudgeRequest,
+    LLMProvider,
+    complete,
+    endpoint,
+    judge_identity,
+    provider_name,
+)
 from .providers.embeddings import EmbeddingProvider, build_embedder
-from .providers.fallback import fallback_warnings, track_fallbacks
 from .providers.quota import QuotaExceededError
 from .rag import RagResult, run_rag
 from .ranking import Strategy, run_ranking
@@ -316,7 +324,7 @@ class Judge:
 
         started = time.perf_counter()
         runs: dict[str, object] = {}
-        with track_fallbacks() as fallbacks:
+        with track_calls() as calls:
             if self.settings.mitigate_position_bias:
                 original, swapped_raw = self._run_both_orders(
                     task_description, output_a, output_b, resolved, instructions
@@ -329,7 +337,7 @@ class Judge:
                     task_description, output_a, output_b, resolved, instructions
                 )
         latency = round(time.perf_counter() - started, 3)
-        warnings.extend(fallback_warnings(fallbacks))
+        warnings.extend(calls.warnings())
         warnings.extend(result.warnings)
 
         verbosity = verbosity_warning(
@@ -342,8 +350,7 @@ class Judge:
             warnings.append(identical)
         warnings.extend(
             self_preference_warnings(
-                fallbacks.judges(self.provider.model),
-                {"A": candidate_a_model, "B": candidate_b_model},
+                calls.judges(), {"A": candidate_a_model, "B": candidate_b_model}
             )
         )
 
@@ -360,8 +367,7 @@ class Judge:
             metadata["runs"] = runs
         if instructions:
             metadata["instructions"] = instructions
-        if fallbacks:
-            metadata["fallback"] = [event.as_dict() for event in fallbacks]
+        metadata.update(calls.metadata())
         return result.model_copy(update={"warnings": warnings, "metadata": metadata})
 
     def evaluate_pointwise(
@@ -652,7 +658,7 @@ class Judge:
         if not self.settings.parallel_bias_runs:
             return original(), swapped()
         # Each worker runs in a copy of this context, so per-evaluation state
-        # (such as the fallback log) is shared with the calling thread.
+        # (the log of its calls) is shared with the calling thread.
         with ThreadPoolExecutor(max_workers=2, thread_name_prefix="llm-judge-swap") as pool:
             first = pool.submit(contextvars.copy_context().run, original)
             second = pool.submit(contextvars.copy_context().run, swapped)
@@ -702,7 +708,11 @@ class Judge:
         """Call the provider once, honouring and recording its requests to wait."""
         self._cooldown.wait()
         try:
-            return self.provider.complete_json(messages)
+            reply = complete(self.provider, JudgeRequest(messages))
+        except ResponseParsingError as exc:
+            if exc.reply is not None:
+                record_reply(exc.reply)
+            raise
         except ProviderError as exc:
             if exc.retryable and exc.retry_after:
                 if exc.retry_after > MAX_RETRY_WAIT_SECONDS * max(1, self.settings.max_retries):
@@ -715,6 +725,8 @@ class Judge:
                     ) from exc
                 self._cooldown.extend(exc.retry_after)
             raise
+        record_reply(reply)
+        return reply.text
 
     def _winner(self, norm_a: float, norm_b: float) -> Winner:
         return decide_winner(norm_a, norm_b, self.settings.tie_margin)

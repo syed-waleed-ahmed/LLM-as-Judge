@@ -89,10 +89,14 @@ sequenceDiagram
 
 ## Key design decisions
 
-1. **One provider protocol.** A backend implements
-   `complete_json(messages) -> str` and exposes `model`. Retries, repair
-   retries, quotas and parsing live above it, so every provider gets the same
-   policy. Health checks and usage counters are optional extras.
+1. **One provider protocol, in two sizes.** The smallest backend implements
+   `complete_json(messages) -> str` and exposes `model`. One that derives from
+   `RequestProvider` implements `complete_request(JudgeRequest) -> JudgeReply`
+   instead, and so reports what its server says: the tokens, why the reply
+   ended and which model build answered. `providers.base.complete` calls
+   either kind, so existing plugins keep working. Retries, repair retries,
+   quotas and parsing live above the providers, so every one gets the same
+   policy. `llm_judge.calls` logs the replies behind each evaluation.
 2. **The judge's numbers win over its words.** Winners are recomputed from
    clamped, scale-normalised, weighted scores. The LLM's stated winner is
    discarded, so a verdict can never contradict its own scores.

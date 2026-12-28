@@ -18,6 +18,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `StoreUnavailableError`, an `ExperimentError` for a database that can't be used right now. The
   API answers it with 503 `store_unavailable` and a `Retry-After` header.
 - `ExperimentStore.get_rows` takes `limit` and `offset`, and `count_rows` counts a run's rows.
+- `RequestProvider`, a base class for providers that report more than the judge's text: the
+  tokens, why the reply ended and the server's model fingerprint (`JudgeRequest` in,
+  `JudgeReply` out). Providers that only implement `complete_json` work as before.
 
 ### Changed
 

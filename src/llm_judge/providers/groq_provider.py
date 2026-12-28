@@ -7,11 +7,13 @@ import logging
 from ..exceptions import ConfigurationError, ProviderError, ResponseParsingError
 from .base import (
     RETRYABLE_STATUS,
-    ChatMessage,
+    JudgeReply,
+    JudgeRequest,
     ProviderHealth,
+    RequestProvider,
     UsageTracker,
-    check_finished,
     hide_account_ids,
+    read_reply,
     retry_after_seconds,
 )
 
@@ -31,7 +33,7 @@ def _failed_generation(exc: Exception) -> str | None:
     return None
 
 
-class GroqProvider:
+class GroqProvider(RequestProvider):
     """Concrete :class:`~llm_judge.providers.base.LLMProvider` for Groq.
 
     The heavy ``groq`` import is deferred to ``__init__`` so the package remains
@@ -66,8 +68,8 @@ class GroqProvider:
         self.usage = UsageTracker()
         self._temperature = temperature
 
-    def complete_json(self, messages: list[ChatMessage]) -> str:
-        """Call Groq and return the response content as a JSON string.
+    def complete_request(self, request: JudgeRequest) -> JudgeReply:
+        """Call Groq and return its JSON reply.
 
         Raises :class:`ProviderError` with ``retryable`` set appropriately so the
         caller's retry policy can decide whether to try again.
@@ -75,19 +77,21 @@ class GroqProvider:
         try:
             response = self._client.chat.completions.create(  # type: ignore[call-overload]
                 model=self.model,
-                messages=messages,
+                messages=request.messages,
                 temperature=self._temperature,
                 response_format={"type": "json_object"},
             )
         except Exception as exc:  # normalised into ProviderError below
             if "json_validate_failed" in str(exc):
-                if _CUT_OFF in (_failed_generation(exc) or str(exc)):
-                    check_finished(None, "length")
+                rejected = _failed_generation(exc)
+                if _CUT_OFF in (rejected or str(exc)):
+                    read_reply(self, None, server="Groq", finish_reason="length")
                 # JSON mode rejected the model's output: a malformed reply, which the
                 # Judge answers with a repair retry rather than failing outright.
                 raise ResponseParsingError(
                     "The model's reply was not valid JSON (rejected by Groq JSON mode).",
-                    raw_response=_failed_generation(exc),
+                    raw_response=rejected,
+                    reply=JudgeReply(rejected or "", self.name, self.model),
                 ) from exc
             raise self._to_provider_error(exc) from exc
 
@@ -98,13 +102,18 @@ class GroqProvider:
             raise ProviderError(f"Malformed Groq response: {exc}") from exc
 
         usage = getattr(response, "usage", None)
-        self.usage.record(
-            getattr(usage, "prompt_tokens", None), getattr(usage, "completion_tokens", None)
+        prompt_tokens = getattr(usage, "prompt_tokens", None)
+        completion_tokens = getattr(usage, "completion_tokens", None)
+        self.usage.record(prompt_tokens, completion_tokens)
+        return read_reply(
+            self,
+            content,
+            server="Groq",
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            finish_reason=getattr(choice, "finish_reason", None),
+            fingerprint=getattr(response, "system_fingerprint", None),
         )
-        check_finished(content, getattr(choice, "finish_reason", None))
-        if not content or not content.strip():
-            raise ProviderError("Groq returned an empty response.", retryable=True)
-        return content.strip()
 
     def health(self) -> ProviderHealth:
         """Check the API key and model by listing models (no inference, no token cost)."""

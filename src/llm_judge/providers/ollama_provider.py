@@ -21,10 +21,12 @@ import httpx
 from ..exceptions import ConfigurationError, ProviderError
 from .base import (
     RETRYABLE_STATUS,
-    ChatMessage,
+    JudgeReply,
+    JudgeRequest,
     ProviderHealth,
+    RequestProvider,
     UsageTracker,
-    check_finished,
+    read_reply,
     retry_after_seconds,
     shorten,
 )
@@ -45,7 +47,7 @@ def _same_model(requested: str, available: str) -> bool:
     return norm(requested) == norm(available)
 
 
-class OllamaProvider:
+class OllamaProvider(RequestProvider):
     """:class:`~llm_judge.providers.base.LLMProvider` for a local Ollama server."""
 
     name = "ollama"
@@ -71,10 +73,10 @@ class OllamaProvider:
             self._options["num_ctx"] = num_ctx
         self._client = httpx.Client(base_url=self.base_url, timeout=timeout, transport=transport)
 
-    def complete_json(self, messages: list[ChatMessage]) -> str:
+    def complete_request(self, request: JudgeRequest) -> JudgeReply:
         body: dict[str, Any] = {
             "model": self.model,
-            "messages": messages,
+            "messages": request.messages,
             "stream": False,
             "format": "json",
             "options": self._options,
@@ -119,14 +121,19 @@ class OllamaProvider:
             content = data["message"]["content"]
         except (ValueError, KeyError, TypeError) as exc:
             raise ProviderError(f"Malformed Ollama response: {exc}") from exc
-        prompt_tokens = data.get("prompt_eval_count")
-        self.usage.record(prompt_tokens, data.get("eval_count"))
+        prompt_tokens, completion_tokens = data.get("prompt_eval_count"), data.get("eval_count")
+        self.usage.record(prompt_tokens, completion_tokens)
         if self._num_ctx and isinstance(prompt_tokens, int) and prompt_tokens >= self._num_ctx:
             raise self._prompt_too_long()  # an older server that cut the prompt all the same
-        check_finished(content, data.get("done_reason"), hint=_LARGER_WINDOW)
-        if not isinstance(content, str) or not content.strip():
-            raise ProviderError("Ollama returned an empty response.", retryable=True)
-        return content.strip()
+        return read_reply(
+            self,
+            content,
+            server="Ollama",
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            finish_reason=data.get("done_reason"),
+            hint=_LARGER_WINDOW,
+        )
 
     def _prompt_too_long(self) -> ProviderError:
         window = f"{self._num_ctx:,}-token context window" if self._num_ctx else "context window"

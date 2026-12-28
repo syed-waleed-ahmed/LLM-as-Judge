@@ -8,6 +8,11 @@ provider outage).
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .providers.base import JudgeReply
+
 
 class LLMJudgeError(Exception):
     """Base class for all errors raised by llm_judge."""
@@ -35,11 +40,18 @@ class ProviderError(LLMJudgeError):
 
 
 class ResponseParsingError(LLMJudgeError):
-    """Raised when the judge response cannot be parsed into a valid result."""
+    """Raised when the judge response cannot be parsed into a valid result.
 
-    def __init__(self, message: str, *, raw_response: str | None = None) -> None:
+    ``reply`` is set when the provider itself rejected what the judge wrote, so that the
+    call still counts towards the evaluation's usage.
+    """
+
+    def __init__(
+        self, message: str, *, raw_response: str | None = None, reply: JudgeReply | None = None
+    ) -> None:
         super().__init__(message)
         self.raw_response = raw_response
+        self.reply = reply
 
 
 class ReplyCutOffError(ResponseParsingError):

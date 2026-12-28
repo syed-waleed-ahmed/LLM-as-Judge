@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Protocol, TypedDict, runtime_checkable
 
-from ..exceptions import ReplyCutOffError
+from ..exceptions import ProviderError, ReplyCutOffError
 
 #: HTTP status codes that indicate a transient, retryable server-side condition.
 RETRYABLE_STATUS = frozenset({408, 409, 425, 429, 500, 502, 503, 504})
@@ -41,6 +41,9 @@ class LLMProvider(Protocol):
 
     Implementations must be safe to call from several threads at once, because
     batch, ranking and parallel bias runs share one provider instance.
+
+    A backend that can report tokens should derive from :class:`RequestProvider`
+    instead, which gives results their token usage.
     """
 
     #: Human-readable identifier for the active model, used in result metadata.
@@ -66,6 +69,59 @@ def judge_identity(provider: LLMProvider) -> dict[str, str]:
     return {"provider": provider_name(provider), "model": provider.model}
 
 
+@dataclass(frozen=True)
+class JudgeRequest:
+    """One call to a judge model."""
+
+    messages: list[ChatMessage]
+
+
+@dataclass(frozen=True)
+class JudgeReply:
+    """What a judge model answered, and what its server said about the call.
+
+    ``provider`` and ``model`` name the judge that really answered, which is a fallback when
+    the configured one failed. Everything the server doesn't report is None.
+    """
+
+    text: str
+    provider: str
+    model: str
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    finish_reason: str | None = None
+    #: The server's own id for its model build and settings, such as Groq's system_fingerprint.
+    fingerprint: str | None = None
+
+
+class RequestProvider:
+    """Base class of providers that take a :class:`JudgeRequest` and return a full reply.
+
+    Subclasses implement :meth:`complete_request`. :meth:`complete_json`, the plain interface
+    of :class:`LLMProvider`, comes with it; a subclass that overrides it is called through it.
+    """
+
+    model: str
+
+    def complete_request(self, request: JudgeRequest) -> JudgeReply:
+        """Call the judge once and return its reply, or raise as :class:`LLMProvider` says."""
+        raise NotImplementedError
+
+    def complete_json(self, messages: list[ChatMessage]) -> str:
+        return self.complete_request(JudgeRequest(messages)).text
+
+
+def complete(provider: LLMProvider, request: JudgeRequest) -> JudgeReply:
+    """Call any provider: with the whole request if it takes one, else with its messages."""
+    plain = provider.complete_json
+    if (
+        isinstance(provider, RequestProvider)
+        and getattr(plain, "__func__", None) is RequestProvider.complete_json
+    ):
+        return provider.complete_request(request)
+    return JudgeReply(plain(request.messages), provider_name(provider), provider.model)
+
+
 def endpoint(provider: LLMProvider) -> str | None:
     """The server a provider calls (its ``base_url``), if it says so.
 
@@ -76,23 +132,47 @@ def endpoint(provider: LLMProvider) -> str | None:
     return url if isinstance(url, str) else None
 
 
-def check_finished(content: object, finish_reason: object, *, hint: str = "") -> None:
-    """Raise :class:`ReplyCutOffError` when a reply ended at a length limit, unfinished.
+def read_reply(
+    provider: LLMProvider,
+    content: object,
+    *,
+    server: str,
+    prompt_tokens: object = None,
+    completion_tokens: object = None,
+    finish_reason: object = None,
+    fingerprint: object = None,
+    hint: str = "",
+) -> JudgeReply:
+    """Turn what a server sent into a :class:`JudgeReply`, and check that it is whole.
 
-    ``finish_reason`` is what the server reports ("length" at a limit). A reply that is whole
-    JSON all the same is fine. ``hint`` says what the user can change on this provider.
+    An empty reply is an error worth retrying. A reply that ended at a length limit
+    (``finish_reason`` "length") before its JSON was complete raises
+    :class:`ReplyCutOffError`; ``hint`` says what the user can change on this provider.
+    ``server`` names it in the errors.
     """
-    if finish_reason != "length":
-        return
-    text = content if isinstance(content, str) else ""
-    try:
-        json.loads(text)
-    except ValueError:
-        raise ReplyCutOffError(
-            "The judge's reply reached the model's length limit before its JSON was complete. "
-            + (hint or "Shorten the texts or judge fewer criteria at once."),
-            raw_response=text or None,
-        ) from None
+    text = content.strip() if isinstance(content, str) else ""
+    reply = JudgeReply(
+        text=text,
+        provider=provider_name(provider),
+        model=provider.model,
+        prompt_tokens=prompt_tokens if isinstance(prompt_tokens, int) else None,
+        completion_tokens=completion_tokens if isinstance(completion_tokens, int) else None,
+        finish_reason=finish_reason if isinstance(finish_reason, str) else None,
+        fingerprint=fingerprint if isinstance(fingerprint, str) else None,
+    )
+    if reply.finish_reason == "length":
+        try:
+            json.loads(text)
+        except ValueError:
+            raise ReplyCutOffError(
+                "The judge's reply reached the model's length limit before its JSON was "
+                "complete. " + (hint or "Shorten the texts or judge fewer criteria at once."),
+                raw_response=text or None,
+                reply=reply,
+            ) from None
+    if not text:
+        raise ProviderError(f"{server} returned an empty response.", retryable=True)
+    return reply
 
 
 @dataclass(frozen=True)

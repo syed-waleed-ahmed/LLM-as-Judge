@@ -865,7 +865,8 @@ tests/                   # Offline unit + property tests (fake providers)
 
 The judge depends only on the `LLMProvider` protocol, so supporting a new backend
 means implementing a single `complete_json` method, with no changes to the
-judging logic.
+judging logic. A backend that can report its tokens derives from `RequestProvider`
+instead.
 
 ---
 

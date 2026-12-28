@@ -17,10 +17,12 @@ import httpx
 from ..exceptions import ConfigurationError, ProviderError
 from .base import (
     RETRYABLE_STATUS,
-    ChatMessage,
+    JudgeReply,
+    JudgeRequest,
     ProviderHealth,
+    RequestProvider,
     UsageTracker,
-    check_finished,
+    read_reply,
     retry_after_seconds,
     shorten,
 )
@@ -28,7 +30,7 @@ from .base import (
 logger = logging.getLogger(__name__)
 
 
-class OpenAICompatibleProvider:
+class OpenAICompatibleProvider(RequestProvider):
     """:class:`~llm_judge.providers.base.LLMProvider` for OpenAI-compatible APIs."""
 
     name = "openai_compatible"
@@ -61,10 +63,10 @@ class OpenAICompatibleProvider:
             base_url=self.base_url, headers=headers, timeout=timeout, transport=transport
         )
 
-    def complete_json(self, messages: list[ChatMessage]) -> str:
+    def complete_request(self, request: JudgeRequest) -> JudgeReply:
         body: dict[str, Any] = {
             "model": self.model,
-            "messages": messages,
+            "messages": request.messages,
             "temperature": self._temperature,
         }
         if self._json_mode:
@@ -98,11 +100,18 @@ class OpenAICompatibleProvider:
         except (ValueError, KeyError, IndexError, TypeError) as exc:
             raise ProviderError(f"Malformed response from {self.base_url}: {exc}") from exc
         usage = data.get("usage") or {}
-        self.usage.record(usage.get("prompt_tokens"), usage.get("completion_tokens"))
-        check_finished(content, choice.get("finish_reason"))
-        if not isinstance(content, str) or not content.strip():
-            raise ProviderError(f"{self.base_url} returned an empty response.", retryable=True)
-        return content.strip()
+        prompt_tokens = usage.get("prompt_tokens")
+        completion_tokens = usage.get("completion_tokens")
+        self.usage.record(prompt_tokens, completion_tokens)
+        return read_reply(
+            self,
+            content,
+            server=self.base_url,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            finish_reason=choice.get("finish_reason"),
+            fingerprint=data.get("system_fingerprint"),
+        )
 
     def health(self) -> ProviderHealth:
         """Check that the server answers ``GET /models`` (no inference)."""

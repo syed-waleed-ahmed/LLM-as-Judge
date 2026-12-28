@@ -27,13 +27,13 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, Field, field_validator
 from pydantic import ValidationError as PydanticValidationError
 
+from .calls import track_calls
 from .diagnostics import injection_warnings
 from .exceptions import ResponseParsingError, ValidationError
 from .models import RESULT_SCHEMA_VERSION, EvaluationWarning, JudgeText
 from .parsing import extract_json_object
 from .prompts import PROMPT_VERSION, new_boundary
 from .providers.base import ChatMessage, judge_identity, shorten
-from .providers.fallback import fallback_warnings, track_fallbacks
 
 if TYPE_CHECKING:
     from .judge import Judge
@@ -235,10 +235,10 @@ def run_rag(
         },
     ]
     started = time.perf_counter()
-    with track_fallbacks() as fallbacks:
+    with track_calls() as calls:
         raw = judge.complete_and_parse(messages, lambda text: parse_rag_reply(text, len(ctx)))
     latency = round(time.perf_counter() - started, 3)
-    warnings.extend(fallback_warnings(fallbacks))
+    warnings.extend(calls.warnings())
 
     metadata: dict[str, object] = {
         "judge": judge_identity(judge.provider),
@@ -246,8 +246,7 @@ def run_rag(
         "contexts": len(ctx),
         "latency_seconds": latency,
     }
-    if fallbacks:
-        metadata["fallback"] = [event.as_dict() for event in fallbacks]
+    metadata.update(calls.metadata())
     return _result(raw, warnings, metadata, with_reference=reference is not None)
 
 

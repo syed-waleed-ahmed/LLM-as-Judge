@@ -1,7 +1,7 @@
 """Call budgets: hard caps on how many judge requests a provider may make.
 
 Free tiers are finite. :class:`QuotaProvider` wraps any provider and charges
-every ``complete_json`` call (including retries and repair attempts) against
+every judge call (including retries and repair attempts) against
 one or more :class:`CallBudget` objects, for example a per-visitor budget and
 a shared daily budget. When any budget is exhausted the call is refused before
 it reaches the network, with a non-retryable :class:`QuotaExceededError`.
@@ -17,7 +17,14 @@ import time
 from collections.abc import Callable, Sequence
 
 from ..exceptions import ProviderError
-from .base import ChatMessage, LLMProvider, provider_name
+from .base import (
+    JudgeReply,
+    JudgeRequest,
+    LLMProvider,
+    RequestProvider,
+    complete,
+    provider_name,
+)
 
 
 class QuotaExceededError(ProviderError):
@@ -76,7 +83,7 @@ class CallBudget:
             self._used = max(0, self._used - n)
 
 
-class QuotaProvider:
+class QuotaProvider(RequestProvider):
     """Wrap ``inner`` so every call is charged to all ``budgets`` (all-or-nothing)."""
 
     def __init__(self, inner: LLMProvider, budgets: Sequence[CallBudget]) -> None:
@@ -85,7 +92,7 @@ class QuotaProvider:
         self.model = inner.model
         self.name = provider_name(inner)
 
-    def complete_json(self, messages: list[ChatMessage]) -> str:
+    def complete_request(self, request: JudgeRequest) -> JudgeReply:
         charged: list[CallBudget] = []
         for budget in self.budgets:
             if not budget.try_consume():
@@ -97,7 +104,7 @@ class QuotaProvider:
                 )
             charged.append(budget)
         try:
-            return self.inner.complete_json(messages)
+            return complete(self.inner, request)
         except ProviderError as exc:
             if exc.retry_after is not None:
                 for budget in charged:

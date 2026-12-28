@@ -63,6 +63,16 @@ def judge_identity(provider: LLMProvider) -> dict[str, str]:
     return {"provider": provider_name(provider), "model": provider.model}
 
 
+def endpoint(provider: LLMProvider) -> str | None:
+    """The server a provider calls (its ``base_url``), if it says so.
+
+    A model name can mean different models on two servers, so the endpoint is part of what
+    identifies a judge.
+    """
+    url = getattr(provider, "base_url", None)
+    return url if isinstance(url, str) else None
+
+
 @dataclass(frozen=True)
 class ProviderHealth:
     """Result of a provider health check (no inference is performed)."""

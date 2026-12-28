@@ -662,3 +662,28 @@ def test_pairwise_samples_decouple_models_from_positions():
 def test_unknown_sample():
     with pytest.raises(DatasetError, match="Unknown sample dataset"):
         get_sample("nope")
+
+
+def test_resuming_with_another_input_limit_is_refused(tmp_path, single_criterion_payload):
+    """Rows judged on truncated texts must not be mixed with rows judged on whole ones."""
+    path = tmp_path / "run.jsonl"
+
+    def runner(**settings):
+        judge = Judge(FakeProvider(single_criterion_payload), Settings(_env_file=None, **settings))
+        return DatasetRunner(judge, checkpoint=path, resume=True)
+
+    runner().run(pairwise_records(2))
+    with pytest.raises(DatasetError, match="different judge configuration"):
+        runner(max_input_chars=100).run(pairwise_records(3))
+    assert runner().run(pairwise_records(3)).resumed == 2
+
+
+def test_a_checkpoint_from_before_the_input_limit_counted_still_resumes(
+    tmp_path, single_criterion_payload
+):
+    """The key that 2.6.4 wrote for this judge, criteria and default settings."""
+    judge = Judge(FakeProvider(single_criterion_payload), Settings(_env_file=None))
+    assert (
+        DatasetRunner(judge)._config_key(judge.resolve_criteria("Helpfulness"))
+        == "6605566d9272c891"
+    )

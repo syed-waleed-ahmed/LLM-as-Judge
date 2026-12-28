@@ -19,6 +19,7 @@ import llm_judge.config as config_module
 from llm_judge.api import create_app
 from llm_judge.api.jobs import IdempotencyConflictError, JobManager, QueueFullError
 from llm_judge.api.security import RateLimiter, request_id_from
+from llm_judge.cache import ResultCache
 from llm_judge.cli import main
 from llm_judge.config import Settings
 from llm_judge.datasets import PairwiseRecord, RunReport
@@ -27,7 +28,15 @@ from llm_judge.experiments import ExperimentStore
 from llm_judge.judge import Judge
 from llm_judge.providers import CallBudget, MockProvider, QuotaProvider
 
-from .conftest import AGENT_TRACE, RAG_ANSWER, RAG_CONTEXTS, FakeProvider, FnProvider
+from .conftest import (
+    AGENT_TRACE,
+    RAG_ANSWER,
+    RAG_CONTEXTS,
+    FakeProvider,
+    FnProvider,
+    make_entry,
+    make_payload,
+)
 
 PAIR = {
     "task_description": "Explain what an API is",
@@ -597,3 +606,18 @@ def test_serve_command(monkeypatch, capsys):
 
     assert main(["serve", "--host", "0.0.0.0", "--port", "9000"]) == 0
     assert "without JUDGE_API_KEYS" in capsys.readouterr().err
+
+
+def test_the_mitigation_override_keeps_the_judges_cache_and_rate_limit_pause():
+    """The override used to build a second judge that ignored both."""
+    provider = FakeProvider(make_payload(make_entry("Helpfulness", 8, 4)))
+    judge = Judge(provider, Settings(_env_file=None), cache=ResultCache(8))
+    client = _client(judge=judge)
+    body = {**PAIR, "mitigate_position_bias": True}
+    for _ in range(2):
+        response = client.post("/api/v1/evaluate/pairwise", json=body)
+        assert response.json()["metadata"]["position_bias_mitigated"] is True
+    assert provider.calls == 2  # both orders once; the second request came from the cache
+    judge._cooldown.extend(30)
+    override = client.app.state.llm_judge.judge(True)  # type: ignore[attr-defined]
+    assert override._cooldown.remaining() > 0

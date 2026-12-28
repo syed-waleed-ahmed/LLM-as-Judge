@@ -44,10 +44,7 @@ class AppState:
             base = self._judge
         if mitigate is None or mitigate == base.settings.mitigate_position_bias:
             return base
-        return Judge(
-            provider=base.provider,
-            settings=base.settings.model_copy(update={"mitigate_position_bias": mitigate}),
-        )
+        return base.with_settings(mitigate_position_bias=mitigate)
 
     def store(self) -> ExperimentStore:
         """The experiment store."""

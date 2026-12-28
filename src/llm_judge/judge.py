@@ -70,7 +70,7 @@ from .prompts import (
     new_boundary,
 )
 from .providers import registry
-from .providers.base import ChatMessage, LLMProvider, judge_identity, provider_name
+from .providers.base import ChatMessage, LLMProvider, endpoint, judge_identity, provider_name
 from .providers.embeddings import EmbeddingProvider, build_embedder
 from .providers.fallback import fallback_warnings, track_fallbacks
 from .providers.quota import QuotaExceededError
@@ -80,7 +80,26 @@ from .scoring import criterion_key, decide_winner, match_criteria, weighted_mean
 
 logger = logging.getLogger(__name__)
 
+#: Settings that a judge reads when it judges. The others were used to build its provider,
+#: cache or embedder, so changing them on an existing judge would have no effect.
+_JUDGING_SETTINGS = frozenset(
+    {
+        "max_retries",
+        "max_parse_retries",
+        "mitigate_position_bias",
+        "parallel_bias_runs",
+        "tie_margin",
+        "verbosity_ratio_threshold",
+        "max_criteria",
+        "max_candidates",
+        "batch_max_workers",
+        "max_input_chars",
+        "max_instructions_chars",
+    }
+)
+
 _T = TypeVar("_T")
+_Result = TypeVar("_Result", JudgeResult, PointwiseResult)
 _P = ParamSpec("_P")
 _R = TypeVar("_R")
 
@@ -199,6 +218,23 @@ class Judge:
         """A copy of this judge that never reads or writes the result cache."""
         clone = copy.copy(self)
         clone.cache = None
+        return clone
+
+    def with_settings(self, **changes: object) -> Judge:
+        """A copy of this judge with other judging settings, such as ``tie_margin=0.1``.
+
+        The copy shares the provider, the cache, the embedder and any rate-limit pause in
+        force. Settings that the provider was built with, such as ``temperature``, can't be
+        changed this way: build a new :class:`Judge` for those.
+        """
+        fixed = sorted(set(changes) - _JUDGING_SETTINGS)
+        if fixed:
+            raise ValueError(f"Can't change {', '.join(fixed)} on an existing judge.")
+        settings = self.settings.model_copy()
+        for name, value in changes.items():
+            type(settings).__pydantic_validator__.validate_assignment(settings, name, value)
+        clone = copy.copy(self)
+        clone.settings = settings
         return clone
 
     @staticmethod
@@ -471,7 +507,11 @@ class Judge:
             {
                 **inputs,
                 "criteria": [c.model_dump() for c in self.resolve_criteria(criteria)],
-                "judge": [provider_name(self.provider), self.provider.model],
+                "judge": [
+                    provider_name(self.provider),
+                    self.provider.model,
+                    endpoint(self.provider),
+                ],
                 "embedder": getattr(self.embedder, "model", None),
                 "prompt_version": PROMPT_VERSION,
                 "version": __version__,
@@ -485,16 +525,20 @@ class Judge:
             },
         )
 
-    def _cached(self, key: str | None, compute: Callable[[], _T]) -> _T:
+    def _cached(self, key: str | None, compute: Callable[[], _Result]) -> _Result:
         """Return a cached result for ``key``, or compute (and cache) a fresh one."""
         if key is None or self.cache is None:
             return compute()
         hit = self.cache.get(key)
         if hit is not None:
-            return hit.model_copy(update={"metadata": {**hit.metadata, "cache_hit": True}})
+            # Deep copies on the way in and out: a result is mutable, and what one caller
+            # does to it must not reach the next.
+            copied = hit.model_copy(deep=True)
+            copied.metadata["cache_hit"] = True
+            return copied
         result = compute()
-        if not getattr(result, "metadata", {}).get("fallback"):
-            self.cache.put(key, result)
+        if not result.metadata.get("fallback"):
+            self.cache.put(key, result.model_copy(deep=True))
         return result
 
     # -- shared helpers (also used by other evaluators) -----------------------

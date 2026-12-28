@@ -273,6 +273,36 @@ def test_session_settings_reach_the_judge(tmp_path, monkeypatch):
     assert at.markdown[0].value == "t=0.7 m=0.15 explicit=0.2"
 
 
+def test_judges_share_a_client_until_its_settings_change(tmp_path, monkeypatch):
+    """The client was kept by Groq's settings alone, whichever provider was in use."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("JUDGE_PROVIDER", "ollama")
+    monkeypatch.setenv("JUDGE_OLLAMA_BASE_URL", "http://one:11434")
+
+    def script():
+        import os
+
+        import streamlit as st
+
+        from dashboard.session import current_judge
+
+        st.session_state["judge_mode"] = "live"
+        first, both_orders = current_judge(), current_judge(mitigate=True)
+        first._cooldown.extend(30)
+        os.environ["JUDGE_OLLAMA_BASE_URL"] = "http://two:11434"
+        moved = current_judge()
+        st.write(
+            f"same={first.provider is both_orders.provider} "
+            f"waits={both_orders._cooldown.remaining() > 0} "
+            f"moved={moved.provider.base_url} moved_waits={moved._cooldown.remaining() > 0}"
+        )
+
+    at = AppTest.from_function(script, default_timeout=60)
+    at.run()
+    assert not at.exception
+    assert at.markdown[0].value == ("same=True waits=True moved=http://two:11434 moved_waits=False")
+
+
 def test_settings_health_check_and_reset(app, monkeypatch):
     monkeypatch.setattr(registry, "build_provider", lambda settings, name=None: MockProvider())
     _open(app, "settings")

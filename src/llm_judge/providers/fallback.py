@@ -31,7 +31,7 @@ from dataclasses import asdict, dataclass
 
 from ..exceptions import ConfigurationError, ProviderError
 from ..models import EvaluationWarning
-from .base import ChatMessage, LLMProvider, ProviderHealth, provider_name
+from .base import ChatMessage, LLMProvider, ProviderHealth, endpoint, provider_name
 from .quota import QuotaExceededError
 
 logger = logging.getLogger(__name__)
@@ -113,6 +113,7 @@ class FallbackProvider:
         self.name = provider_name(primary)
         self.model = primary.model
         self.usage = getattr(primary, "usage", None)
+        self.base_url = endpoint(primary)
 
     @property
     def chain(self) -> list[LLMProvider]:

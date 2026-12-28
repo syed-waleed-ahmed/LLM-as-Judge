@@ -11,6 +11,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Two warnings. `identical_outputs`: both outputs are the same text, yet one won.
   `claim_without_evidence`: the RAG judge called a claim supported without naming a passage.
   Like every warning, they leave the scores alone.
+- `Judge.with_settings(tie_margin=0.1)` gives a copy of a judge with other judging settings. The
+  copy shares the provider, the cache and any rate-limit pause in force.
 
 ### Fixed
 
@@ -20,6 +22,16 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `self_preference_risk` recognises related models whose names start differently, such as `o3` and
   `gpt-4o`, `qwq` and `qwen3`, `mixtral` and `mistral`, or `us.anthropic.claude-sonnet-4` and
   `claude-opus-4`. It no longer relates `gpt-j` and `gpt-neox` to OpenAI's models.
+- With the cache on, changing a returned result also changed the cached one, so later callers got
+  the altered scores. Results are now copied into and out of the cache.
+- The cache also tells the endpoints of a provider apart, so two servers that both call their
+  model `local` no longer share results.
+- The API's `mitigate_position_bias` override ignored the judge's cache and a rate-limit pause in
+  force.
+- The dashboard kept its old client after the Ollama or OpenAI-compatible settings changed. It
+  also shares a rate-limit pause between pages and sessions now.
+- `--resume` refuses a checkpoint written with another `JUDGE_MAX_INPUT_CHARS`, so rows judged on
+  shortened texts don't mix with others. Checkpoints with the default limit still resume.
 
 ## [2.6.4] - 2026-12-25
 

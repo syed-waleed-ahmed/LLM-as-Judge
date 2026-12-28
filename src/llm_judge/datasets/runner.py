@@ -243,6 +243,8 @@ class DatasetRunner:
         if settings.temperature:
             # Left out at the default of 0, so that existing checkpoints stay valid.
             payload["temperature"] = settings.temperature
+        if settings.max_input_chars != type(settings).model_fields["max_input_chars"].default:
+            payload["max_input_chars"] = settings.max_input_chars
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
 
     def _evaluate(self, record: Record, kind: DatasetKind) -> RowOutcome | None:
@@ -302,7 +304,8 @@ class DatasetRunner:
         if any(e.config not in (None, config) for e in entries.values()):
             raise DatasetError(
                 f"Checkpoint {self.checkpoint} was written with a different judge "
-                "configuration (provider, model, criteria, temperature or bias settings). "
+                "configuration (provider, model, criteria, temperature, input limit or bias "
+                "settings). "
                 "Resume with the original settings, or delete the checkpoint to start over."
             )
         return entries

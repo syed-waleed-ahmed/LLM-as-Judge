@@ -14,6 +14,7 @@ the offline mock. Every result says which one produced it.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 from pathlib import Path
@@ -25,7 +26,6 @@ from llm_judge.config import Settings
 from llm_judge.experiments import ExperimentStore
 from llm_judge.providers import (
     CallBudget,
-    LLMProvider,
     MockProvider,
     QuotaProvider,
     build_provider,
@@ -130,15 +130,16 @@ def row_limit() -> int:
     return settings.demo_max_rows if settings.demo_mode else _MAX_ROWS
 
 
-@st.cache_resource(show_spinner=False)
-def _shared_provider(name: str, model: str, api_key: str, temperature: float) -> LLMProvider:
-    """One live client per (provider, model, API key, temperature) per process.
+@st.cache_resource(show_spinner=False, max_entries=32)
+def _shared_judge(live: bool, fingerprint: str, _settings: Settings) -> Judge:
+    """One judge per set of server settings and temperature, shared by every session.
 
-    ``model`` and ``api_key`` only make the cache entry change with them, so a
-    rotated key gets a new client. Streamlit derives the in-memory cache key
-    from the arguments itself; nothing here stores or logs the key.
+    Sharing it keeps one HTTP client, and lets every session wait out a pause that the
+    provider asked for. ``fingerprint`` is a hash of all settings, so any change to them (a
+    rotated key, another model or endpoint) gives a new judge; Streamlit ignores ``_settings``.
     """
-    return build_provider(app_settings().model_copy(update={"temperature": temperature}), name)
+    provider = build_provider(_settings) if live else MockProvider()
+    return Judge(provider=provider, settings=_settings)
 
 
 @st.cache_resource(show_spinner=False)
@@ -163,25 +164,25 @@ def demo_budgets(settings: Settings) -> tuple[CallBudget, CallBudget]:
 def current_judge(*, mitigate: bool | None = None, temperature: float | None = None) -> Judge:
     """The judge for this session, with demo safeguards applied when enabled."""
     # Per-session choices from the Settings page; an explicit argument still wins.
-    settings = session_settings()
-    if temperature is not None:
-        settings = settings.model_copy(update={"temperature": temperature})
+    session = with_demo_caps(session_settings())
+    if temperature is None:
+        temperature = session.temperature
     if mitigate is None:
         mitigate = bool(st.session_state.get("mitigate_bias", False))
-    provider: LLMProvider
-    if judge_mode() == "live":
-        provider = _shared_provider(
-            settings.provider,
-            settings.groq_model,
-            settings.groq_api_key or "",
-            settings.temperature,
-        )
-        if settings.demo_mode:
-            provider = QuotaProvider(provider, demo_budgets(settings))
-    else:
-        provider = MockProvider()
-    settings = with_demo_caps(settings).model_copy(update={"mitigate_position_bias": mitigate})
-    return Judge(provider=provider, settings=settings)
+    live = judge_mode() == "live"
+    server = app_settings().model_copy(update={"temperature": temperature})
+    fingerprint = hashlib.sha256(server.model_dump_json().encode()).hexdigest()
+    judge = _shared_judge(live, fingerprint, server).with_settings(
+        mitigate_position_bias=mitigate,
+        tie_margin=session.tie_margin,
+        max_input_chars=session.max_input_chars,
+        max_candidates=session.max_candidates,
+        max_criteria=session.max_criteria,
+        max_instructions_chars=session.max_instructions_chars,
+    )
+    if live and session.demo_mode:  # the copy is this session's own, so its budget is too
+        judge.provider = QuotaProvider(judge.provider, demo_budgets(session))
+    return judge
 
 
 def experiment_store() -> ExperimentStore:

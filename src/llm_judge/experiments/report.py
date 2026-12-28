@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from .. import __version__
+from ..models import Usage
 from .compare import RunComparison, compare_runs
 from .store import ExperimentStore, RunInfo
 
@@ -58,6 +59,7 @@ def _run_section(run: RunInfo) -> list[str]:
     fingerprint = (run.dataset_fingerprint or "")[:12] or None
     lines = ["## Run", ""]
     fallbacks: dict[str, int] = run.summary.get("fallback_rows") or {}
+    usage = run.summary.get("usage")
     lines += _table(
         ["Field", "Value"],
         [
@@ -75,6 +77,7 @@ def _run_section(run: RunInfo) -> list[str]:
             ),
             ("Prompt version", run.prompt_version),
             ("Duration", f"{run.duration_seconds:.1f} s"),
+            *([("Judge calls", Usage.model_validate(usage).describe())] if usage else []),
             ("Rows", f"{run.succeeded} succeeded, {run.failed} failed, {run.total} total"),
         ],
     )

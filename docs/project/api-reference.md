@@ -37,6 +37,12 @@ process-wide cache of that size. Only temperature-0 results are cached, hits
 carry `metadata["cache_hit"] = True`, and `judge.without_cache()` returns an
 uncached copy.
 
+`result.metadata["usage"]` holds a `Usage`: `calls`, `prompt_tokens`,
+`completion_tokens`, `calls_without_tokens` (the server didn't report any) and,
+with `JUDGE_PRICES`, `cost`. It covers repair retries, both orders of a
+comparison and every match of a ranking, but not calls that failed. A cached
+result has zero calls. `DatasetSummary.usage` adds up the rows that succeeded.
+
 `Judge(..., embedder=None)`: an optional `llm_judge.providers.embeddings`
 backend (`OllamaEmbeddings`, `OpenAICompatibleEmbeddings`, or anything with
 `model` and `embed(texts)`). By default it comes from `JUDGE_EMBEDDINGS_*`. With
@@ -60,7 +66,7 @@ instructions.
 | `llm_judge.experiments` | `ExperimentStore(location)` (a SQLite path, `:memory:` or a `postgresql://` URL; `.backend`, and `.location` with the password redacted), `record_dataset_run`, `compare_runs`, `run_report`, `confidence_interval` |
 | `llm_judge.human_agreement` | `measure_human_agreement(outcomes)`, `human_agreement_markdown`, `human_agreement_rows`, `HumanAgreementReport` |
 | `llm_judge.reliability` | `measure_consistency`, `judge_agreement`, `cohen_kappa`, `spearman` |
-| `llm_judge.providers` | `GroqProvider`, `OllamaProvider`, `OpenAICompatibleProvider`, `MockProvider`, `QuotaProvider`, `CallBudget`, `build_provider`, `register_provider`, `provider_names` |
+| `llm_judge.providers` | `LLMProvider` (implement `complete_json`) or `RequestProvider` (`complete_request(JudgeRequest) -> JudgeReply`, which adds tokens), `GroqProvider`, `OllamaProvider`, `OpenAICompatibleProvider`, `MockProvider`, `QuotaProvider`, `CallBudget`, `build_provider`, `register_provider`, `provider_names` |
 | `llm_judge.agents` | `AgentTrace`, `AgentStep`, `ToolSpec`, `check_trace`, `render_trace` |
 | `llm_judge.rag` | `RagResult`, `average_precision` |
 | `llm_judge.metrics` | `token_f1`, `exact_match`, `reference_metrics` |

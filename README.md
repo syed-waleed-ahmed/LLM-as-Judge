@@ -353,7 +353,7 @@ Every pairwise evaluation returns a validated, versioned result:
 
 ```json
 {
-  "schema_version": "1.3",
+  "schema_version": "1.4",
   "criteria": [
     {
       "criterion": "Helpfulness",
@@ -375,10 +375,20 @@ Every pairwise evaluation returns a validated, versioned result:
     "candidates": { "A": { "model": "gpt-4o" }, "B": { "model": null } },
     "prompt_version": "2.1",
     "position_bias_mitigated": false,
-    "latency_seconds": 0.93
+    "latency_seconds": 0.93,
+    "usage": {
+      "calls": 1, "prompt_tokens": 612, "completion_tokens": 148, "calls_without_tokens": 0
+    }
   }
 }
 ```
+
+`metadata.usage` counts every judge call behind the result, repair retries and
+both orders included, with the tokens that the server reported. Runs and
+rankings add up their parts. For a cost as well, give your own prices per
+million tokens, such as `JUDGE_PRICES=openai/gpt-oss-120b=0.15/0.60`. There is
+no built-in price list, because it would go out of date. A cost is shown only
+when every call has a price and a token count.
 
 ### REST API
 
@@ -718,6 +728,7 @@ All settings are read from the environment (or `.env`). See
 | `JUDGE_MAX_INPUT_CHARS` | `50000` | Longer inputs are truncated (with a warning). |
 | `JUDGE_MAX_INSTRUCTIONS_CHARS` | `2000` | Longest judge guidance (`instructions`); longer text is truncated with a warning. |
 | `JUDGE_CACHE_SIZE` | `0` (off) | Opt-in in-memory cache of identical temperature-0 results; hits are marked `cache_hit`. |
+| `JUDGE_PRICES` | *(empty)* | Your prices per million tokens as `model=input/output`, comma-separated and in one currency. Results then carry a `cost`. |
 | `JUDGE_EMBEDDINGS_PROVIDER` | *(empty)* | `ollama` or `openai_compatible`: adds embedding-based `semantic_similarity` to reference grading. |
 | `JUDGE_EMBEDDINGS_MODEL` | *(empty)* | Embedding model, e.g. `nomic-embed-text` on Ollama. |
 | `JUDGE_EMBEDDINGS_BASE_URL` / `JUDGE_EMBEDDINGS_API_KEY` | *(provider defaults)* | Override the embeddings endpoint and key (default: the Ollama or OpenAI-compatible settings). |

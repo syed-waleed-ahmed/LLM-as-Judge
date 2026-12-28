@@ -288,6 +288,6 @@ def run_pointwise(
     }
     if instructions:
         metadata["instructions"] = instructions
-    metadata.update(calls.metadata())
+    metadata.update(calls.metadata(judge.settings))
     update["metadata"] = metadata
     return result.model_copy(update=update)

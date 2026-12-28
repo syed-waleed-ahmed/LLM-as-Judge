@@ -9,12 +9,36 @@ key for tests, documentation builds and commands such as ``list-criteria``.
 
 from __future__ import annotations
 
+import math
 from functools import lru_cache
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .exceptions import ConfigurationError
+
+
+def parse_prices(value: str) -> dict[str, tuple[float, float]]:
+    """``"model=input/output, ..."`` as (input, output) prices per million tokens, by model.
+
+    Model names may contain ``/`` and ``:``, so the last ``=`` ends the name.
+    """
+    prices: dict[str, tuple[float, float]] = {}
+    for item in (part.strip() for part in value.split(",")):
+        if not item:
+            continue
+        model, _, pair = item.rpartition("=")
+        try:
+            price_in, price_out = (float(price) for price in pair.split("/"))
+        except ValueError:
+            price_in = price_out = math.nan
+        if not model.strip() or not (0 <= price_in < math.inf and 0 <= price_out < math.inf):
+            raise ValueError(
+                f"JUDGE_PRICES entry '{item}' isn't model=input/output, such as "
+                "openai/gpt-oss-120b=0.15/0.60 (prices per million tokens)."
+            )
+        prices[model.strip()] = (price_in, price_out)
+    return prices
 
 
 class Settings(BaseSettings):
@@ -131,7 +155,17 @@ class Settings(BaseSettings):
     # Only used at temperature 0; see llm_judge.cache.
     cache_size: int = Field(default=0, ge=0, le=100_000, alias="JUDGE_CACHE_SIZE")
 
+    # Optional prices per million tokens, "model=input/output" separated by commas, in any
+    # one currency. With them, results also say what their judge calls cost.
+    prices: str = Field(default="", alias="JUDGE_PRICES")
+
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
+
+    @field_validator("prices")
+    @classmethod
+    def _check_prices(cls, value: str) -> str:
+        parse_prices(value)
+        return value
 
     @field_validator("log_level")
     @classmethod

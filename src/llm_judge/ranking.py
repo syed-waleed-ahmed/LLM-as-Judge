@@ -25,6 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
+from .calls import in_context, track_calls
 from .criteria import CriteriaInput
 from .exceptions import LLMJudgeError, ValidationError
 from .models import (
@@ -135,15 +136,13 @@ def run_ranking(
     guidance_warnings: list[EvaluationWarning] = []
     instructions = judge.validate_instructions(instructions, guidance_warnings)
 
-    started = time.perf_counter()
-    if strategy == "round_robin":
-        result = _round_robin(
-            judge, task_description, texts, resolved, models, workers, instructions
-        )
-    elif strategy == "pointwise":
-        result = _pointwise(judge, task_description, texts, resolved, models, workers, instructions)
-    else:
+    if strategy not in ("round_robin", "pointwise"):
         raise ValidationError(f"Unknown ranking strategy '{strategy}'.")
+    play = _round_robin if strategy == "round_robin" else _pointwise
+
+    started = time.perf_counter()
+    with track_calls() as calls:
+        result = play(judge, task_description, texts, resolved, models, workers, instructions)
 
     result.metadata = {
         "judge": judge_identity(judge.provider),
@@ -151,10 +150,11 @@ def run_ranking(
         "prompt_version": PROMPT_VERSION,
         "position_bias_mitigated": judge.settings.mitigate_position_bias,
         "latency_seconds": round(time.perf_counter() - started, 3),
+        **calls.metadata(judge.settings),
     }
     if instructions:
         result.metadata["instructions"] = instructions
-    result.warnings = guidance_warnings + result.warnings
+    result.warnings = guidance_warnings + calls.warnings() + result.warnings
     return result
 
 
@@ -251,7 +251,7 @@ def _round_robin(
 
     pairs = itertools.combinations(range(len(ids)), 2)
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="llm-judge-rank") as pool:
-        matches = list(pool.map(play, pairs))
+        matches = list(pool.map(in_context(play), pairs))
 
     failed = [m for m in matches if m.error]
     if len(failed) == len(matches):
@@ -311,7 +311,7 @@ def _pointwise(
             return exc
 
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="llm-judge-rank") as pool:
-        outcomes = dict(zip(texts, pool.map(grade, texts), strict=True))
+        outcomes = dict(zip(texts, pool.map(in_context(grade), texts), strict=True))
 
     grades = {cid: g for cid, g in outcomes.items() if isinstance(g, PointwiseResult)}
     errors = {cid: e for cid, e in outcomes.items() if isinstance(e, LLMJudgeError)}

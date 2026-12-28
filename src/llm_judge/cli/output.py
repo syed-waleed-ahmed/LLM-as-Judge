@@ -5,8 +5,9 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Mapping
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
 from pydantic import BaseModel
 
@@ -14,7 +15,7 @@ from ..agents import AgentResult
 from ..datasets import DatasetReport, DatasetSummary
 from ..experiments import RunComparison
 from ..human_agreement import HumanAgreementReport, human_agreement_rows
-from ..models import EvaluationWarning, JudgeResult, PointwiseResult, RankingResult
+from ..models import EvaluationWarning, JudgeResult, PointwiseResult, RankingResult, Usage
 from ..rag import RagResult
 from ..reliability import ConsistencyReport, JudgeAgreement
 
@@ -75,6 +76,19 @@ def _print_warnings(warnings: list[EvaluationWarning]) -> None:
             print(f"  - {warning.code}: {warning.message}")
 
 
+def _print_judged_by(metadata: Mapping[str, Any]) -> None:
+    """The last line of a result: who judged it, how long it took and what it used."""
+    parts = []
+    if "judge" in metadata:
+        parts.append(f"model: {metadata['judge']['model']}")
+    if "latency_seconds" in metadata:
+        parts.append(f"latency: {metadata['latency_seconds']}s")
+    if "usage" in metadata:
+        parts.append(Usage.model_validate(metadata["usage"]).describe())
+    if parts:
+        print(f"\n({', '.join(parts)})")
+
+
 def print_judgment(result: JudgeResult) -> None:
     print(f"\nOverall winner: {result.overall_winner.value.upper()}")
     if result.overall_comment:
@@ -90,9 +104,7 @@ def print_judgment(result: JudgeResult) -> None:
             f"B={score.output_b_score} -> winner {score.winner.value}"
         )
     _print_warnings(result.warnings)
-    model = result.metadata.get("model")
-    if model:
-        print(f"\n(model: {model}, latency: {result.metadata.get('latency_seconds')}s)")
+    _print_judged_by(result.metadata)
 
 
 def print_grade(result: PointwiseResult) -> None:
@@ -117,6 +129,7 @@ def print_grade(result: PointwiseResult) -> None:
         if m.semantic_similarity is not None:
             print(f"  semantic similarity {m.semantic_similarity:.3f} ({m.embedding_model})")
     _print_warnings(result.warnings)
+    _print_judged_by(result.metadata)
 
 
 def print_ranking(result: RankingResult) -> None:
@@ -127,6 +140,7 @@ def print_ranking(result: RankingResult) -> None:
             record = f"  W-L-T {row.wins}-{row.losses}-{row.ties}"
         print(f"  {row.rank}. {row.candidate}  score {row.score:.3f}{record}")
     _print_warnings(result.warnings)
+    _print_judged_by(result.metadata)
 
 
 def print_rag(result: RagResult) -> None:
@@ -145,6 +159,7 @@ def print_rag(result: RagResult) -> None:
         mark = "relevant" if verdict.relevant else "not relevant"
         print(f"  context {verdict.context_id}: {mark}")
     _print_warnings(result.warnings)
+    _print_judged_by(result.metadata)
 
 
 def print_agent(result: AgentResult) -> None:
@@ -235,6 +250,8 @@ def print_run_summary(summary: DatasetSummary) -> None:
         print(f"  warnings: {counts}")
     for judge, rows in summary.fallback_rows.items():
         print(f"  judged by the fallback {judge}: {rows} of {summary.succeeded} row(s)")
+    if summary.usage is not None:
+        print(f"  {summary.usage.describe()}")
 
 
 def print_human_agreement(report: HumanAgreementReport) -> None:

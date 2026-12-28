@@ -15,6 +15,7 @@ Every result carries :data:`RESULT_SCHEMA_VERSION`. Backwards-compatible
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from enum import Enum
 from typing import Annotated, Literal
 
@@ -28,7 +29,7 @@ from pydantic import (
 )
 
 #: Version of the JSON result schema produced by this library.
-RESULT_SCHEMA_VERSION = "1.3"
+RESULT_SCHEMA_VERSION = "1.4"
 
 # Bounds on judge-supplied lists, so a runaway reply can't bloat a result.
 _MAX_LIST_ITEMS = 25
@@ -53,6 +54,48 @@ def _clean_items(value: object) -> object:
 JudgeText = Annotated[str, BeforeValidator(_none_to_empty)]
 #: A list of short statements from the judge.
 JudgeTextList = Annotated[list[str], BeforeValidator(_clean_items)]
+
+
+class Usage(BaseModel):
+    """The judge calls behind a result, and the tokens their servers reported.
+
+    Repair retries and both orders of a comparison count. Calls that failed are not in it,
+    because a failed call reports no tokens.
+    """
+
+    calls: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    #: Calls whose server didn't say how many tokens they took: the totals leave them out.
+    calls_without_tokens: int = 0
+    #: In the currency of ``JUDGE_PRICES``. None unless every call has a price and its tokens.
+    cost: float | None = None
+
+    @classmethod
+    def total(cls, parts: Iterable[Usage]) -> Usage:
+        """The sum of several results. One result of unknown cost makes the total unknown."""
+        parts = [part for part in parts if part.calls]
+        costs = [part.cost for part in parts]
+        known = [cost for cost in costs if cost is not None]
+        return cls(
+            calls=sum(part.calls for part in parts),
+            prompt_tokens=sum(part.prompt_tokens for part in parts),
+            completion_tokens=sum(part.completion_tokens for part in parts),
+            calls_without_tokens=sum(part.calls_without_tokens for part in parts),
+            cost=round(sum(known), 8) if known and len(known) == len(costs) else None,
+        )
+
+    def describe(self) -> str:
+        """``"2 judge calls, 1,200 tokens in and 150 out, cost 0.0003"``."""
+        text = f"{self.calls:,} judge call{'' if self.calls == 1 else 's'}"
+        if self.calls > self.calls_without_tokens:
+            text += f", {self.prompt_tokens:,} tokens in and {self.completion_tokens:,} out"
+            if self.calls_without_tokens:
+                text += f" ({self.calls_without_tokens:,} without a token count)"
+        if self.cost is not None:
+            text += f", cost {self.cost:.4g}"
+        return text
+
 
 # A single capital letter. Lowercase ones are never touched, so ordinary prose such as
 # "a response a reader expects" stays as it is, and neither are "A+", "B-grade" or "U.S.A.".

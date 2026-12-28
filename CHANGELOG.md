@@ -21,9 +21,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `RequestProvider`, a base class for providers that report more than the judge's text: the
   tokens, why the reply ended and the server's model fingerprint (`JudgeRequest` in,
   `JudgeReply` out). Providers that only implement `complete_json` work as before.
+- Results say what they used: `metadata.usage` counts the judge calls, repair retries and both
+  orders included, and their tokens. Rankings and dataset runs add up their parts, and the CLI and
+  the run report show it. With your own prices in `JUDGE_PRICES`, they also show the cost.
 
 ### Changed
 
+- A ranking that a fallback judged, wholly or partly, carries the `provider_fallback` warning and
+  `metadata.fallback` itself. Only its matches did.
 - The dashboard draws output A on the left of the verdict line and of the margin histogram, as in
   its forms, and names who leads (`A by 0.20`) instead of a signed number.
 

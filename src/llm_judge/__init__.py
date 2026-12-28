@@ -49,6 +49,7 @@ from .models import (
     RankedCandidate,
     RankingResult,
     ReferenceMetrics,
+    Usage,
     Winner,
 )
 from .prompts import PROMPT_VERSION
@@ -66,6 +67,7 @@ __all__ = [
     "PointwiseScore",
     "ReferenceMetrics",
     "RankingResult",
+    "Usage",
     "RankedCandidate",
     "PairwiseMatch",
     "REFERENCE_CRITERIA_PRESETS",

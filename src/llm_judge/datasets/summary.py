@@ -13,7 +13,7 @@ from statistics import fmean
 
 from pydantic import BaseModel, Field
 
-from ..models import JudgeResult, PointwiseResult, Winner
+from ..models import JudgeResult, PointwiseResult, Usage, Winner
 from ..providers.fallback import fallback_judges
 from .records import DatasetKind, PairwiseRecord, PointwiseRecord
 from .runner import RowOutcome, RunReport
@@ -58,6 +58,9 @@ class DatasetSummary(BaseModel):
     warning_counts: dict[str, int] = Field(default_factory=dict)
     #: Rows that a fallback judged, wholly or partly, by ``"provider · model"``.
     fallback_rows: dict[str, int] = Field(default_factory=dict)
+    #: The judge calls behind the rows that succeeded. None when a row doesn't say, as when a
+    #: run was resumed from a checkpoint of an older version.
+    usage: Usage | None = None
 
 
 def _mean(values: list[float]) -> float | None:
@@ -69,8 +72,11 @@ def summarize(report: RunReport) -> DatasetSummary:
     ok = [o for o in report.outcomes if o.ok and o.result is not None]
     warnings: Counter[str] = Counter()
     fallbacks: Counter[str] = Counter()
+    usage: list[Usage] = []
     for outcome in ok:
         assert outcome.result is not None
+        if "usage" in outcome.result.metadata:
+            usage.append(Usage.model_validate(outcome.result.metadata["usage"]))
         warnings.update({w.code for w in outcome.result.warnings})
         fallbacks.update(set(fallback_judges({"metadata": outcome.result.metadata})))
 
@@ -84,6 +90,7 @@ def summarize(report: RunReport) -> DatasetSummary:
         criteria=report.criteria,
         warning_counts=dict(sorted(warnings.items())),
         fallback_rows=dict(sorted(fallbacks.items())),
+        usage=Usage.total(usage) if ok and len(usage) == len(ok) else None,
     )
     if report.kind == "pairwise":
         _pairwise(summary, ok)

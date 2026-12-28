@@ -246,7 +246,7 @@ def run_rag(
         "contexts": len(ctx),
         "latency_seconds": latency,
     }
-    metadata.update(calls.metadata())
+    metadata.update(calls.metadata(judge.settings))
     return _result(raw, warnings, metadata, with_reference=reference is not None)
 
 

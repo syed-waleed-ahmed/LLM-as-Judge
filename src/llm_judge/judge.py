@@ -26,7 +26,6 @@ reuses identical temperature-0 judgments; see :mod:`llm_judge.cache`.
 from __future__ import annotations
 
 import asyncio
-import contextvars
 import copy
 import functools
 import logging
@@ -42,7 +41,7 @@ from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponen
 from . import __version__
 from .agents import AgentResult, AgentTrace, run_agent_evaluation
 from .cache import ResultCache, cache_key, shared_cache
-from .calls import record_reply, track_calls
+from .calls import in_context, record_reply, track_calls, usage_entry
 from .config import Settings, get_settings
 from .criteria import DEFAULT_REFERENCE_CRITERIA, CriteriaInput, resolve_criterion
 from .diagnostics import (
@@ -64,6 +63,7 @@ from .models import (
     JudgeResult,
     PointwiseResult,
     RankingResult,
+    Usage,
     Winner,
 )
 from .parsing import parse_judge_result
@@ -367,7 +367,7 @@ class Judge:
             metadata["runs"] = runs
         if instructions:
             metadata["instructions"] = instructions
-        metadata.update(calls.metadata())
+        metadata.update(calls.metadata(self.settings))
         return result.model_copy(update={"warnings": warnings, "metadata": metadata})
 
     def evaluate_pointwise(
@@ -547,6 +547,7 @@ class Judge:
             # does to it must not reach the next.
             copied = hit.model_copy(deep=True)
             copied.metadata["cache_hit"] = True
+            copied.metadata["usage"] = usage_entry(Usage())  # this time, nothing was called
             return copied
         result = compute()
         if not result.metadata.get("fallback"):
@@ -657,11 +658,9 @@ class Judge:
         )
         if not self.settings.parallel_bias_runs:
             return original(), swapped()
-        # Each worker runs in a copy of this context, so per-evaluation state
-        # (the log of its calls) is shared with the calling thread.
         with ThreadPoolExecutor(max_workers=2, thread_name_prefix="llm-judge-swap") as pool:
-            first = pool.submit(contextvars.copy_context().run, original)
-            second = pool.submit(contextvars.copy_context().run, swapped)
+            first = pool.submit(in_context(original))
+            second = pool.submit(in_context(swapped))
             return first.result(), second.result()
 
     def _evaluate_once(

@@ -33,7 +33,7 @@ def reproducibility_config(
             criteria_info.append(dict(c))
         else:
             criteria_info.append({"name": c})
-    return {
+    config: dict[str, Any] = {
         "llm_judge_version": __version__,
         "result_schema_version": RESULT_SCHEMA_VERSION,
         "prompt_version": PROMPT_VERSION,
@@ -54,6 +54,9 @@ def reproducibility_config(
             }
         ),
     }
+    if settings.prices:  # what the run's cost was worked out from
+        config["prices"] = settings.prices
+    return config
 
 
 def record_dataset_run(

@@ -89,6 +89,10 @@ class Settings(BaseSettings):
     # the primary provider fails (e.g. "ollama"). Empty disables fallback.
     fallback_providers: str = Field(default="", alias="JUDGE_FALLBACK_PROVIDERS")
 
+    # The judges of JUDGE_PROVIDER=panel, as comma-separated provider:model, or only the
+    # provider to use the model configured for it. Every one of them judges everything.
+    panel: str = Field(default="", alias="JUDGE_PANEL")
+
     # Generation / request behaviour.
     temperature: float = Field(default=0.0, ge=0.0, le=2.0, alias="JUDGE_TEMPERATURE")
     # Ask the server for the same sample every time. Best effort, and mostly of use above

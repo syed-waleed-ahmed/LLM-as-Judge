@@ -102,7 +102,9 @@ st.caption(
     "Fallback: "
     + (
         " then ".join([settings.provider, *fallbacks]) + " (each fallback is reported on results)"
-        if fallbacks
+        if fallbacks and settings.provider != "panel"
+        else "off (a panel has none)"
+        if settings.provider == "panel"
         else "off (set JUDGE_FALLBACK_PROVIDERS to enable)"
     )
 )

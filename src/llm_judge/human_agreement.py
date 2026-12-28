@@ -28,14 +28,15 @@ over to another task.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from statistics import fmean
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field
 
 from .datasets import PairwiseRecord, RowOutcome
+from .diagnostics import related_models
 from .estimates import Estimate, bootstrap, rate
 from .exceptions import ValidationError
 from .metrics import count_words
@@ -110,6 +111,16 @@ class TieMarginPoint(BaseModel):
     current: bool = False
 
 
+class PanelMember(BaseModel):
+    """One judge of a panel, measured on the same labels as the panel."""
+
+    judge: str
+    #: Its agreement with the human votes or, for graded data, its mean distance to their scores.
+    result: Estimate
+    #: How much better the panel did than this member alone: above 0, the panel is better.
+    panel_gain: Estimate
+
+
 class HumanAgreementReport(BaseModel):
     """The result of :func:`measure_human_agreement`."""
 
@@ -137,6 +148,8 @@ class HumanAgreementReport(BaseModel):
     human_ceiling: HumanCeiling | None = None
     position: PositionCheck | None = None
     length: LengthCheck | None = None
+    #: The members of a panel on their own, the best first. Empty for a single judge.
+    members: list[PanelMember] = Field(default_factory=list)
     tie_margins: list[TieMarginPoint] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
 
@@ -242,6 +255,7 @@ def measure_human_agreement(
         human_ceiling=_human_ceiling(items, resamples, seed),
         position=_position(items, resamples, seed),
         length=_length(items, resamples, seed),
+        members=_members(items, results, resamples, seed),
         tie_margins=_tie_margins(items, tie_margin),
     )
     report.notes = _notes(report, mock=any(name.startswith("mock/") for name in judges))
@@ -305,6 +319,18 @@ def _decisive(item: _Item) -> int:
     return len(item.votes) - item.matches("tie")
 
 
+def _per_vote(gains: Sequence[float], votes: Sequence[int], resamples: int, seed: int) -> Estimate:
+    """The gain per vote, where each item has a total gain over its votes."""
+    found = bootstrap(
+        len(votes),
+        lambda index: sum([gains[i] for i in index]) / sum([votes[i] for i in index]),
+        resamples,
+        seed,
+    )
+    assert found is not None  # every item has at least one vote
+    return found
+
+
 # --- the separate questions ---------------------------------------------------------------
 
 
@@ -345,13 +371,6 @@ def _position(items: list[_Item], resamples: int, seed: int) -> PositionCheck | 
         single.append((one_order, len(item.votes)))
         gains.append(item.matches(item.verdict) - one_order)
         votes.append(len(item.votes))
-    gain = bootstrap(
-        len(pairs),
-        lambda index: sum([gains[i] for i in index]) / sum([votes[i] for i in index]),
-        resamples,
-        seed,
-    )
-    assert gain is not None  # every item has at least one vote
     picks = [(first, sides) for first, sides in first_picks if sides]
     return PositionCheck(
         items=len(pairs),
@@ -359,8 +378,57 @@ def _position(items: list[_Item], resamples: int, seed: int) -> PositionCheck | 
         reversal_rate=rate([({*orders} == {"A", "B"}, 1) for _, orders in pairs]),
         first_position_rate=rate(picks) if picks else None,
         single_order_agreement=rate(single),
-        both_orders_gain=gain,
+        both_orders_gain=_per_vote(gains, votes, resamples, seed),
     )
+
+
+def panel_answers(metadata: Sequence[Mapping[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """What each member of a panel said, result by result, from the metadata of the results.
+
+    Empty unless the same panel judged all of them.
+    """
+    rows = [
+        {f"{entry['provider']}/{entry['model']}": entry for entry in data.get("panel") or []}
+        for data in metadata
+    ]
+    if not rows or any(row.keys() != rows[0].keys() for row in rows):
+        return {}
+    return {judge: [row[judge] for row in rows] for judge in rows[0]}
+
+
+def panel_notes(members: Sequence[PanelMember]) -> list[str]:
+    """What to know before reading the members' figures."""
+    if not members:
+        return []
+    notes = [
+        f"The best of the {len(members)} members was found on these same labels, which flatters "
+        "it a little."
+    ]
+    if related := related_models([member.judge for member in members]):
+        notes.append(
+            f"The panel has related models ({', '.join(related)}). They tend to make the same "
+            "mistakes, so they count for less than separate opinions."
+        )
+    return notes
+
+
+def _members(
+    items: list[_Item], results: list[JudgeResult], resamples: int, seed: int
+) -> list[PanelMember]:
+    """How each member of a panel agrees with people, and what the panel adds to it."""
+    votes = [len(item.votes) for item in items]
+    members = []
+    for judge, answers in panel_answers([result.metadata for result in results]).items():
+        matches = [i.matches(a["overall_winner"]) for i, a in zip(items, answers, strict=True)]
+        gains = [i.matches(i.verdict) - m for i, m in zip(items, matches, strict=True)]
+        members.append(
+            PanelMember(
+                judge=judge,
+                result=rate(list(zip(matches, votes, strict=True))),
+                panel_gain=_per_vote(gains, votes, resamples, seed),
+            )
+        )
+    return sorted(members, key=lambda member: -member.result.value)
 
 
 def _length(items: list[_Item], resamples: int, seed: int) -> LengthCheck | None:
@@ -374,18 +442,12 @@ def _length(items: list[_Item], resamples: int, seed: int) -> LengthCheck | None
         votes.append(sides)
     if not votes:
         return None
-    excess = bootstrap(
-        len(votes),
-        lambda index: sum([judge[i] - human[i] for i in index]) / sum([votes[i] for i in index]),
-        resamples,
-        seed,
-    )
-    assert excess is not None  # every counted item has at least one vote
+    more = [j - h for j, h in zip(judge, human, strict=True)]
     return LengthCheck(
         votes=sum(votes),
         judge_longer_rate=rate(list(zip(judge, votes, strict=True))),
         human_longer_rate=rate(list(zip(human, votes, strict=True))),
-        excess=excess,
+        excess=_per_vote(more, votes, resamples, seed),
     )
 
 
@@ -435,7 +497,7 @@ def _notes(report: HumanAgreementReport, *, mock: bool) -> list[str]:
         )
     if report.cohen_kappa is None:
         notes.append("Cohen's kappa is undefined: the judge and the labels never vary.")
-    return notes
+    return notes + panel_notes(report.members)
 
 
 # --- rendering ----------------------------------------------------------------------------
@@ -509,6 +571,12 @@ def human_agreement_rows(report: HumanAgreementReport) -> list[tuple[str, str, s
                 f"one order alone agrees {position.single_order_agreement.value:.1%}",
             )
         )
+    if report.members:
+        best = report.members[0]
+        rows += [
+            percent("The panel's best member alone", best.result, best.judge),
+            points("Gain from the panel", best.panel_gain, "0 is no better than that member"),
+        ]
     if length := report.length:
         rows += [
             percent(
@@ -525,6 +593,32 @@ def markdown_table(*rows: Sequence[str]) -> list[str]:
     """The lines of a Markdown table whose first row is its header."""
     header, *body = (f"| {' | '.join(row)} |" for row in rows)
     return [header, "|" + "---|" * len(rows[0]), *body, ""]
+
+
+def panel_table(
+    members: Sequence[PanelMember], measure: str, show: Callable[[Estimate], str]
+) -> list[str]:
+    """The Markdown section about the members of a panel, or nothing without one."""
+    if not members:
+        return []
+    return [
+        "## Members of the panel",
+        "",
+        "Each member on its own, and how much better the panel did, with its 95% interval.",
+        "",
+        *markdown_table(
+            ("Judge", measure, "The panel is better by"),
+            *(
+                (
+                    m.judge,
+                    show(m.result),
+                    f"{m.panel_gain.value:+.3f} "
+                    f"({m.panel_gain.ci_low:+.3f} to {m.panel_gain.ci_high:+.3f})",
+                )
+                for m in members
+            ),
+        ),
+    ]
 
 
 def human_agreement_markdown(report: HumanAgreementReport) -> str:
@@ -546,6 +640,7 @@ def human_agreement_markdown(report: HumanAgreementReport) -> str:
             ("Measure", "Result", "95% interval", "Read it against"),
             *human_agreement_rows(report),
         ),
+        *panel_table(report.members, "Agreement", lambda e: f"{e.value:.1%}"),
         "## Verdicts",
         "",
         "Human votes (rows) by the judge's verdict (columns).",

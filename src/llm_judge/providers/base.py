@@ -274,6 +274,18 @@ class UsageTracker:
             }
 
 
+def check_health(provider: LLMProvider) -> ProviderHealth | None:
+    """A provider's own health check, which never raises here; None if it has none."""
+    check = getattr(provider, "health", None)
+    if check is None:
+        return None
+    try:
+        health: ProviderHealth = check()
+    except Exception as exc:  # a failing check is an answer
+        return ProviderHealth(False, provider_name(provider), provider.model, str(exc))
+    return health
+
+
 _TRY_AGAIN = re.compile(
     r"try again in\s+(?:(?P<hour>\d+(?:\.\d+)?)h)?(?:(?P<min>\d+(?:\.\d+)?)m(?!s))?"
     r"(?:(?P<num>\d+(?:\.\d+)?)(?P<unit>ms|s))?",

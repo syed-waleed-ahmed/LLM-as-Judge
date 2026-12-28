@@ -105,6 +105,7 @@ this project handles the parts that usually get skipped:
 | **Judge validation** | `llm-judge validate` scores the judge against your human labels, for pairs and for single grades: agreement, kappa, rank correlation, position and length bias, and a corrected pass rate, each with a confidence interval and a yardstick. |
 | **Judge stress test** | `llm-judge stress` shows how often an injected instruction, filler, a claim of authority, a disclaimer or the other order changes a verdict, next to how often it changes by itself. |
 | **Judge reliability** | Repeated-judgment consistency with confidence intervals; inter-judge agreement (Cohen's kappa, Spearman). |
+| **Judge panel** | Optional: several judges score everything together. Their average counts, each verdict is kept, and `llm-judge validate` shows whether the panel beats its best member. |
 | **Multi-criteria** | Score on several criteria at once (built-in or custom), with optional weights. |
 | **Bias mitigation** | Optional A/B order swapping to reduce position bias. |
 | **Reliability warnings** | Flags prompt injection, verbosity bias, self-preference and order sensitivity. |
@@ -491,6 +492,7 @@ Results also carry **warnings** (they never change scores):
 | `claim_without_evidence` | RAG: the judge called a claim supported without naming a passage. |
 | `score_out_of_range` | The judge scored outside the scale; the score was clamped. |
 | `input_truncated` | An input exceeded `JUDGE_MAX_INPUT_CHARS` and was truncated. |
+| `panel_split` | The members of a panel gave different verdicts, or scores more than a quarter of the scale apart. |
 | `provider_fallback` | The primary provider failed and a configured fallback (`JUDGE_FALLBACK_PROVIDERS`) answered instead. |
 
 These signals are heuristics. A clean result doesn't prove the absence of bias
@@ -567,6 +569,7 @@ what it should be read against:
 | How well could it do? | The judge's agreement with a person | How often two people agree on the same rows (needs several votes per row) |
 | Does the order matter? | How often swapping the outputs changes the verdict, and how often the first one wins | 0%, and 50% |
 | Is judging both orders worth twice the calls? | The gain in agreement over one order | 0 |
+| Is a panel worth its calls? | Its gain in agreement over its best member | 0 |
 | Does it just pick the longer answer? | How often the longer answer wins | How often *people* pick it: longer is often better, so only the difference is bias |
 
 It also rescores the stored verdicts at other tie margins, at no extra cost.
@@ -849,7 +852,7 @@ All settings are read from the environment (or `.env`). See
 
 | Variable | Default | Description |
 |---|---|---|
-| `JUDGE_PROVIDER` | `groq` | `groq`, `ollama`, `openai_compatible` or `mock`. |
+| `JUDGE_PROVIDER` | `groq` | `groq`, `ollama`, `openai_compatible`, `panel` (several of them together, see `JUDGE_PANEL`) or `mock`. |
 | `GROQ_API_KEY` | — | Required for the `groq` provider. |
 | `GROQ_MODEL` | `openai/gpt-oss-120b` | Groq-hosted model to use. |
 | `JUDGE_OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama server. |
@@ -860,6 +863,7 @@ All settings are read from the environment (or `.env`). See
 | `JUDGE_OPENAI_API_KEY` | — | Optional bearer token for that endpoint. |
 | `JUDGE_OPENAI_JSON_MODE` | `true` | Ask for JSON replies with `response_format` (disable for servers that reject it). |
 | `JUDGE_FALLBACK_PROVIDERS` | *(empty)* | Opt-in fallback providers, comma-separated and tried in order when the primary fails (not `mock`). |
+| `JUDGE_PANEL` | *(empty)* | The judges of `JUDGE_PROVIDER=panel`, comma-separated as `provider:model`, or `provider` for its configured model. At least two, and not `mock`. |
 | `JUDGE_TEMPERATURE` | `0.0` | Sampling temperature (0 = most repeatable). |
 | `JUDGE_SEED` | *(empty)* | Asks the server for the same sample each time. Best effort: a new model build or other hardware can still change it. |
 | `JUDGE_REASONING_EFFORT` | *(empty)* | How much a reasoning model thinks first, such as `low`, `medium` or `high`. Empty leaves it to the model; one without this setting refuses the request. |
@@ -945,6 +949,30 @@ Two things never trigger a fallback: an exhausted call budget, and a reply
 that fails validation (the repair retry handles that). The mock judge can't be
 a fallback, because its scores aren't LLM judgments.
 
+**Panel (opt-in).** `JUDGE_PROVIDER=panel` lets several judges score everything
+together. `JUDGE_PANEL` lists them as `provider:model`:
+
+```bash
+JUDGE_PANEL=groq:openai/gpt-oss-120b,ollama:qwen3:8b
+llm-judge --provider panel validate --input labelled.csv --output verdicts.jsonl
+```
+
+- The scores are averaged. `metadata.panel` keeps what each member gave, with
+  its tokens, and `panel_split` marks the results on which they disagree.
+- Every member judges every row, in both orders if that is on, so a panel of
+  three takes three times the calls.
+- If a member fails, the evaluation fails, because an average over fewer judges
+  doesn't compare with the other rows. A panel has no fallback.
+- RAG verdicts are per claim and can't be averaged, so there only the first
+  member judges, and the result names it.
+
+**A panel isn't better by default.** Language models repeat each other's
+mistakes: in one study, nine strong judges gave about as much information as
+[two independent votes](https://arxiv.org/abs/2605.29800), and a panel can
+[do worse than its best member](https://arxiv.org/abs/2612.11523). So use models
+of different families, and run `llm-judge validate` on your own labels before
+you pay for more calls. It reports the panel next to each of its members.
+
 Third-party packages can add providers through the `llm_judge.providers`
 entry-point group (see `llm_judge/providers/registry.py`).
 
@@ -991,6 +1019,7 @@ src/llm_judge/           # Installable package (src layout)
 ├─ diagnostics.py        # Injection, verbosity and self-preference signals
 ├─ judge.py              # Core engine: retries, repair, bias mitigation, merging
 ├─ pointwise.py          # Single-output and reference-based grading
+├─ panel.py              # Several judges together: averaging, splits
 ├─ ranking.py            # Multi-candidate round-robin / pointwise leaderboards
 ├─ metrics.py            # Deterministic reference metrics (exact match, token F1)
 ├─ rag.py                # RAG verdicts -> faithfulness, context precision/recall
@@ -1014,6 +1043,7 @@ src/llm_judge/           # Installable package (src layout)
    ├─ base.py            #   LLMProvider protocol, health, usage counters
    ├─ registry.py        #   Name -> provider factory, plugin discovery
    ├─ fallback.py        #   Opt-in fallback chain, recorded on every result
+   ├─ panel.py           #   Several judges behind one provider name
    ├─ quota.py           #   Call budgets that refuse requests once exhausted
    ├─ embeddings.py      #   Optional embeddings for semantic similarity
    ├─ groq_provider.py   #   Groq (default cloud judge)

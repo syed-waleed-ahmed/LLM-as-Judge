@@ -22,6 +22,7 @@ from .groq_provider import GroqProvider
 from .mock_provider import MockProvider
 from .ollama_provider import OllamaProvider
 from .openai_compatible import OpenAICompatibleProvider
+from .panel import PanelProvider
 from .quota import CallBudget, QuotaExceededError, QuotaProvider
 from .registry import (
     ProviderInfo,
@@ -47,6 +48,7 @@ __all__ = [
     "MockProvider",
     "OllamaProvider",
     "OpenAICompatibleProvider",
+    "PanelProvider",
     "CallBudget",
     "QuotaExceededError",
     "QuotaProvider",

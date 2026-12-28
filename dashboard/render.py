@@ -48,9 +48,11 @@ def render_judge_badge(metadata: dict[str, Any]) -> None:
         st.badge("Mock judge (not an LLM)", icon=":material/science:", color="yellow")
         st.caption(MOCK_NOTICE)
     else:
+        members = metadata.get("panel")
+        name = f"a panel of {len(members)}" if members else f"{provider}/{model}"
         # The theme's red is the readable neighbour of the judge's ink: Streamlit's
         # "primary" badge would put 2.8:1 text on the dark theme (tests/test_theme.py).
-        st.badge(f"Judged by {provider}/{model}", icon=":material/gavel:", color="red")
+        st.badge(f"Judged by {name}", icon=":material/gavel:", color="red")
     if metadata.get("instructions"):
         if provider == "mock":
             st.caption("The mock judge ignores instructions; they apply to live judges only.")
@@ -113,15 +115,57 @@ def _effort(metadata: dict[str, Any]) -> list[str]:
     return notes
 
 
+def render_panel(metadata: dict[str, Any]) -> None:
+    """What each member of a panel gave on its own, if a panel judged."""
+    members = metadata.get("panel")
+    if not isinstance(members, list) or not members:
+        return
+    st.markdown("#### Judge by judge")
+    st.dataframe(
+        [
+            {
+                "judge": m.get("model"),
+                "provider": m.get("provider"),
+                "verdict": {"A": "A wins", "B": "B wins"}.get(m.get("overall_winner"), "Tie"),
+                "a": m.get("overall_score_a"),
+                "b": m.get("overall_score_b"),
+                "score": m.get("overall_score"),
+                "seconds": m.get("latency_seconds"),
+                "calls": (m.get("usage") or {}).get("calls"),
+            }
+            for m in members
+        ],
+        hide_index=True,
+        column_order=[
+            "judge",
+            *(["score"] if "overall_score" in members[0] else ["verdict", "a", "b"]),
+            "seconds",
+            "calls",
+            "provider",
+        ],
+        column_config={
+            "judge": st.column_config.TextColumn("Judge", width=170),
+            "verdict": st.column_config.TextColumn("Verdict", width=70),
+            "a": st.column_config.NumberColumn("A scored", format="%.2f", width=75),
+            "b": st.column_config.NumberColumn("B scored", format="%.2f", width=75),
+            "score": st.column_config.NumberColumn("Score", format="%.2f"),
+            "seconds": st.column_config.NumberColumn("Seconds", format="%.1f"),
+            "calls": "Calls",
+            "provider": "Provider",
+        },
+    )
+
+
 def render_verdict(result: JudgeResult, key: str, tie_margin: float | None = None) -> None:
     """The overall verdict, drawn on a ruling line between the two outputs.
 
     A stored result brings the ``tie_margin`` it was judged with; otherwise it is the session's.
     """
+    judge = "panel" if result.metadata.get("panel") else "judge"
     verdict = {
         Winner.A: "Output A is preferred overall.",
         Winner.B: "Output B is preferred overall.",
-        Winner.TIE: "The judge calls it a tie overall.",
+        Winner.TIE: f"The {judge} calls it a tie overall.",
     }[result.overall_winner]
     st.subheader(verdict)
     a, b = result.overall_score_a, result.overall_score_b
@@ -179,6 +223,7 @@ def render_pairwise(
     if result.overall_comment:
         st.markdown(plain(result.overall_comment))
     render_warnings(result.warnings)
+    render_panel(result.metadata)
 
     st.markdown("#### By criterion")
     scales = {(c.scale_min, c.scale_max) for c in criteria}
@@ -253,6 +298,7 @@ def render_pointwise(
                 f"exact match {'yes' if m.exact_match else 'no'}{semantic}."
             )
     render_warnings(result.warnings)
+    render_panel(result.metadata)
     st.markdown("#### By criterion")
     for score in result.criteria:
         st.markdown(

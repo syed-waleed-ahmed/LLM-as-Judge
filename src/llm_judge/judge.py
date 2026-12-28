@@ -66,6 +66,7 @@ from .models import (
     Usage,
     Winner,
 )
+from .panel import Orders, ask_members, merge_pairwise, named_warnings, verdict_summary
 from .parsing import parse_judge_result
 from .pointwise import run_pointwise
 from .prompts import (
@@ -87,6 +88,7 @@ from .providers.base import (
     provider_name,
 )
 from .providers.embeddings import EmbeddingProvider, build_embedder
+from .providers.panel import member_label, panel_members
 from .providers.quota import QuotaExceededError
 from .rag import RagResult, run_rag
 from .ranking import Strategy, run_ranking
@@ -229,6 +231,7 @@ class Judge:
         # When the provider asks for a pause (a rate-limit retry-after hint), every
         # worker using this judge waits it out, so they don't keep re-triggering it.
         self._cooldown = _Cooldown()
+        self._pauses: dict[str, _Cooldown] = {}  # of the members of a panel, by their label
 
     def without_cache(self) -> Judge:
         """A copy of this judge that never reads or writes the result cache."""
@@ -325,19 +328,20 @@ class Judge:
         instructions = self.validate_instructions(instructions, warnings)
 
         started = time.perf_counter()
-        runs: dict[str, object] = {}
+        asked = (task_description, output_a, output_b, resolved, instructions)
+        details: dict[str, object] = {}
         with track_calls() as calls:
-            if self.settings.mitigate_position_bias:
-                original, swapped_raw = self._run_both_orders(
-                    task_description, output_a, output_b, resolved, instructions
+            if members := self.panel():
+                votes = ask_members(members, lambda member: member._verdict(*asked))
+                for vote in votes:
+                    warnings.extend(named_warnings(vote, vote.answer[0].warnings))
+                result, details = merge_pairwise(
+                    votes, resolved, self.settings.tie_margin, warnings
                 )
-                swapped = swapped_raw.swapped()
-                result = self._merge(resolved, original, swapped, warnings)
-                runs = {"original": _run_summary(original), "swapped": _run_summary(swapped)}
             else:
-                result = self._evaluate_once(
-                    task_description, output_a, output_b, resolved, instructions
-                )
+                result, runs = self._verdict(*asked)
+                if runs:
+                    details["runs"] = runs
         latency = round(time.perf_counter() - started, 3)
         warnings.extend(calls.warnings())
         warnings.extend(result.warnings)
@@ -365,8 +369,7 @@ class Judge:
             "position_bias_mitigated": self.settings.mitigate_position_bias,
             "latency_seconds": latency,
         }
-        if runs:
-            metadata["runs"] = runs
+        metadata.update(details)
         if instructions:
             metadata["instructions"] = instructions
         metadata.update(calls.metadata(self.settings))
@@ -441,7 +444,18 @@ class Judge:
 
     def pause_remaining(self) -> float:
         """Seconds until the next call may start, after the provider asked for a pause."""
-        return self._cooldown.remaining()
+        return max(pause.remaining() for pause in (self._cooldown, *self._pauses.values()))
+
+    def panel(self) -> list[Judge]:
+        """The members of the panel as judges of their own, or an empty list without a panel."""
+        members = []
+        for provider in panel_members(self.provider):
+            member = copy.copy(self)
+            member.provider, member.cache = provider, None
+            # Each model has a rate limit of its own, so a pause holds up one member only.
+            member._cooldown = self._pauses.setdefault(member_label(provider), _Cooldown())
+            members.append(member)
+        return members
 
     def rank(
         self,
@@ -483,8 +497,12 @@ class Judge:
 
         ``contexts`` are the retrieved passages in rank order. With ``reference``,
         context recall is computed too. See :mod:`llm_judge.rag`.
+
+        Its verdicts are per claim and per passage, which can't be averaged, so of a panel only
+        the first member judges. The result names that judge.
         """
-        return run_rag(self, question, contexts, answer, reference=reference)
+        judge = next(iter(self.panel()), self)
+        return run_rag(judge, question, contexts, answer, reference=reference)
 
     def evaluate_agent(
         self,
@@ -660,6 +678,24 @@ class Judge:
         raise AssertionError("unreachable")  # pragma: no cover
 
     # -- internals ----------------------------------------------------------
+
+    def _verdict(
+        self,
+        task: str,
+        output_a: str,
+        output_b: str,
+        criteria: list[Criterion],
+        instructions: str | None,
+    ) -> tuple[JudgeResult, Orders]:
+        """One judge's verdict, and what each order gave if it judged both."""
+        if not self.settings.mitigate_position_bias:
+            return self._evaluate_once(task, output_a, output_b, criteria, instructions), {}
+        original, swapped = self._run_both_orders(task, output_a, output_b, criteria, instructions)
+        swapped = swapped.swapped()
+        warnings: list[EvaluationWarning] = []
+        result = self._merge(criteria, original, swapped, warnings)
+        result.warnings = warnings
+        return result, {"original": verdict_summary(original), "swapped": verdict_summary(swapped)}
 
     def _run_both_orders(
         self,
@@ -884,14 +920,6 @@ def _truncate(field: str, value: str, limit: int, warnings: list[EvaluationWarni
         )
     )
     return value[:limit]
-
-
-def _run_summary(result: JudgeResult) -> dict[str, object]:
-    return {
-        "overall_winner": result.overall_winner.value,
-        "overall_score_a": result.overall_score_a,
-        "overall_score_b": result.overall_score_b,
-    }
 
 
 def _labelled(original: str, swapped: str) -> str:

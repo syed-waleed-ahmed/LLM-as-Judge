@@ -12,7 +12,7 @@ pytest.importorskip("plotly")
 from streamlit.testing.v1 import AppTest
 
 from llm_judge.experiments import ExperimentStore, StoreUnavailableError
-from llm_judge.providers import registry
+from llm_judge.providers import PanelProvider, registry
 
 from .conftest import FnProvider, make_entry, make_payload
 from .test_app import APP, _fill_comparison, _open, _pick
@@ -110,6 +110,35 @@ def test_the_calls_it_names_are_the_calls_it_makes(live):
     at.button(key="pw:run").click().run()
     assert not at.exception and not at.error
     assert len(live.built[-1].prompts) == 2
+
+
+def test_a_panel_shows_its_members_and_what_each_of_them_gave(live, monkeypatch):
+    def build(settings, name=None):
+        members = [Judged("one"), Judged("two")]
+        members[1]._fn = lambda messages: make_payload(make_entry("Helpfulness", 4, 6))
+        live.built.extend(members)
+        return PanelProvider(members)
+
+    monkeypatch.setattr("dashboard.session.build_provider", build)
+    at = _open(live(JUDGE_PROVIDER="panel", JUDGE_PANEL="groq:one,groq:two"), "playground")
+    assert "Panel: groq:one + groq:two." in _captions(at).replace("\\", "")
+    assert "Takes 2 judge calls, for 2 judges." in _captions(at)
+    _fill_comparison(at)
+    at.toggle(key="mitigate_bias").set_value(True).run()
+    assert "Takes 4 judge calls, for both orders and 2 judges." in _captions(at)
+    at.toggle(key="mitigate_bias").set_value(False).run()
+    at.button(key="pw:run").click().run()
+    assert not at.exception and not at.error
+    table = next(d.value for d in at.dataframe if "verdict" in d.value)
+    assert list(table["judge"]) == ["one", "two"]
+    assert list(table["verdict"]) == ["A wins", "B wins"]
+    assert any("disagree" in w.value for w in at.warning)
+
+    _open(at, "rag")
+    assert "only the first of them judges" in _captions(at)
+    assert "Takes 1 judge call." in _captions(at)
+    _open(at, "settings")
+    assert "a panel has none" in _captions(at)
 
 
 def test_the_choice_of_judge_survives_other_pages(live):

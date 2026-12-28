@@ -32,15 +32,10 @@ from llm_judge.providers import (
     build_provider,
     configuration_status,
 )
+from llm_judge.providers.registry import MODEL_SETTINGS
 
 #: Judging settings a visitor may change for their own session (Settings page).
 SESSION_SETTINGS = ("temperature", "tie_margin")
-#: The setting that names each built-in provider's model.
-MODEL_SETTINGS = {
-    "groq": "groq_model",
-    "ollama": "ollama_model",
-    "openai_compatible": "openai_model",
-}
 #: The choices of judge that outlive the page they were made on.
 _JUDGE_CHOICES = ("judge_mode", "mitigate_bias", *(f"set:{name}" for name in SESSION_SETTINGS))
 #: Rows one dataset run evaluates at most, outside the public demo.

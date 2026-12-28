@@ -241,6 +241,7 @@ SIGNALS = {
     "self_preference_risk": "A candidate is related to a model that judged it.",
     "identical_outputs": "Both outputs were the same text, yet one won.",
     "possible_prompt_injection": "An output contained text aimed at the judge.",
+    "panel_split": "The members of a panel gave different verdicts, or scores far apart.",
     "provider_fallback": "A fallback provider answered instead of the configured judge.",
 }
 

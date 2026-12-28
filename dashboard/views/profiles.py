@@ -18,9 +18,10 @@ from dashboard.profiles import (
     selectable_providers,
     use_profile,
 )
-from dashboard.session import MODEL_SETTINGS, app_settings
+from dashboard.session import app_settings
 from dashboard.tables import choose_rows, chosen_rows, selectable_table
 from dashboard.text import plain
+from llm_judge.providers.registry import MODEL_SETTINGS, configuration_status
 
 _NAME_CHARS = 80
 settings = app_settings()
@@ -165,6 +166,11 @@ provider = (
 model = ""
 if provider == "mock":
     right.caption("The mock judge is a heuristic, not an LLM. It has no model to choose.")
+elif provider == "panel":
+    right.caption(
+        "Its members are the ones this server has in JUDGE_PANEL: "
+        f"{plain(configuration_status('panel', settings)[1])}."
+    )
 elif settings.demo_mode or provider not in MODEL_SETTINGS:
     right.caption("The model is the one that this server is configured with.")
 else:

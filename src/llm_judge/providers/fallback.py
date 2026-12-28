@@ -38,6 +38,7 @@ from .base import (
     LLMProvider,
     ProviderHealth,
     RequestProvider,
+    check_health,
     complete,
     endpoint,
     provider_name,
@@ -157,18 +158,7 @@ class FallbackProvider(RequestProvider):
 
     def health(self) -> ProviderHealth:
         """The primary's health, with each fallback's status in the detail."""
-        statuses: list[tuple[LLMProvider, ProviderHealth | None]] = []
-        for provider in self.chain:
-            check = getattr(provider, "health", None)
-            if check is None:
-                statuses.append((provider, None))
-                continue
-            try:
-                statuses.append((provider, check()))
-            except Exception as exc:  # health checks must never raise
-                statuses.append(
-                    (provider, ProviderHealth(False, label(provider), provider.model, str(exc)))
-                )
+        statuses = [(provider, check_health(provider)) for provider in self.chain]
         detail = "; ".join(
             f"{'primary' if i == 0 else 'fallback'} {label(p)}: "
             + ("unknown" if h is None else ("ok" if h.ok else f"unavailable ({h.detail})"))

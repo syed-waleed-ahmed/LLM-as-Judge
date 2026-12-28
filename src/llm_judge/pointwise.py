@@ -34,6 +34,7 @@ from .models import (
     PointwiseScore,
     ReferenceMetrics,
 )
+from .panel import ask_members, merge_pointwise, named_warnings
 from .parsing import extract_json_object
 from .prompts import PROMPT_VERSION, criteria_block, guidance_block, new_boundary, scale_phrase
 from .providers.base import ChatMessage, judge_identity
@@ -246,12 +247,23 @@ def run_pointwise(
     ]
 
     started = time.perf_counter()
-    with track_calls() as calls:
-        result = judge.complete_and_parse(
+
+    def grade(member: Judge) -> PointwiseResult:
+        return member.complete_and_parse(
             messages,
             lambda raw: _finalise(resolved, parse_pointwise_reply(raw)),
             schema=pointwise_schema(resolved, with_reference=reference is not None),
         )
+
+    details: dict[str, object] = {}
+    with track_calls() as calls:
+        if members := judge.panel():
+            votes = ask_members(members, grade)
+            for vote in votes:
+                warnings.extend(named_warnings(vote, vote.answer.warnings))
+            result, details = merge_pointwise(votes, resolved, warnings)
+        else:
+            result = grade(judge)
     latency = round(time.perf_counter() - started, 3)
     warnings.extend(result.warnings)
     warnings.extend(calls.warnings())
@@ -285,6 +297,7 @@ def run_pointwise(
         "candidate": {"model": candidate_model},
         "prompt_version": PROMPT_VERSION,
         "latency_seconds": latency,
+        **details,
     }
     if instructions:
         metadata["instructions"] = instructions

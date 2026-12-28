@@ -77,7 +77,7 @@ instructions.
 | `llm_judge.human_agreement` | `measure_human_agreement(outcomes)`, `agreement_with_labels(rows)` for a recorded run, `human_agreement_markdown`, `human_agreement_rows`, `HumanAgreementReport` |
 | `llm_judge.reliability` | `measure_consistency`, `judge_agreement`, `cohen_kappa`, `spearman` |
 | `llm_judge.stress` | `stress_test(judge, records, criteria=None, changes=None, checkpoint=None)` judges each row again after changes without merit, and returns a `StressRun` (`report`, `outcomes`); `CHANGES`, `changes_for`, `stress_markdown`, `stress_rows`, `StressReport`, `StressFinding` |
-| `llm_judge.providers` | `LLMProvider` (implement `complete_json`) or `RequestProvider` (`complete_request(JudgeRequest) -> JudgeReply`, which adds tokens), `GroqProvider`, `OllamaProvider`, `OpenAICompatibleProvider`, `MockProvider`, `QuotaProvider`, `CallBudget`, `build_provider`, `register_provider`, `provider_names` |
+| `llm_judge.providers` | `LLMProvider` (implement `complete_json`) or `RequestProvider` (`complete_request(JudgeRequest) -> JudgeReply`, which adds tokens), `GroqProvider`, `OllamaProvider`, `OpenAICompatibleProvider`, `MockProvider`, `PanelProvider` (several judges, averaged; `Judge.panel()` gives its members), `QuotaProvider`, `CallBudget`, `build_provider`, `register_provider`, `provider_names` |
 | `llm_judge.agents` | `AgentTrace`, `AgentStep`, `ToolSpec`, `check_trace`, `render_trace` |
 | `llm_judge.rag` | `RagResult`, `average_precision` |
 | `llm_judge.metrics` | `token_f1`, `exact_match`, `reference_metrics` |
@@ -95,7 +95,7 @@ Every library error subclasses `LLMJudgeError`:
 
 ## Command line
 
-Global options: `--provider {groq,ollama,openai_compatible,mock}` and
+Global options: `--provider {groq,ollama,openai_compatible,panel,mock}` and
 `--log-level`. Run `llm-judge <command> --help` for all flags.
 
 | Command | Purpose |

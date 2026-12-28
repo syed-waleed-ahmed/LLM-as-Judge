@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import streamlit as st
 
+from llm_judge.providers.registry import panel_labels
+
 from .profiles import (
     Profile,
     active_profile,
@@ -19,18 +21,22 @@ PROFILES_PAGE = "dashboard/views/profiles.py"
 SETTINGS_PAGE = "dashboard/views/settings.py"
 
 
-def judge_bar(*, orders: bool = True, temperature: bool = True) -> None:
+def judge_bar(*, orders: bool = True, temperature: bool = True, panel: bool = True) -> None:
     """Say which judge this page uses, with the controls to change it.
 
     Call it before the page judges anything. ``orders`` is off on a page that never compares
-    two outputs, and ``temperature`` on one with a temperature of its own.
+    two outputs, ``temperature`` on one with a temperature of its own, and ``panel`` on one that
+    asks only the first member of a panel.
     """
     settings = session_settings()
     live = judge_mode() == "live"
+    members = panel_labels(settings) if live else []
     profiles = usable_profiles()
     active = active_profile(profiles)
     setup = current_setup()
     judge = f"{setup.provider}/{setup.model}" if setup.model else setup.provider
+    if members:
+        judge = f"panel of {len(members)}" if panel else members[0]
     with st.container(horizontal=True, vertical_alignment="center"):
         with st.popover(
             f"Judge: {plain(judge) if live else 'mock (not an LLM)'}", icon=":material/gavel:"
@@ -46,6 +52,9 @@ def judge_bar(*, orders: bool = True, temperature: bool = True) -> None:
                     "mock": "Mock (offline, not an LLM)",
                 }.__getitem__,
             )
+            if members:
+                note = "" if panel else " On this page only the first of them judges."
+                st.caption(plain(f"Panel: {detail}.{note}"))
             if not available:
                 st.caption(f"Live judging unavailable: {plain(detail)}")
             if orders:
@@ -95,19 +104,24 @@ def _profile_choice(profiles: dict[str, Profile], active: str | None) -> None:
     )
 
 
-def run_button(label: str, *, key: str, calls: int = 1, pairs: bool = False) -> bool:
+def run_button(
+    label: str, *, key: str, calls: int = 1, pairs: bool = False, panel: bool = True
+) -> bool:
     """The button that starts judging, and next to it how many judge calls that takes.
 
     ``pairs`` says that the calls compare two outputs, so judging both orders doubles them.
+    ``panel`` says that every member of a panel makes them, not only the first.
     """
     both = pairs and mitigates_bias()
+    members = len(panel_labels(session_settings())) if panel else 0
     with st.container(horizontal=True, vertical_alignment="center"):
         clicked = st.button(label, type="primary", key=key)
         if calls and judge_mode() == "live":
-            total = calls * 2 if both else calls
+            total = calls * (2 if both else 1) * (members or 1)
             text = f"Takes {total:,} judge call{'' if total == 1 else 's'}"
-            if both:
-                text += ", for both orders"
+            why = ["both orders"] * both + [f"{members} judges"] * bool(members)
+            if why:
+                text += f", for {' and '.join(why)}"
             if app_settings().demo_mode:
                 text += ", from the demo's quota"
             st.caption(

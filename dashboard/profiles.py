@@ -14,9 +14,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from llm_judge import Criterion
 from llm_judge.experiments import StoreUnavailableError
 from llm_judge.providers import configuration_status, provider_names
+from llm_judge.providers.registry import MODEL_SETTINGS
 
 from .session import (
-    MODEL_SETTINGS,
     app_settings,
     experiment_store,
     judge_mode,

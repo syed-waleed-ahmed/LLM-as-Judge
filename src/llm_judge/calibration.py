@@ -39,7 +39,15 @@ from pydantic import BaseModel, Field
 from .datasets import PointwiseRecord, RowOutcome
 from .estimates import Estimate, Z, bootstrap, estimate, mean, rank_correlation, rate
 from .exceptions import ValidationError
-from .human_agreement import DEFAULT_RESAMPLES, SMALL_SAMPLE, markdown_table
+from .human_agreement import (
+    DEFAULT_RESAMPLES,
+    SMALL_SAMPLE,
+    PanelMember,
+    markdown_table,
+    panel_answers,
+    panel_notes,
+    panel_table,
+)
 from .models import PointwiseResult
 
 if TYPE_CHECKING:
@@ -122,6 +130,8 @@ class ScoreAgreementReport(BaseModel):
     levels: int | None = None
     human_ceiling: ScoreCeiling | None = None
     pass_rate: PassRate | None = None
+    #: The members of a panel on their own, the closest first. Empty for a single judge.
+    members: list[PanelMember] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
 
 
@@ -194,6 +204,7 @@ def measure_score_agreement(
         levels=levels,
         human_ceiling=_ceiling(items, seed),
         pass_rate=None if pass_threshold is None else _pass_rate(items, unlabelled, pass_threshold),
+        members=_members(items, results, seed),
     )
     report.notes = _notes(report, mock=any(name.startswith("mock/") for name in judges))
     return report
@@ -264,6 +275,21 @@ def _ceiling(items: Sequence[_Item], seed: int) -> ScoreCeiling | None:
         judge=_distance(judge),
         gap=mean([j - h for j, h in zip(judge, human, strict=True)], seed=seed),
     )
+
+
+def _members(
+    items: Sequence[_Item], results: Sequence[dict[str, Any]], seed: int
+) -> list[PanelMember]:
+    """How far each member of a panel is from people, and what the panel takes off that."""
+    members = []
+    for judge, answers in panel_answers([r.get("metadata") or {} for r in results]).items():
+        pairs = list(zip(items, answers, strict=True))
+        errors = [abs((a.get("overall_score") or 0.0) - i.target) for i, a in pairs]
+        gains = [e - abs(i.score - i.target) for e, i in zip(errors, items, strict=True)]
+        members.append(
+            PanelMember(judge=judge, result=_distance(errors), panel_gain=mean(gains, seed=seed))
+        )
+    return sorted(members, key=lambda member: member.result.value)
 
 
 def _levels(votes: Sequence[float]) -> int | None:
@@ -428,7 +454,7 @@ def _notes(report: ScoreAgreementReport, *, mock: bool) -> list[str]:
                 "same data. Don't compare two systems by rates that the same labels corrected: "
                 "the comparison can come out reversed. Compare their runs instead."
             )
-    return notes
+    return notes + panel_notes(report.members)
 
 
 def score_agreement_rows(report: ScoreAgreementReport) -> list[tuple[str, str, str, str]]:
@@ -470,6 +496,12 @@ def score_agreement_rows(report: ScoreAgreementReport) -> list[tuple[str, str, s
             plain("Two people are apart by", ceiling.human, where),
             plain("The judge is off a person by", ceiling.judge, "the same rows"),
             signed("Distance, judge minus people", ceiling.gap, "0 is as good as one more person"),
+        ]
+    if report.members:
+        best = report.members[0]
+        rows += [
+            plain("The panel's best member is off by", best.result, best.judge),
+            signed("Closer thanks to the panel", best.panel_gain, "0 is no better than that one"),
         ]
     if passes := report.pass_rate:
         if passes.sensitivity:
@@ -528,6 +560,7 @@ def score_agreement_markdown(report: ScoreAgreementReport) -> str:
             ("Measure", "Result", "95% interval", "Read it against"),
             *score_agreement_rows(report),
         ),
+        *panel_table(report.members, "Mean distance", lambda e: f"{e.value:.3f}"),
     ]
     if report.notes:
         lines += ["## Notes", "", *(f"- {note}" for note in report.notes), ""]

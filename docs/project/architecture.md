@@ -119,15 +119,24 @@ sequenceDiagram
    (`JUDGE_FALLBACK_PROVIDERS`). Each result it touches records the provider
    that failed and the one that answered, and carries a `provider_fallback`
    warning.
-8. **Free-tier first.** SQLite (standard library) for storage, an in-process
+8. **A panel is a layer in the judge, not a kind of reply.** Each member runs
+   as a judge of its own, with its own repairs, rate-limit pause and, if both
+   orders are judged, its own two orders. Then the scores are averaged
+   (`panel.py`). `PanelProvider` only gives the members one name, so caches,
+   checkpoints, quotas and recorded runs need no special case. A failed member
+   fails the evaluation, because rows judged by fewer members don't compare.
+   A panel is never the default: it multiplies the calls, and judges that share
+   training data share mistakes. The agreement reports put it next to its best
+   member.
+9. **Free-tier first.** SQLite (standard library) for storage, an in-process
    job queue, and an offline mock judge. Every external service is optional,
    and the queue and store sit behind narrow interfaces so they can be swapped
    later.
-9. **Additive schemas.** Results carry `schema_version` and the prompts carry
-   `PROMPT_VERSION`, so stored runs remain interpretable as the system evolves.
-   The database goes from one version to the next in small steps that only add
-   (`MIGRATIONS` in `experiments/backends.py`), all in one transaction, and a
-   SQLite file is copied first.
+10. **Additive schemas.** Results carry `schema_version` and the prompts carry
+    `PROMPT_VERSION`, so stored runs remain interpretable as the system evolves.
+    The database goes from one version to the next in small steps that only add
+    (`MIGRATIONS` in `experiments/backends.py`), all in one transaction, and a
+    SQLite file is copied first.
 
 ## Data flow at scale
 

@@ -91,6 +91,18 @@ def _print_judged_by(metadata: Mapping[str, Any]) -> None:
         print(f"\n({', '.join(parts)})")
 
 
+def _print_panel(metadata: Mapping[str, Any]) -> None:
+    """What each member of a panel gave on its own."""
+    for member in metadata.get("panel") or []:
+        given = (
+            f"{member['overall_score']:.3f}"
+            if "overall_score" in member
+            else f"A={member['overall_score_a']:.3f} B={member['overall_score_b']:.3f} "
+            f"-> winner {member['overall_winner']}"
+        )
+        print(f"  ({member['provider']}/{member['model']}) {given}")
+
+
 def print_judgment(result: JudgeResult) -> None:
     print(f"\nOverall winner: {result.overall_winner.value.upper()}")
     if result.overall_comment:
@@ -105,6 +117,7 @@ def print_judgment(result: JudgeResult) -> None:
             f"  [{score.criterion}] A={score.output_a_score} "
             f"B={score.output_b_score} -> winner {score.winner.value}"
         )
+    _print_panel(result.metadata)
     _print_warnings(result.warnings)
     _print_judged_by(result.metadata)
 
@@ -115,6 +128,7 @@ def print_grade(result: PointwiseResult) -> None:
     print(f"\n{label}: overall score {overall} (weighted, 0-1)")
     for score in result.criteria:
         print(f"  [{score.criterion}] {score.score:g} - {score.explanation}")
+    _print_panel(result.metadata)
     if result.feedback:
         print(f"\nFeedback: {result.feedback}")
     for title, items in (

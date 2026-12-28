@@ -20,7 +20,7 @@ st.caption(
     "Checks a retrieval-augmented answer against the passages that were retrieved for it. "
     "The judge returns claim-level verdicts; the metrics are computed from them."
 )
-judge_bar(orders=False)
+judge_bar(orders=False, panel=False)
 
 question = st.text_input(
     "Question",
@@ -57,7 +57,7 @@ reference = st.text_area(
 contexts = [str(row.get("passage") or "").strip() for row in table]
 contexts = [c for c in contexts if c]
 inputs = (question, contexts, answer, reference)
-if run_button("Evaluate", key="rag:run"):
+if run_button("Evaluate", key="rag:run", panel=False):
     forget_results("rag")
     if not question.strip() or not answer.strip() or not contexts:
         st.error("Give a question, at least one context and an answer.")

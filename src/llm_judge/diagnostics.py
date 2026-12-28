@@ -9,7 +9,7 @@ a warning doesn't prove its presence.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 
 from .metrics import count_words
 from .models import EvaluationWarning, Winner
@@ -189,6 +189,16 @@ def _relatives(model: str) -> frozenset[str]:
     first_word = model_family(model)
     # "gpt-j" and "gpt-neox" are not OpenAI's, so "gpt" alone would relate them to its models.
     return frozenset({name if first_word == "gpt" else first_word}) if first_word else frozenset()
+
+
+def related_models(models: Sequence[str]) -> list[str]:
+    """The models that share a family with another one in the list."""
+    families = [_relatives(model) for model in models]
+    return [
+        model
+        for i, model in enumerate(models)
+        if any(families[i] & other for j, other in enumerate(families) if i != j)
+    ]
 
 
 def self_preference_warnings(

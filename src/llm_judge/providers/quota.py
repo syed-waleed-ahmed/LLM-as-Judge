@@ -25,6 +25,7 @@ from .base import (
     complete,
     provider_name,
 )
+from .panel import panel_members
 
 
 class QuotaExceededError(ProviderError):
@@ -110,6 +111,11 @@ class QuotaProvider(RequestProvider):
                 for budget in charged:
                     budget.refund()
             raise
+
+    @property
+    def panel_members(self) -> list[LLMProvider]:
+        """The members of a wrapped panel, each charged to the same budgets."""
+        return [QuotaProvider(member, self.budgets) for member in panel_members(self.inner)]
 
     def __getattr__(self, item: str) -> object:
         # Delegate optional extras (health, usage, ...) to the wrapped provider.

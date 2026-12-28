@@ -28,7 +28,7 @@ labelled mock judge.
 
 [![Play the demo video of LLM-as-Judge](docs/assets/screenshots/demo-video.jpg)](https://www.syedwaleedahmed.me/work/llm-as-judge/#demo)
 
-The playground as a [silent video of 31 seconds](https://www.syedwaleedahmed.me/work/llm-as-judge/#demo):
+The playground as a [silent video of 33 seconds](https://www.syedwaleedahmed.me/work/llm-as-judge/#demo):
 two answers compared live, in both orders, and the reasons for the verdict.
 
 ---

@@ -80,7 +80,8 @@ class JudgeRequest:
     """One call to a judge model.
 
     ``schema`` is the JSON Schema of the reply. A provider passes it on if its server takes
-    one. The caller checks the reply either way. ``seed`` asks the server for the same sample
+    one, without ``minItems`` and ``maxItems`` if the server may refuse those. The caller checks
+    the reply either way. ``seed`` asks the server for the same sample
     each time, which servers do as well as they can.
     """
 
@@ -167,10 +168,24 @@ class SchemaProvider(RequestProvider):
         return reply
 
 
+_LIST_LIMITS = frozenset({"minItems", "maxItems"})
+
+
+def _without_list_limits(schema: Any) -> Any:
+    if isinstance(schema, dict):
+        return {k: _without_list_limits(v) for k, v in schema.items() if k not in _LIST_LIMITS}
+    return schema
+
+
 def response_format(schema: dict[str, Any] | None) -> dict[str, Any]:
-    """The ``response_format`` of an OpenAI-style request."""
+    """The ``response_format`` of an OpenAI-style request.
+
+    Not every strict mode knows limits on lists, and a server that refuses the schema gets none
+    at all from then on, so they are left out here.
+    """
     if schema is None:
         return {"type": "json_object"}
+    schema = _without_list_limits(schema)
     return {
         "type": "json_schema",
         "json_schema": {"name": "judgment", "strict": True, "schema": schema},

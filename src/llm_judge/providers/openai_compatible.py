@@ -30,6 +30,11 @@ from .base import (
 
 logger = logging.getLogger(__name__)
 
+_LONGER_REPLY = (
+    "Raise JUDGE_OPENAI_MAX_TOKENS (a reasoning model's thinking counts too), shorten the texts "
+    "or judge fewer criteria at once."
+)
+
 
 class OpenAICompatibleProvider(SchemaProvider):
     """:class:`~llm_judge.providers.base.LLMProvider` for OpenAI-compatible APIs."""
@@ -47,6 +52,7 @@ class OpenAICompatibleProvider(SchemaProvider):
         json_mode: bool = True,
         strict_json: bool = True,
         reasoning_effort: str = "",
+        max_tokens: int = 0,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         super().__init__(strict_json=strict_json and json_mode)
@@ -63,6 +69,7 @@ class OpenAICompatibleProvider(SchemaProvider):
         self._temperature = temperature
         self._json_mode = json_mode
         self._reasoning_effort = reasoning_effort
+        self._max_tokens = max_tokens
         # httpx.Client is thread-safe, so one instance serves concurrent workers.
         self._client = httpx.Client(
             base_url=self.base_url, headers=headers, timeout=timeout, transport=transport
@@ -80,6 +87,8 @@ class OpenAICompatibleProvider(SchemaProvider):
             body["seed"] = request.seed
         if self._reasoning_effort:
             body["reasoning_effort"] = self._reasoning_effort
+        if self._max_tokens:  # else the server decides where a reply ends
+            body["max_tokens"] = self._max_tokens
         try:
             response = self._client.post("/chat/completions", json=body)
         except httpx.TimeoutException as exc:
@@ -121,6 +130,7 @@ class OpenAICompatibleProvider(SchemaProvider):
             completion_tokens=completion_tokens,
             finish_reason=choice.get("finish_reason"),
             fingerprint=data.get("system_fingerprint"),
+            hint=_LONGER_REPLY,
         )
 
     def health(self) -> ProviderHealth:

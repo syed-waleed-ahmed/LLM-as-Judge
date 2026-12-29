@@ -170,6 +170,28 @@ def test_openai_compatible_json_mode_can_be_disabled_and_key_omitted():
     assert seen["auth"] is None
 
 
+def test_openai_compatible_can_ask_for_longer_replies(monkeypatch):
+    """Some servers end a reply at 256 tokens unless the request says otherwise."""
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        choice = {"message": {"content": CUT_OFF}, "finish_reason": "length"}
+        return httpx.Response(200, json={"choices": [choice]})
+
+    monkeypatch.setenv("JUDGE_OPENAI_MAX_TOKENS", "4096")
+    settings = _settings(
+        provider="openai_compatible", openai_base_url="https://llm.example/v1", openai_model="m"
+    )
+    provider = build_provider(settings)
+    provider._client = httpx.Client(
+        base_url=provider.base_url, transport=httpx.MockTransport(handler)
+    )
+    with pytest.raises(ReplyCutOffError, match="JUDGE_OPENAI_MAX_TOKENS"):
+        provider.complete_json(MESSAGES)
+    assert sent[0]["max_tokens"] == 4096
+
+
 @pytest.mark.parametrize(
     "status,retryable", [(429, True), (503, True), (400, False), (401, False), (404, False)]
 )

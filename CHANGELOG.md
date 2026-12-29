@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `JUDGE_OPENAI_MAX_TOKENS` sets the longest reply of an OpenAI-compatible server. Without it some
+  servers stop at 256 tokens, which is too short for most verdicts. The error for a reply that was
+  cut off now names the setting.
+
 ### Fixed
 
 - The dashboard mixed up two runs of the same name recorded in the same minute. The lists showed

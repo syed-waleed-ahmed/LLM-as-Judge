@@ -92,6 +92,7 @@ def _build_openai_compatible(settings: Settings) -> LLMProvider:
         temperature=settings.temperature,
         timeout=settings.request_timeout,
         json_mode=settings.openai_json_mode,
+        max_tokens=settings.openai_max_tokens,
         strict_json=settings.strict_json,
         reasoning_effort=settings.reasoning_effort,
     )

@@ -14,9 +14,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- A small model on Ollama could repeat the same criteria until its context window was full: minutes
-  of waiting, then an error or a timeout. The reply schema now limits its lists where the checks on
-  the reply already did, and the error says when a larger window doesn't help.
+- Small models on Ollama failed at reference grading and RAG evaluation. They could repeat the same
+  criteria until the context window was full, which took minutes and ended in an error or a timeout,
+  or leave out passages. The reply schema now asks for as many entries as the checks expect. With
+  `qwen2.5:1.5b`, the replies accepted without a repair went from 12 to 36 of 36 for reference
+  grading and from 0 to 15 of 18 for RAG. The error for an endless reply also says that a larger
+  window doesn't help there.
 - The dashboard mixed up two runs of the same name recorded in the same minute. The lists showed
   the same label for both, and every click exchanged the newer run for the older one without a
   word: on the Review page the row changed under the reviewer and the answer was lost, and

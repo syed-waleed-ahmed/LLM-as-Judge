@@ -52,7 +52,8 @@ body:
       options:
         - groq
         - ollama
-        - openai-compatible
+        - openai_compatible
+        - panel
         - mock
         - not applicable
     validations:

@@ -16,12 +16,12 @@ flowchart TB
     subgraph Application
         DS[datasets<br/>readers · validation · runner]
         EXP[experiments<br/>SQLite or Postgres store · comparison · reports]
-        REL[reliability · human_agreement · calibration<br/>consistency · agreement · validation]
+        REL[reliability · human_agreement · calibration · stress<br/>consistency · agreement · validation · flips]
         JOBS[jobs<br/>bounded job queue]
     end
     subgraph Core["Evaluation core"]
         J[judge.py<br/>pairwise engine]
-        PW[pointwise.py · ranking.py<br/>rag.py · agents.py]
+        PW[pointwise.py · ranking.py<br/>rag.py · agents.py · panel.py]
         SAFE[prompts · parsing · scoring<br/>diagnostics · metrics]
         CACHE[cache<br/>opt-in result cache]
     end
@@ -33,11 +33,12 @@ flowchart TB
         M[Mock]
         Q[QuotaProvider]
         F[FallbackProvider<br/>opt-in]
+        PA[PanelProvider<br/>opt-in]
     end
     LIB --> J
     CLI --> J & DS & EXP & REL
     API --> J & JOBS & EXP & REL
-    UI --> J & DS & EXP & REL
+    UI --> J & DS & JOBS & EXP & REL
     JOBS --> DS
     DS --> J
     EXP --> DS
@@ -49,6 +50,7 @@ flowchart TB
     REG --> G & O & OAI & M
     Q -.wraps.-> G
     F -.tries in order.-> G & O & OAI
+    PA -.asks all.-> G & O & OAI
     J --> CACHE
 ```
 
@@ -57,9 +59,9 @@ flowchart TB
 | Layer | Modules | Responsibility |
 |---|---|---|
 | Interfaces | `cli/`, `api/`, `app.py` + `dashboard/` | Parse input, call the core, present results. No evaluation logic. |
-| Application | `datasets/`, `experiments/`, `reliability.py`, `human_agreement.py`, `calibration.py`, `stress.py`, `estimates.py`, `jobs.py`, `job_files.py` | Datasets at scale, persistence, statistics, background work |
+| Application | `datasets/`, `batch.py`, `experiments/`, `reliability.py`, `human_agreement.py`, `calibration.py`, `stress.py`, `estimates.py`, `jobs.py`, `job_files.py` | Datasets at scale, persistence, statistics, background work |
 | Core | `judge.py`, `pointwise.py`, `ranking.py`, `rag.py`, `agents.py`, `panel.py` | Evaluation modes |
-| Core helpers | `criteria.py`, `prompts.py`, `reply_schemas.py`, `parsing.py`, `scoring.py`, `diagnostics.py`, `metrics.py`, `models.py`, `cache.py`, `csv_safety.py`, `file_lock.py` | Prompting, validation, arithmetic, warnings, schemas |
+| Core helpers | `criteria.py`, `prompts.py`, `reply_schemas.py`, `parsing.py`, `scoring.py`, `diagnostics.py`, `metrics.py`, `models.py`, `cache.py`, `exceptions.py`, `csv_safety.py`, `file_lock.py` | Prompting, validation, arithmetic, warnings, schemas, errors |
 | Observation | `calls.py`, `observe.py`, `logging_config.py` | What an evaluation used, totals, logs |
 | Providers | `providers/` | LLM backends behind one protocol; quotas |
 | Config | `config.py` | Typed settings from the environment, `.env` or Streamlit secrets |

@@ -1,4 +1,4 @@
-"""Documentation must not drift from the code: every CLI command and REST route is documented."""
+"""Documentation must not drift from the code: commands, routes, modules and warnings."""
 
 from __future__ import annotations
 
@@ -61,3 +61,27 @@ def test_every_rest_route_is_documented():
 )
 def test_project_documents_exist(name):
     assert (ROOT / name).stat().st_size > 200
+
+
+PACKAGE = ROOT / "src/llm_judge"
+README = (ROOT / "README.md").read_text(encoding="utf-8")
+
+
+def test_every_module_is_in_the_readme_and_the_architecture_page():
+    tree = README.split("```text\nsrc/llm_judge/", 1)[1].split("```", 1)[0]
+    module_map = (ROOT / "docs/project/architecture.md").read_text(encoding="utf-8")
+    for path in PACKAGE.glob("*.py"):
+        if path.name != "__init__.py":
+            assert path.name in tree, f"{path.name} is not in the README's project tree"
+            assert f"`{path.name}`" in module_map, f"{path.name} is not in the module map"
+    for path in (PACKAGE / "providers").glob("*.py"):
+        if path.name != "__init__.py":
+            assert path.name in tree, f"providers/{path.name} is not in the README's project tree"
+
+
+def test_every_warning_is_explained_in_the_readme():
+    source = "".join(path.read_text(encoding="utf-8") for path in PACKAGE.rglob("*.py"))
+    codes = set(re.findall(r'EvaluationWarning\(\s*code="([a-z_]+)"', source))
+    assert "position_inconsistent" in codes  # the pattern still finds them
+    missing = sorted(code for code in codes if f"| `{code}` |" not in README)
+    assert not missing, f"warnings without a row in the README: {missing}"

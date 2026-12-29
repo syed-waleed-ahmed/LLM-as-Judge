@@ -501,7 +501,13 @@ Results also carry **warnings** (they never change scores):
 | `self_preference_risk` | A candidate model is related to a model that judged it: the same developer or base model (`o3` and `gpt-4o`, `qwq` and `qwen3`). |
 | `position_inconsistent` | The verdict changed when the outputs were swapped. |
 | `identical_outputs` | Both outputs are the same text, yet one won: the difference comes from the judge. |
+| `ungrounded_claims` | RAG: the retrieved passages don't support some of the answer's claims. |
 | `claim_without_evidence` | RAG: the judge called a claim supported without naming a passage. |
+| `no_claims` | RAG: the judge found no factual claims in the answer to check. |
+| `unsupported_claims` | Reference grading: the output claims things that the reference contradicts or doesn't support. |
+| `semantic_similarity_unavailable` | Reference grading: the embedding backend failed, so that metric is missing. |
+| `comparison_failed` | Ranking: a match failed and was left out. |
+| `candidate_unranked` | Ranking: nothing could be judged for this candidate, so it has no rank. |
 | `score_out_of_range` | The judge scored outside the scale; the score was clamped. |
 | `input_truncated` | An input exceeded `JUDGE_MAX_INPUT_CHARS` and was truncated. |
 | `panel_split` | The members of a panel gave different verdicts, or scores more than a quarter of the scale apart. |
@@ -905,7 +911,7 @@ All settings are read from the environment (or `.env`). See
 | `JUDGE_API_MAX_CONCURRENT` | `4` | Concurrent evaluations before 503. |
 | `JUDGE_API_MAX_BATCH_ROWS` / `JUDGE_API_MAX_JOB_ROWS` | `50` / `1000` | Row limits for sync batches and jobs. |
 | `JUDGE_API_MAX_QUEUED_JOBS` | `10` | Waiting jobs before 429. |
-| `JUDGE_API_JOBS_DIR` | – | Folder that keeps jobs across restarts, for one server at a time. It holds the texts of a job until the job ends. |
+| `JUDGE_API_JOBS_DIR` | — | Folder that keeps jobs across restarts, for one server at a time. It holds the texts of a job until the job ends. |
 | `JUDGE_API_CORS_ORIGINS` | — | Comma-separated allowed origins (CORS off if unset). |
 | `JUDGE_DEMO_MODE` | `false` | Public-demo safeguards in the dashboard (quotas, caps, session-only storage). |
 | `JUDGE_DEMO_SESSION_CALLS` / `JUDGE_DEMO_DAILY_CALLS` | `25` / `90` | Live judge calls per visitor session / per day. |
@@ -1030,6 +1036,7 @@ src/llm_judge/           # Installable package (src layout)
 ├─ models.py             # Criterion / CriterionScore / JudgeResult (validated)
 ├─ criteria.py           # Built-in criteria presets + resolver
 ├─ prompts.py            # Versioned, injection-resistant prompt construction
+├─ reply_schemas.py      # JSON Schemas that servers can hold the judge's replies to
 ├─ parsing.py            # Defensive JSON → validated JudgeResult
 ├─ scoring.py            # Pure helpers: criteria matching, normalisation, winners
 ├─ diagnostics.py        # Injection, verbosity and self-preference signals
@@ -1045,13 +1052,18 @@ src/llm_judge/           # Installable package (src layout)
 ├─ stress.py             # How often verdicts change when nothing of merit does
 ├─ calibration.py        # The judge measured against human scores, corrected pass rates
 ├─ estimates.py          # Rates, means and correlations with their intervals
+├─ calls.py              # What one evaluation asked of its judges: replies, tokens, fallbacks
+├─ observe.py            # One log line per evaluation, running totals
+├─ jobs.py               # Bounded background queue for dataset runs
+├─ job_files.py          # Jobs on disk, so they survive a restart
 ├─ batch.py              # v1 batch API (kept for compatibility)
 ├─ cache.py              # Opt-in in-memory cache of identical temperature-0 results
 ├─ csv_safety.py         # Neutralises spreadsheet formulas in exported CSV cells
+├─ file_lock.py          # Keeps two runs off the same checkpoint or job folder
 ├─ datasets/             # Readers, validation, checkpointed runner, summaries,
 │                        #   bundled synthetic samples
 ├─ experiments/          # Run store (SQLite or PostgreSQL), comparison, reports
-├─ api/                  # FastAPI app: routes, security, job queue (`[api]` extra)
+├─ api/                  # FastAPI app: routes, schemas, security (`[api]` extra)
 ├─ cli/                  # `llm-judge` command-line interface, one module per command group
 ├─ logging_config.py     # Opt-in logging setup
 ├─ py.typed              # PEP 561 marker: ships type information

@@ -107,26 +107,30 @@ interval excludes zero.
 
 ## Framework performance
 
-Measured on 2026-12-23 with `scripts/perf_baseline.py` (llm-judge 2.5.2 plus the
-unreleased changes, Python 3.12.16, Windows, 12 logical CPUs), offline, with a
+Measured on 2026-12-29 with `scripts/perf_baseline.py` (llm-judge 2.7.0 at
+commit `fd0b0b7`, Python 3.12.16, Windows, 12 logical CPUs), offline, with a
 simulated provider.
 
 **Library overhead per pairwise judgment** (3 criteria). This is prompt
 building, parsing, validation, scoring and diagnostics, with a provider that
-answers instantly:
+answers instantly. The middle of ten runs of 500 judgments each, and their range:
 
 | median | p95 |
 |---|---|
-| 0.19 ms | 0.42 ms |
+| 0.36 ms (0.31 to 0.58) | 0.68 ms (0.58 to 1.13) |
 
-**Dataset throughput** (200 rows, simulated 50 ms provider latency):
+A live judge takes about a second or longer, so almost all of the time is the
+model's.
+
+**Dataset throughput** (200 rows, simulated 50 ms provider latency, the middle
+one of three runs):
 
 | workers | rows/s | speed-up |
 |---|---|---|
-| 1 | 19.6 | 1.0x |
-| 4 | 78.0 | 4.0x |
-| 8 | 155.7 | 8.0x |
-| 16 | 298.6 | 15.3x |
+| 1 | 19.4 | 1.0x |
+| 4 | 77.3 | 4.0x |
+| 8 | 153.9 | 7.9x |
+| 16 | 293.8 | 15.1x |
 
 Throughput scales almost linearly with workers until the provider's rate limit
 becomes the bottleneck. The theoretical single-worker rate is 20 rows/s.
@@ -135,8 +139,8 @@ becomes the bottleneck. The theoretical single-worker rate is 20 rows/s.
 
 | execution | time per judgment |
 |---|---|
-| sequential | 107 ms |
-| parallel (default) | 54 ms |
+| sequential | 103 ms |
+| parallel (default) | 53 ms |
 
 ## Sample-benchmark runs
 

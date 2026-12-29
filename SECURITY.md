@@ -29,10 +29,9 @@ changelog.
 
 Security fixes go into the latest release.
 
-**Python versions.** Python 3.11 to 3.14 are supported. Support for Python
-3.10 ended in 2.3.0: it reached end of life in October 2026, and the fixed
-releases of dependencies such as Pillow need Python 3.11 or later. The public
-demo runs on Python 3.12.
+**Python versions.** Python 3.11 to 3.14 are supported. Python 3.10 isn't: it
+reached end of life in October 2026, and the fixed releases of dependencies
+such as Pillow need Python 3.11 or later. The public demo runs on Python 3.12.
 
 ## Threat model
 

@@ -107,22 +107,20 @@ interval excludes zero.
 
 ## Framework performance
 
-Measured on 2026-12-29 with `scripts/perf_baseline.py` (llm-judge 2.7.0 plus the
-unreleased changes, Python 3.12.16, Windows, 12 logical CPUs), offline, with a
+Measured on 2026-12-29 with `scripts/perf_baseline.py` (llm-judge 2.7.0 at
+commit `fd0b0b7`, Python 3.12.16, Windows, 12 logical CPUs), offline, with a
 simulated provider.
 
 **Library overhead per pairwise judgment** (3 criteria). This is prompt
 building, parsing, validation, scoring and diagnostics, with a provider that
-answers instantly. Ten runs of 500 judgments each, the middle one and the range:
+answers instantly. The middle of ten runs of 500 judgments each, and their range:
 
-| | median | p95 |
-|---|---|---|
-| 2.7.0 | 0.36 ms (0.31 to 0.58) | 0.68 ms (0.58 to 1.13) |
-| 2.5.2 | 0.24 ms (0.20 to 0.42) | 0.46 ms (0.37 to 0.97) |
+| median | p95 |
+|---|---|
+| 0.36 ms (0.31 to 0.58) | 0.68 ms (0.58 to 1.13) |
 
-The two versions took turns on the same machine. What 2.7.0 adds, such as reply
-schemas, token counts and totals, costs about 0.1 ms per judgment. A live judge
-takes about a second or longer.
+A live judge takes about a second or longer, so almost all of the time is the
+model's.
 
 **Dataset throughput** (200 rows, simulated 50 ms provider latency, the middle
 one of three runs):

@@ -92,8 +92,8 @@ default provider, doesn't return them, so the feature would work only elsewhere.
 
 ### Streamlit stays, without a separate web frontend
 
-- **Why:** what the dashboard lacked was a workflow (find a run, read a row,
-  correct a verdict, go on after an interruption), and Streamlit can do all of it.
+- **Why:** what people need here is a workflow (find a run, read a row, correct a
+  verdict, go on after an interruption), and Streamlit can do all of it.
   A second frontend would repeat every feature and need a host and a build of its
   own.
 - **Price:** each click runs the page again, and the layout follows Streamlit's

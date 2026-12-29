@@ -77,6 +77,8 @@ class Settings(BaseSettings):
     openai_api_key: str | None = Field(default=None, alias="JUDGE_OPENAI_API_KEY", repr=False)
     openai_model: str | None = Field(default=None, alias="JUDGE_OPENAI_MODEL")
     openai_json_mode: bool = Field(default=True, alias="JUDGE_OPENAI_JSON_MODE")
+    # Longest reply in tokens, thinking included; 0 leaves it to the server, and some stop at 256.
+    openai_max_tokens: int = Field(default=0, ge=0, alias="JUDGE_OPENAI_MAX_TOKENS")
 
     # Optional embeddings for semantic similarity in reference grading.
     embeddings_provider: str = Field(default="", alias="JUDGE_EMBEDDINGS_PROVIDER")

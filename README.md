@@ -875,6 +875,7 @@ All settings are read from the environment (or `.env`). See
 | `JUDGE_OPENAI_MODEL` | — | Model name on that endpoint. |
 | `JUDGE_OPENAI_API_KEY` | — | Optional bearer token for that endpoint. |
 | `JUDGE_OPENAI_JSON_MODE` | `true` | Ask for JSON replies with `response_format` (disable for servers that reject it). |
+| `JUDGE_OPENAI_MAX_TOKENS` | `0` | Longest reply in tokens, including what a reasoning model thinks first. `0` leaves it to the server. Some stop at 256, which cuts most verdicts off: set it to `4096` there. |
 | `JUDGE_FALLBACK_PROVIDERS` | *(empty)* | Opt-in fallback providers, comma-separated and tried in order when the primary fails (not `mock`). |
 | `JUDGE_PANEL` | *(empty)* | The judges of `JUDGE_PROVIDER=panel`, comma-separated as `provider:model`, or `provider` for its configured model. At least two, and not `mock`. |
 | `JUDGE_TEMPERATURE` | `0.0` | Sampling temperature (0 = most repeatable). |

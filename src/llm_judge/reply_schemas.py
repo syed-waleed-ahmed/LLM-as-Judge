@@ -5,7 +5,9 @@ field or misspell a criterion. The prompts describe the same shape in words, for
 don't. Neither replaces the checks on the reply: a schema can't say that every criterion comes
 exactly once, and whether a server enforces score ranges differs, so they aren't in it.
 
-The schemas keep to what strict modes accept: every field is required, and no others are allowed.
+Lists have a limit wherever the checks have one. Without it, a small model held to the schema can
+add entries until its context window is full. Every field is required, and no others are allowed,
+as strict modes want it.
 """
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from .models import Criterion
+from .models import MAX_LIST_ITEMS, Criterion
 
 Schema = dict[str, Any]
 
@@ -32,8 +34,13 @@ def _object(**fields: Schema) -> Schema:
     }
 
 
-def _list(items: Schema) -> Schema:
-    return {"type": "array", "items": items}
+def _list(items: Schema, *, exactly: int | None = None, at_most: int | None = None) -> Schema:
+    schema: Schema = {"type": "array", "items": items}
+    if exactly is not None:
+        schema |= {"minItems": exactly, "maxItems": exactly}
+    elif at_most is not None:
+        schema["maxItems"] = at_most
+    return schema
 
 
 def _name_of(criteria: Sequence[Criterion]) -> Schema:
@@ -51,7 +58,8 @@ def pairwise_schema(criteria: Sequence[Criterion]) -> Schema:
                 output_a_explanation=_TEXT,
                 output_b_explanation=_TEXT,
                 winner=_WINNER,
-            )
+            ),
+            exactly=len(criteria),
         ),
         overall_winner=_WINNER,
         overall_comment=_TEXT,
@@ -61,19 +69,32 @@ def pairwise_schema(criteria: Sequence[Criterion]) -> Schema:
 def pointwise_schema(criteria: Sequence[Criterion], *, with_reference: bool) -> Schema:
     """The reply to :func:`~llm_judge.pointwise.build_pointwise_system_prompt`."""
     fields = {
-        "criteria": _list(_object(criterion=_name_of(criteria), score=_INTEGER, explanation=_TEXT)),
+        "criteria": _list(
+            _object(criterion=_name_of(criteria), score=_INTEGER, explanation=_TEXT),
+            exactly=len(criteria),
+        ),
         "feedback": _TEXT,
     }
     if with_reference:
-        fields |= {"missing_information": _list(_TEXT), "unsupported_claims": _list(_TEXT)}
+        texts = _list(_TEXT, at_most=MAX_LIST_ITEMS)
+        fields |= {"missing_information": texts, "unsupported_claims": texts}
     return _object(**fields)
 
 
-def rag_schema(*, with_reference: bool) -> Schema:
+def rag_schema(n_contexts: int, *, max_claims: int, with_reference: bool) -> Schema:
     """The reply to :func:`~llm_judge.rag.build_rag_system_prompt`."""
     fields = {
-        "claims": _list(_object(claim=_TEXT, supported=_BOOLEAN, context_ids=_list(_INTEGER))),
-        "contexts": _list(_object(context_id=_INTEGER, relevant=_BOOLEAN, reason=_TEXT)),
+        "claims": _list(
+            _object(
+                claim=_TEXT,
+                supported=_BOOLEAN,
+                context_ids=_list(_INTEGER, at_most=n_contexts),
+            ),
+            at_most=max_claims,
+        ),
+        "contexts": _list(
+            _object(context_id=_INTEGER, relevant=_BOOLEAN, reason=_TEXT), exactly=n_contexts
+        ),
         "answer_relevance": _object(score=_INTEGER, explanation=_TEXT),
     }
     if with_reference:

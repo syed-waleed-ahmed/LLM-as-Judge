@@ -241,7 +241,9 @@ def run_rag(
         raw = judge.complete_and_parse(
             messages,
             lambda text: parse_rag_reply(text, len(ctx)),
-            schema=rag_schema(with_reference=reference is not None),
+            schema=rag_schema(
+                len(contexts), max_claims=_MAX_CLAIMS, with_reference=reference is not None
+            ),
         )
     latency = round(time.perf_counter() - started, 3)
     warnings.extend(calls.warnings())

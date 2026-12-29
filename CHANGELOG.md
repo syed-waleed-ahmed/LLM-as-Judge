@@ -14,6 +14,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A small model on Ollama could repeat the same criteria until its context window was full: minutes
+  of waiting, then an error or a timeout. The reply schema now limits its lists where the checks on
+  the reply already did, and the error says when a larger window doesn't help.
 - The dashboard mixed up two runs of the same name recorded in the same minute. The lists showed
   the same label for both, and every click exchanged the newer run for the older one without a
   word: on the Review page the row changed under the reviewer and the answer was lost, and

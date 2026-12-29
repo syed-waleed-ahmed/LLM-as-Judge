@@ -36,6 +36,7 @@ _LARGER_WINDOW = (
     "Set JUDGE_OLLAMA_NUM_CTX to a larger window (for example 16384; it takes more memory), "
     "or shorten the texts."
 )
+_CUT_OFF = f"{_LARGER_WINDOW} If the model only repeats itself, a larger model helps instead."
 
 
 def _same_model(requested: str, available: str) -> bool:
@@ -142,7 +143,7 @@ class OllamaProvider(SchemaProvider):
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             finish_reason=data.get("done_reason"),
-            hint=_LARGER_WINDOW,
+            hint=_CUT_OFF,
         )
 
     def _prompt_too_long(self) -> ProviderError:

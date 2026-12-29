@@ -13,7 +13,7 @@ from llm_judge.config import Settings
 from llm_judge.criteria import resolve_criterion
 from llm_judge.exceptions import ProviderError, ReplyCutOffError, ResponseParsingError
 from llm_judge.judge import Judge
-from llm_judge.models import Criterion
+from llm_judge.models import MAX_LIST_ITEMS, Criterion
 from llm_judge.pointwise import build_pointwise_system_prompt, parse_pointwise_reply
 from llm_judge.prompts import build_system_prompt
 from llm_judge.providers import (
@@ -75,11 +75,11 @@ PAIRS = {
         build_pointwise_system_prompt(CRITERIA, boundary="X", with_reference=True),
     ),
     "rag": (
-        rag_schema(with_reference=False),
+        rag_schema(1, max_claims=30, with_reference=False),
         build_rag_system_prompt(1, boundary="X", with_reference=False),
     ),
     "rag with a reference": (
-        rag_schema(with_reference=True),
+        rag_schema(1, max_claims=30, with_reference=True),
         build_rag_system_prompt(1, boundary="X", with_reference=True),
     ),
 }
@@ -103,6 +103,36 @@ def test_a_reply_that_fits_its_schema_is_accepted():
     assert parse_rag_reply(json.dumps(_example(PAIRS["rag with a reference"][0])), 1).contexts
     provider = _Strict(_example(pairwise_schema(CRITERIA[:1])))
     assert Judge(provider, _settings()).evaluate("t", "a", "b", CRITERIA[:1]).criteria
+
+
+def _lists(schema: dict, name: str = ""):
+    """The name and the schema of every list inside ``schema``."""
+    if schema["type"] == "array":
+        yield name, schema
+        yield from _lists(schema["items"])
+    for field, inner in schema.get("properties", {}).items():
+        yield from _lists(inner, field)
+
+
+def _limits(schema: dict) -> dict[str, tuple[int | None, int | None]]:
+    return {name: (s.get("minItems"), s.get("maxItems")) for name, s in _lists(schema)}
+
+
+def test_lists_end_where_the_checks_do():
+    # A small model added the same criteria again and again until its window was full.
+    both = (len(CRITERIA), len(CRITERIA))
+    assert _limits(pairwise_schema(CRITERIA)) == {"criteria": both}
+    assert _limits(pointwise_schema(CRITERIA, with_reference=True)) == {
+        "criteria": both,
+        "missing_information": (None, MAX_LIST_ITEMS),
+        "unsupported_claims": (None, MAX_LIST_ITEMS),
+    }
+    assert _limits(rag_schema(4, max_claims=30, with_reference=True)) == {
+        "claims": (None, 30),
+        "context_ids": (None, 4),
+        "contexts": (4, 4),
+        "reference_statements": (None, None),  # no check cuts these, so no schema may
+    }
 
 
 # --- what is sent -------------------------------------------------------------------------------
@@ -191,6 +221,18 @@ def test_the_schema_is_sent_and_kept_while_the_server_takes_it(kind):
     wrapped.complete_json(MESSAGES)  # no schema, so plain JSON mode
     json_mode = "json" if kind == "ollama" else JSON_MODE
     assert formats == [_strict(kind), _strict(kind), json_mode]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_only_ollama_is_sent_the_limits_of_lists(kind):
+    # Other strict modes may refuse them, and would then lose the whole schema.
+    provider, formats = _server(kind, lambda _: _ok())
+    schema = pairwise_schema(CRITERIA)
+    provider.complete_request(JudgeRequest(MESSAGES, schema))
+    sent = formats[0] if kind == "ollama" else formats[0]["json_schema"]["schema"]
+    limits = (2, 2) if kind == "ollama" else (None, None)
+    assert _limits(sent) == {"criteria": limits}
+    assert _limits(schema) == {"criteria": (2, 2)}  # the request itself is left alone
 
 
 @pytest.mark.parametrize("kind", KINDS)

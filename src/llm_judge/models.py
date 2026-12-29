@@ -34,7 +34,7 @@ from pydantic import (
 RESULT_SCHEMA_VERSION = "1.4"
 
 # Bounds on judge-supplied lists, so a runaway reply can't bloat a result.
-_MAX_LIST_ITEMS = 25
+MAX_LIST_ITEMS = 25
 _MAX_ITEM_CHARS = 500
 
 
@@ -48,7 +48,7 @@ def _clean_items(value: object) -> object:
         return []
     if isinstance(value, list):
         items = [v.strip() for v in value if isinstance(v, str) and v.strip()]
-        return [v[:_MAX_ITEM_CHARS] for v in items[:_MAX_LIST_ITEMS]]
+        return [v[:_MAX_ITEM_CHARS] for v in items[:MAX_LIST_ITEMS]]
     return value
 
 

@@ -118,6 +118,21 @@ def openai_compatible_strict_replies() -> str:
     return _held_to_a_schema(OpenAICompatibleProvider(f"{BASE}/v1", JUDGE_MODEL, timeout=600))
 
 
+def lists_end_at_their_limit() -> str:
+    """Without this, a small model can repeat entries until its window is full."""
+    colours = {"type": "array", "items": {"type": "string"}, "minItems": 3, "maxItems": 3}
+    schema = {
+        "type": "object",
+        "properties": {"colours": colours},
+        "required": ["colours"],
+        "additionalProperties": False,
+    }
+    question = "Name ten colours. Reply with a JSON object with the key colours."
+    reply = provider.complete_request(JudgeRequest([{"role": "user", "content": question}], schema))
+    assert len(json.loads(reply.text)["colours"]) == 3, reply.text
+    return "3 of the 10 asked for"
+
+
 def too_long_for_the_window() -> str:
     small = OllamaProvider(JUDGE_MODEL, base_url=BASE, num_ctx=2048, timeout=600)
     text = "The quick brown fox jumps over the lazy dog. " * 600  # about 6,000 tokens
@@ -193,6 +208,7 @@ check("pairwise judgment", pairwise)
 check("pointwise grade", pointwise)
 check("tokens of a judgment", usage)
 check("reply held to a schema", strict_replies)
+check("lists end at their limit", lists_end_at_their_limit)
 check("texts longer than the context window are refused", too_long_for_the_window, attempts=1)
 check("embeddings rank a paraphrase above unrelated text", embeddings, attempts=1)
 check("reference grading with semantic similarity", reference_with_semantic_similarity)

@@ -10,10 +10,10 @@ import pytest
 
 from llm_judge.cli import main
 from llm_judge.config import Settings
-from llm_judge.datasets import DatasetRunner, PairwiseRecord, ReferenceRecord
+from llm_judge.datasets import DatasetRunner, PairwiseRecord, PointwiseRecord, ReferenceRecord
 from llm_judge.exceptions import ProviderError
 from llm_judge.experiments import ExperimentError, ExperimentStore, record_dataset_run, run_report
-from llm_judge.experiments.report import _cell
+from llm_judge.experiments.report import _cell, _code
 from llm_judge.judge import Judge
 from llm_judge.providers import MockProvider
 
@@ -118,10 +118,88 @@ def test_report_accepts_prefixes_and_rejects_unknown_runs():
 
 @pytest.mark.parametrize(
     ("value", "expected"),
-    [(None, "-"), ("", "-"), (0.5, "0.500"), ("a|b\nc", "a\\|b c"), (3, "3")],
+    [
+        (None, "-"),
+        ("", "-"),
+        (0.5, "0.500"),
+        ("a|b\nc", "a\\|b c"),
+        (3, "3"),
+        ("row_1", "row_1"),  # an underscore inside a word marks nothing
+        ("llama-3.3-70b-versatile", "llama-3.3-70b-versatile"),
+        ("C:\\data\\runs.csv", "C:\\data\\runs.csv"),  # nor does a backslash before a letter
+        ("a\\|b", "a\\\\\\|b"),  # but one before a pipe would take the escape away
+        ("gpt_4 *new*", "gpt_4 \\*new\\*"),
+        ("_private_", "\\_private\\_"),
+        ("`code`", "\\`code\\`"),
+        ("![x](https://tracker.example/p.png)", "!\\[x\\](https://tracker.example/p.png)"),
+        ("<img src=x onerror=alert(1)>", "&lt;img src=x onerror=alert(1)>"),
+        ("a &lt; b & c", "a &amp;lt; b & c"),
+    ],
 )
 def test_table_cells_are_escaped(value, expected):
     assert _cell(value) == expected
+
+
+def test_text_from_a_dataset_or_a_server_stays_text():
+    """A row id, a model name and an error page are shown as they are, never read as Markdown."""
+
+    def reply(messages):
+        if "explode" in messages[1]["content"]:
+            raise ProviderError("HTTP 502: <html><h1>502 Bad Gateway</h1></html>")
+        return make_pointwise_payload(("Helpfulness", 7))
+
+    judge = Judge(FnProvider(reply), Settings(_env_file=None, groq_api_key="k", max_retries=0))
+    records = [
+        PointwiseRecord(id="row_1", task_description="t", output="fine", model="<img src=x>"),
+        PointwiseRecord(id="row_2", task_description="t", output="so", model="gpt_4 *new*"),
+        PointwiseRecord(
+            id="![x](https://tracker.example/p.png)",
+            task_description="t",
+            output="explode",
+            model="m",
+        ),
+        PointwiseRecord(id="r\\|3", task_description="t", output="explode again", model="m"),
+    ]
+    store = ExperimentStore(":memory:")
+    report = DatasetRunner(judge, ["Helpfulness"]).run(records)
+    run = record_dataset_run(
+        store,
+        report,
+        judge,
+        experiment="exp [1]",
+        name="odd\n\n## Injected section\n\n| a | b |",
+        notes="see <b>this</b>\n\n# A heading of the notes",
+    )
+    text = run_report(store, run.id)
+    lines = text.splitlines()
+
+    assert lines[0] == "# Evaluation report: odd ## Injected section | a | b |"
+    assert [line for line in lines if line.startswith("#")][1:] == [
+        "## Run",
+        "## How it was judged",
+        "## Results",
+        "### Per criterion (raw scale)",
+        "### Per model",
+        "## Failed rows",
+        "## Reproducibility",
+    ]
+    assert "| Experiment | exp \\[1\\] |" in text
+    assert "| &lt;img src=x> | 1 |" in text
+    assert "| gpt_4 \\*new\\* | 1 |" in text
+    assert "| !\\[x\\](https://tracker.example/p.png) | HTTP 502: &lt;html>&lt;h1>502" in text
+    assert "| r\\\\\\|3 | HTTP 502:" in text
+    # The notes are the operator's own words: quoted as written, and kept inside their quote.
+    assert "Notes:\n\n> see <b>this</b>\n>\n> # A heading of the notes\n" in text
+    # Nothing of the dataset or the server is left that a viewer would read as HTML or an image.
+    outside_notes = text.replace("> see <b>this</b>", "")
+    assert "<" not in outside_notes and "![" not in outside_notes
+
+
+def test_a_fingerprint_with_a_backtick_stays_inside_its_code_span():
+    assert _code("fp`1") == "``fp`1``"
+    assert _code("`fp`") == "`` `fp` ``"
+    assert _code("a\nb") == "`a b`"
+    assert _code("") == "-"
 
 
 def test_cli_writes_a_report(tmp_path, capsys):

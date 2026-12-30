@@ -42,6 +42,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the URL of another database, `user:password@host` without a scheme) is refused with a
   message that repeats none of it; the first of these used to create a database file with
   the password in its name.
+- A Markdown report took text from the dataset and from the judge's server for its own layout.
+  A row id, a model name, a run or experiment name or the error page of a server could put an
+  image that the reader's viewer fetches, a link, raw HTML or a heading and a table of its own
+  into the report. Such text is now escaped and shown as it is, and a backtick in a server's
+  fingerprint no longer ends its code span. Notes of several lines are quoted like the judge
+  instructions; both remain the operator's own Markdown.
 - An input made of blank lines kept the injection check busy for up to a minute at the default
   input limit, and every other request of the server or the dashboard waited meanwhile. The
   check now takes a few milliseconds for any input.

@@ -119,6 +119,9 @@ _JUDGING_SETTINGS = frozenset(
 
 _T = TypeVar("_T")
 _Result = TypeVar("_Result", JudgeResult, PointwiseResult)
+
+#: Warnings about a failure that the next call may not meet, so their results aren't cached.
+_NOT_REPEATED = frozenset({"semantic_similarity_unavailable"})
 _Observed = TypeVar("_Observed", JudgeResult, PointwiseResult, RagResult)
 _P = ParamSpec("_P")
 _R = TypeVar("_R")
@@ -594,7 +597,10 @@ class Judge:
             copied.metadata["usage"] = usage_entry(Usage())  # this time, nothing was called
             return copied
         result = self._observe(mode, compute)
-        if not result.metadata.get("fallback"):
+        # Not what another judge answered, and not a result that lacks a part because a
+        # server failed once: the next call may get all of it.
+        partial = any(warning.code in _NOT_REPEATED for warning in result.warnings)
+        if not result.metadata.get("fallback") and not partial:
             self.cache.put(key, result.model_copy(deep=True))
         return result
 

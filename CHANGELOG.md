@@ -102,6 +102,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `llm_judge.batch.read_records` took the id `0` of a JSONL row for a missing one and gave the
   row its row number, which another row could have: two results then carried the same id. A row
   without an id whose row number is the id of another row is refused now.
+- With a result cache (`JUDGE_CACHE_SIZE`), one failed call to the embeddings server was kept:
+  the result without its semantic similarity was served for the same answer until the cache
+  dropped it, also when the server worked again. Such a result is no longer cached.
+- An embeddings server that returns a vector with a value that is no number gave a semantic
+  similarity of 1.0, the highest there is, without a warning. It is now reported as
+  `semantic_similarity_unavailable`, and `cosine_similarity` raises for such a vector.
 - The REST API answered 400 with the server's file path when its store could not be opened, as
   if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
   server's log.

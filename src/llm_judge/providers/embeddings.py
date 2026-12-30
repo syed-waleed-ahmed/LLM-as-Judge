@@ -49,6 +49,9 @@ def cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
         raise ValueError(f"Embedding sizes differ ({len(a)} vs {len(b)}).")
     dot = sum(x * y for x, y in zip(a, b, strict=True))
     norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
+    if not math.isfinite(dot) or not math.isfinite(norm):
+        # Else a NaN would pass every comparison that keeps the result between -1 and 1.
+        raise ValueError("An embedding holds a value that is not a number.")
     return dot / norm if norm else 0.0
 
 

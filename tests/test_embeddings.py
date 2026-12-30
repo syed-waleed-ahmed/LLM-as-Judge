@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 
 import httpx
 import pytest
@@ -41,11 +42,11 @@ class _FakeEmbedder:
         return [self.vectors.get(t.split()[0], [0.5, 0.5]) for t in texts]
 
 
-def _grader(embedder) -> Judge:
+def _grader(embedder, **settings) -> Judge:
     provider = FnProvider(
         lambda m: make_pointwise_payload(("Correctness", 8), ("Completeness", 7), missing=[])
     )
-    return Judge(provider, _settings(), embedder=embedder)
+    return Judge(provider, _settings(**settings), embedder=embedder)
 
 
 # --- math and protocol ---------------------------------------------------------------
@@ -101,6 +102,48 @@ def test_embedding_failure_is_a_warning_not_an_error():
     assert graded.reference_metrics.semantic_similarity is None
     [warning] = [w for w in graded.warnings if w.code == "semantic_similarity_unavailable"]
     assert "embedding server down" in warning.message
+
+
+def test_a_vector_that_is_no_number_is_no_similarity():
+    """A NaN in a vector came out as a similarity of 1.0: a wrong answer looked identical
+    to its reference."""
+    with pytest.raises(ValueError, match="not a number"):
+        cosine_similarity([math.nan, 1.0], [0.5, 1.0])
+    with pytest.raises(ValueError, match="not a number"):
+        cosine_similarity([math.inf, 1.0], [0.5, 1.0])
+
+    class Broken:
+        model = "broken"
+
+        def embed(self, texts):
+            return [[math.nan, math.nan], [0.1, 0.2]]
+
+    result = _grader(Broken()).evaluate_reference("t", "Berlin.", "Paris is in France.")
+    assert result.reference_metrics.semantic_similarity is None
+    assert [w.code for w in result.warnings] == ["semantic_similarity_unavailable"]
+
+
+def test_a_result_without_its_similarity_is_not_kept_in_the_cache():
+    """One failed call of the embedding server was served from the cache for good."""
+
+    class FailsOnce:
+        model = "fails-once"
+        calls = 0
+
+        def embed(self, texts):
+            self.calls += 1
+            if self.calls == 1:
+                raise ProviderError("the embedding server is restarting", retryable=True)
+            return [[1.0, 0.0], [1.0, 0.0]]
+
+    judge = _grader(FailsOnce(), cache_size=8)
+    first = judge.evaluate_reference("t", "o", "ref")
+    assert first.reference_metrics.semantic_similarity is None
+    again = judge.evaluate_reference("t", "o", "ref")
+    assert again.reference_metrics.semantic_similarity == 1.0
+    assert not again.metadata.get("cache_hit")
+    assert judge.evaluate_reference("t", "o", "ref").metadata["cache_hit"]  # whole ones are kept
+    assert judge.provider.calls == 2
 
 
 def test_dataset_runs_report_mean_semantic_similarity():

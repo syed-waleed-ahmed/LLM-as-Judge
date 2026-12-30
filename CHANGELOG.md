@@ -177,6 +177,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `validate --pass-threshold` with `--limit` or `--sample` could choose rows of which none has a
   human label. It judged them and then asked for a `human_score` column that the file already
   has. It stops before the first call now and says that the chosen rows have no label.
+- A checkpoint with a line of another shape (a number, a list, an object without `id`,
+  `fingerprint` or `ok`) ended `--resume` in a traceback, a judged row without its result
+  counted as judged, and a result that no longer fits the result model ended in a validation
+  error. The first two are reported as a corrupt line with its number, like a line that is
+  not JSON, and the last one names the checkpoint and the row.
 - The REST API answered 400 with the server's file path when its store could not be opened, as
   if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
   server's log.

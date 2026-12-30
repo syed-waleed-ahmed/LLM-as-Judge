@@ -36,6 +36,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
 
+from pydantic import ValidationError
+
 from ..calls import in_context
 from ..criteria import DEFAULT_REFERENCE_CRITERIA
 from ..csv_safety import write_csv
@@ -223,6 +225,8 @@ def parse_checkpoint(data: bytes, kind: DatasetKind, path: Path) -> dict[str, Ch
                 logger.warning("Ignoring incomplete last line of checkpoint %s", path)
                 continue
             raise DatasetError(f"Checkpoint {path} is corrupt at line {number}.") from None
+        if not _is_a_row(row):  # JSON, but nothing a run wrote: perhaps another file
+            raise DatasetError(f"Checkpoint {path} is corrupt at line {number}.")
         if row.get("kind") != kind:
             raise DatasetError(f"Checkpoint {path} is for a {row.get('kind')} dataset, not {kind}.")
         entries[str(row["id"])] = CheckpointEntry(
@@ -233,6 +237,14 @@ def parse_checkpoint(data: bytes, kind: DatasetKind, path: Path) -> dict[str, Ch
             config=row.get("config"),
         )
     return entries
+
+
+def _is_a_row(row: object) -> bool:
+    """True for a line with what every run writes: a judged row has its result, as an object."""
+    if not isinstance(row, dict) or not {"id", "fingerprint", "ok"} <= row.keys():
+        return False
+    result = row.get("result")
+    return isinstance(result, dict) or (result is None and not row["ok"])
 
 
 class DatasetRunner:
@@ -389,7 +401,13 @@ class DatasetRunner:
                 )
             if not entry.ok and self.retry_failed:
                 continue
-            result = entry.evaluation(kind)
+            try:
+                result = entry.evaluation(kind)
+            except ValidationError as exc:
+                raise DatasetError(
+                    f"Checkpoint {self.checkpoint} holds a result for record '{record.id}' that "
+                    "this version can't read. Delete the checkpoint to start over."
+                ) from exc
             outcomes[record.id] = RowOutcome(
                 record.id, kind, entry.ok, record, result=result, error=entry.error, resumed=True
             )

@@ -589,6 +589,45 @@ def test_checkpoint_robustness(tmp_path, hermetic_settings, single_criterion_pay
         read_checkpoint(checkpoint, "pointwise")
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "123",
+        "[]",
+        '{"kind": "pairwise"}',
+        '{"kind": "pairwise", "id": "r0", "fingerprint": "f", "ok": true, "result": null}',
+        '{"kind": "pairwise", "id": "r0", "fingerprint": "f", "ok": true, "result": [1]}',
+    ],
+    ids=["a number", "a list", "no id", "judged without a result", "a result that is a list"],
+)
+def test_a_checkpoint_line_of_another_shape_is_corrupt(
+    line, tmp_path, hermetic_settings, single_criterion_payload
+):
+    """Each ended in an AttributeError or a KeyError, or counted as a judged row."""
+    checkpoint = tmp_path / "c.jsonl"
+    judge = Judge(provider=FakeProvider(single_criterion_payload), settings=hermetic_settings)
+    DatasetRunner(judge, checkpoint=checkpoint).run(pairwise_records(2))
+    good = checkpoint.read_text(encoding="utf-8")
+
+    checkpoint.write_text(good + line + "\n", encoding="utf-8")
+    with pytest.raises(DatasetError, match="corrupt at line 3"):
+        DatasetRunner(judge, checkpoint=checkpoint, resume=True).run(pairwise_records(3))
+
+
+def test_a_stored_result_that_cannot_be_read_is_refused_with_its_row(
+    tmp_path, hermetic_settings, single_criterion_payload
+):
+    checkpoint = tmp_path / "c.jsonl"
+    judge = Judge(provider=FakeProvider(single_criterion_payload), settings=hermetic_settings)
+    DatasetRunner(judge, checkpoint=checkpoint).run(pairwise_records(2))
+    rows = [json.loads(x) for x in checkpoint.read_text(encoding="utf-8").splitlines()]
+    rows[1]["result"]["overall_score_a"] = 7  # the scale ends at 1
+
+    checkpoint.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    with pytest.raises(DatasetError, match="a result for record 'r1' that this version"):
+        DatasetRunner(judge, checkpoint=checkpoint, resume=True).run(pairwise_records(3))
+
+
 def test_stop_event_interrupts_and_resume_finishes(
     tmp_path, hermetic_settings, single_criterion_payload
 ):

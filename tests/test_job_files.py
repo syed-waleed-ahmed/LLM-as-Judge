@@ -17,10 +17,11 @@ with warnings.catch_warnings():
 
 from llm_judge.api import create_app
 from llm_judge.config import Settings
+from llm_judge.datasets import PairwiseRecord
 from llm_judge.exceptions import ConfigurationError
 from llm_judge.experiments import ExperimentStore
 from llm_judge.job_files import KEEP_DAYS, JobFolder
-from llm_judge.jobs import Job
+from llm_judge.jobs import Job, JobManager
 from llm_judge.judge import Judge
 
 from .conftest import FnProvider, make_entry, make_payload, slots
@@ -262,6 +263,24 @@ def test_a_job_whose_judged_rows_cannot_be_read_still_ends(folder, store):
         assert second.get(job_id, "/rows")["total"] == 0
         assert second.ended(second.submit("another"))["status"] == "completed"
     assert json.loads((folder / f"{job_id}.json").read_text("utf-8"))["payload"] is None
+
+
+def test_a_job_that_fails_before_a_row_was_judged_has_none(folder):
+    def broken(records, stop, progress):
+        raise RuntimeError("no judge today")
+
+    queue = JobManager(folder=JobFolder(folder))
+    record = PairwiseRecord(id="1", task_description="t", output_a="a", output_b="b")
+    job, _ = queue.submit([record], "pairwise", broken, payload={})
+    assert job.wait(20)
+    assert (job.status, job.error, job.done, list(job.rows())) == (
+        "failed",
+        "no judge today",
+        0,
+        [],
+    )
+    queue.shutdown()
+    assert json.loads((folder / f"{job.id}.json").read_text("utf-8"))["info"]["status"] == "failed"
 
 
 def test_a_server_that_cannot_judge_leaves_the_job_for_the_next_start(folder, store):

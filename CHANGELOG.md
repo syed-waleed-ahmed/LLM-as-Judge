@@ -77,6 +77,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `llm-judge health` ended in a traceback, and `/api/v1/system/status` answered 500, when a
   server listed its models as `null` or the health check of a plugin raised. A check that fails
   is now a failed check.
+- A job that a restarted server could not continue, say because its provider key was missing,
+  was shown as failed, and deleting it changed nothing: the next server judged its rows and
+  recorded the run. Deleting it now cancels it for good. Its error says that it is tried again
+  at the next start, and the rows it had judged can be read meanwhile.
 - The REST API answered 400 with the server's file path when its store could not be opened, as
   if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
   server's log.

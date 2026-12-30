@@ -245,6 +245,28 @@ def test_a_server_that_cannot_judge_leaves_the_job_for_the_next_start(folder, st
         assert second.ended(job_id)["status"] == "completed"
 
 
+def test_a_job_deleted_while_it_waits_for_the_next_start_does_not_come_back(folder, store):
+    """It was shown as failed, the client deleted it, and the next server judged its rows
+    and recorded the run all the same."""
+    with Server(folder, store, hold_after=1) as first:
+        job_id = first.submit()
+        assert first.holding.wait(20)
+        first.stop_now()
+    broken = Settings(_env_file=None, provider="groq", api_jobs_dir=str(folder))
+    with TestClient(create_app(broken, store=store)) as client:
+        job = client.get(f"/api/v1/jobs/{job_id}").json()
+        assert job["status"] == "failed" and "tried again" in job["error"]
+        assert client.delete(f"/api/v1/jobs/{job_id}").json()["status"] == "cancelled"
+        assert client.get(f"/api/v1/jobs/{job_id}").json()["error"] is None
+        assert client.get(f"/api/v1/jobs/{job_id}/rows").json()["total"] == 2
+        assert _texts_in(folder) == []
+    with Server(folder, store) as second:
+        job = second.ended(job_id)
+        # The row in progress was finished when the first server stopped.
+        assert (job["status"], second.get(job_id, "/rows")["total"]) == ("cancelled", 2)
+    assert second.judged == [] and store.count_runs() == 0
+
+
 def test_two_servers_cannot_share_a_folder(folder, store):
     with Server(folder, store):
         with pytest.raises(ConfigurationError, match="JUDGE_API_JOBS_DIR"):

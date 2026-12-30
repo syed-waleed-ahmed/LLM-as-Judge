@@ -180,7 +180,9 @@ With `JUDGE_API_JOBS_DIR`, jobs survive a restart of the server, also one that
 was killed: jobs that ended are still listed with their results, and the others
 go on with the rows that are left. If the server comes back with another judge
 or other settings, a job that has judged rows fails instead, because its rows
-wouldn't compare. An experiment gets a run once, except when the server dies
+wouldn't compare. If it comes back unable to judge at all, say without its
+provider key, a job is shown as failed and is tried again at the next start;
+`DELETE /api/v1/jobs/{id}` cancels it for good. An experiment gets a run once, except when the server dies
 between recording it and noting that the job ended.
 
 The pairwise, pointwise, reference, rank, batch, job and benchmark-job bodies

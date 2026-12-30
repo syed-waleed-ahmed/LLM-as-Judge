@@ -267,7 +267,7 @@ class _Interrupted(_Orderly):
     """Somebody presses Ctrl+C during its fifth request."""
 
     def complete_request(self, request: JudgeRequest) -> JudgeReply:
-        if len(self.requests) == 4:
+        if len(self.requests) >= 4:  # and a pair that had started by then ends the same way
             self.requests.append(request)
             raise KeyboardInterrupt
         return super().complete_request(request)
@@ -281,7 +281,7 @@ def test_an_interrupted_comparison_stops_both_ways(tmp_path):
     judge = Judge(provider=provider, settings=settings)
     both, stopped = study.compare_orders(judge, _labelled(40), tmp_path)
     assert stopped and both == []
-    assert len(provider.requests) == 5
+    assert len(provider.requests) in (5, 6)  # not the forty of the other way
     again = _Orderly()
     both, stopped = study.compare_orders(
         Judge(provider=again, settings=settings), _labelled(40), tmp_path

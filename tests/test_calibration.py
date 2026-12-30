@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import random
+from statistics import fmean
 
 import pytest
 
@@ -25,7 +26,7 @@ from llm_judge.datasets import (
     record_fingerprint,
     write_outcomes,
 )
-from llm_judge.estimates import rank_correlation, rate, spearman
+from llm_judge.estimates import bootstrap, rank_correlation, rate, spearman
 from llm_judge.exceptions import ValidationError
 from llm_judge.experiments import ExperimentStore, record_dataset_run
 from llm_judge.judge import Judge
@@ -184,6 +185,24 @@ def test_equal_mean_human_scores_are_ties_however_they_were_added_up():
     assert spearman([1, 2, 3, 4, 5], [0.5, 0.5001, 0.2, 0.1, 0.0]) != spearman(
         [1, 2, 3, 4, 5], [0.5, 0.5, 0.2, 0.1, 0.0]
     )
+
+
+def test_an_interval_stays_on_the_scale_with_a_handful_of_rows():
+    """Two rows give a t interval of several units, on a scale that ends at 1."""
+    report = measure_score_agreement(_outcomes((0.9, "0.1|0.9"), (0.2, "0.8|0.1")))
+    ceiling = report.human_ceiling
+    for found in (report.mean_error, ceiling.human, ceiling.judge):
+        assert 0 <= found.ci_low <= found.value <= found.ci_high <= 1
+    for found in (report.bias, ceiling.gap):
+        assert -1 <= found.ci_low <= found.value <= found.ci_high <= 1
+    assert report.bias.ci_low == -1 and report.bias.ci_high == 1  # nothing is known yet
+
+
+def test_a_bootstrap_estimate_lies_inside_its_own_interval():
+    values = [0.0, 0.0, 1.0, 0.0, 0.0]
+    for seed in range(20):  # one resample is no interval, and must not pass for one beside it
+        found = bootstrap(len(values), lambda index: fmean(values[i] for i in index), 1, seed)
+        assert found.ci_low <= found.value <= found.ci_high
 
 
 def test_no_rank_correlation_without_variation():

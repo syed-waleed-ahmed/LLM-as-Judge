@@ -138,6 +138,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   human score as tied when the means came from different votes: 0.1, 0.2 and 0.3 average 0.2
   less the last bit of a float. With several human scores per row the figure was off, mostly
   in the third decimal and by more in a small sample. Equal means are ties now.
+- With a handful of rows, `validate` on a graded dataset gave intervals that leave the scale:
+  a mean distance of "0.250 | 0.000 to 3.426" between scores from 0 to 1, or a judge that is
+  between 4.8 below and 5.4 above people. The intervals of the mean distance, of judge minus
+  people and of the distance between people now end where the scale ends.
+- `measure_human_agreement` and `measure_score_agreement` could give a kappa outside its own
+  interval when they were called with a handful of `resamples`. The interval now holds it.
 - The REST API answered 400 with the server's file path when its store could not be opened, as
   if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
   server's log.

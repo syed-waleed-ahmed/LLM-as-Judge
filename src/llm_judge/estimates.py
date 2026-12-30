@@ -68,7 +68,9 @@ def bootstrap(
     draws = (statistic(rng.choices(range(n), k=n)) for _ in range(resamples))
     ordered = sorted(d for d in draws if d is not None) or [value]
     tail = int(0.025 * len(ordered))
-    return estimate(value, ordered[tail], ordered[len(ordered) - 1 - tail])
+    # A handful of resamples may all miss the figure they are drawn around.
+    low, high = ordered[tail], ordered[len(ordered) - 1 - tail]
+    return estimate(value, min(low, value), max(high, value))
 
 
 def _t_975(freedom: int) -> float:
@@ -108,12 +110,19 @@ def confidence_interval(
     return mean - half, mean + half, "normal"
 
 
-def mean(values: list[float], *, seed: int = 0) -> Estimate:
-    """The mean of independent values. A single value says nothing about its spread."""
+def mean(
+    values: list[float], *, seed: int = 0, least: float = -math.inf, most: float = math.inf
+) -> Estimate:
+    """The mean of independent values. A single value says nothing about its spread.
+
+    ``least`` and ``most`` are what the values can be at the two ends. The interval of a
+    handful of values is several times as wide as their spread, and would say that a mean
+    of scores from 0 to 1 may be 3.
+    """
     if len(values) < 2:
         return estimate(values[0], values[0], values[0])
     low, high, _method = confidence_interval(values, seed=seed)
-    return estimate(fmean(values), low, high)
+    return estimate(fmean(values), max(least, low), min(most, high))
 
 
 def _same(a: float, b: float) -> bool:

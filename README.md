@@ -504,6 +504,7 @@ Results also carry **warnings** (they never change scores):
 | `ungrounded_claims` | RAG: the retrieved passages don't support some of the answer's claims. |
 | `claim_without_evidence` | RAG: the judge called a claim supported without naming a passage. |
 | `no_claims` | RAG: the judge found no factual claims in the answer to check. |
+| `no_reference_statements` | RAG: the judge listed no statement of the reference, so context recall is missing. |
 | `unsupported_claims` | Reference grading: the output claims things that the reference contradicts or doesn't support. |
 | `semantic_similarity_unavailable` | Reference grading: the embedding backend failed, so that metric is missing. |
 | `comparison_failed` | Ranking: a match failed and was left out. |

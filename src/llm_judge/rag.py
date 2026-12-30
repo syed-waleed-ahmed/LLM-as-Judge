@@ -312,6 +312,16 @@ def _result(
         )
     # Without a reference this list has no meaning; never surface stray values.
     statements = raw.reference_statements if with_reference else []
+    if with_reference and not statements:
+        warnings.append(
+            EvaluationWarning(
+                code="no_reference_statements",
+                message=(
+                    "The judge listed no statement of the reference, so context recall could "
+                    "not be measured."
+                ),
+            )
+        )
     return RagResult(
         faithfulness=_share([c.supported for c in raw.claims]),
         answer_relevance=round((relevance - 1) / 9, 4),

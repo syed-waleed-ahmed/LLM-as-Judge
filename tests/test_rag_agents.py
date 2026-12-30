@@ -90,11 +90,23 @@ def test_rag_accepts_null_for_optional_parts_without_a_repair_call():
     assert provider.calls == 1
 
 
+@pytest.mark.parametrize("statements", [None, []])
+def test_a_missing_context_recall_is_explained(statements):
+    """With a reference given, the measure was missing without a word."""
+    provider = FakeProvider(_rag_payload(reference_statements=statements))
+    result = _judge(provider).evaluate_rag("q?", CONTEXTS, "answer", reference="Paris.")
+    assert result.context_recall is None
+    [warning] = [w for w in result.warnings if w.code == "no_reference_statements"]
+    assert "context recall" in warning.message
+    assert provider.calls == 1  # a warning, not another request
+
+
 def test_rag_without_reference_has_no_recall_and_no_reference_task():
     provider = FakeProvider(_rag_payload())
     result = _judge(provider).evaluate_rag("q?", CONTEXTS, "answer")
     assert result.context_recall is None and result.reference_statements == []
     assert "reference_statements" not in provider.messages[0][0]["content"]
+    assert "no_reference_statements" not in {w.code for w in result.warnings}
 
 
 @pytest.mark.parametrize(

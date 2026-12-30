@@ -221,6 +221,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Both are read the same way now, and a model given twice for one candidate is refused.
 - Panel: a member that raises the same error object on every call had its name put in front
   of the message again each time ("lab:flaky: lab:flaky: down"). It is named once.
+- RAG evaluation with a reference: when the judge left the statements of the reference out
+  of its reply, context recall was missing from the result without a word. The result now
+  carries the warning `no_reference_statements`.
 - The REST API answered 400 with the server's file path when its store could not be opened, as
   if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
   server's log.

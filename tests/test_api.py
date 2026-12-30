@@ -23,7 +23,7 @@ from llm_judge.api.security import RateLimiter, request_id_from
 from llm_judge.cache import ResultCache
 from llm_judge.cli import main
 from llm_judge.config import Settings
-from llm_judge.datasets import PairwiseRecord, RunReport
+from llm_judge.datasets import PairwiseRecord, RunReport, load_dataset
 from llm_judge.exceptions import ProviderError
 from llm_judge.experiments import ExperimentStore, StoreUnavailableError
 from llm_judge.judge import Judge
@@ -569,6 +569,19 @@ def test_dataset_validation(client):
     assert client.post("/api/v1/datasets/validate", json={}).status_code == 422
     no_format = client.post("/api/v1/datasets/validate", json={"content": "x"})
     assert "'format' is required" in no_format.json()["error"]["message"]
+
+
+def test_dataset_content_is_read_as_it_was_sent(client, tmp_path):
+    """A line break inside a cell stays what it is, as in the same file on disk."""
+    content = 'task_description,output\r\nt,"line1\r\nline2"\r\n'
+    sent = client.post(
+        "/api/v1/datasets/validate", json={"content": content, "format": "csv"}
+    ).json()
+    path = tmp_path / "same.csv"
+    path.write_bytes(content.encode())
+    on_disk = load_dataset(path, settings=Settings(_env_file=None))[1]
+    assert sent["preview"][0]["output"] == "line1\r\nline2"
+    assert sent["fingerprint"] == on_disk.fingerprint
 
 
 @pytest.mark.parametrize("fmt", ["../../evil", "csv/../../x", "csv\\..\\..\\x", "CSV", "txt"])

@@ -12,6 +12,15 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   servers stop at 256 tokens, which is too short for most verdicts. The error for a reply that was
   cut off now names the setting.
 
+### Changed
+
+- A column is recognised in any case: `ID`, `Reference`, `Output_A` and `Human_Score` are the
+  fields `id`, `reference`, `output_a` and `human_score`. Until now only the aliases, such as
+  `Question`, were read that way, and a capitalised field name was an ignored column: a file
+  with `Question`, `Response` and `Reference` was judged without its reference. Such a file now
+  gets the kind its columns say, and its own ids in place of row numbers, so the rows of an
+  earlier run of it are judged again and don't pair up with the new ones in a comparison.
+
 ### Security
 
 - The REST API asked for no key and counted no request when it was served below a path prefix:

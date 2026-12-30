@@ -157,6 +157,11 @@ class BatchEvaluator:
 
         ``progress`` (if given) is called as ``progress(done, total)`` after each
         record completes, for use with a progress bar.
+
+        Ctrl+C, or an error raised by ``progress``, ends the run after the records
+        that are being judged: those that still wait are not judged, and the error
+        goes on to the caller. :class:`~llm_judge.datasets.DatasetRunner` keeps what
+        was judged until then, in a checkpoint that a later run goes on from.
         """
         total = len(records)
         results: list[BatchRowResult | None] = [None] * total
@@ -167,12 +172,18 @@ class BatchEvaluator:
                 pool.submit(in_context(self._evaluate_one), record, criteria): idx
                 for idx, record in enumerate(records)
             }
-            for future in as_completed(future_to_index):
-                idx = future_to_index[future]
-                results[idx] = future.result()
-                done += 1
-                if progress:
-                    progress(done, total)
+            try:
+                for future in as_completed(future_to_index):
+                    idx = future_to_index[future]
+                    results[idx] = future.result()
+                    done += 1
+                    if progress:
+                        progress(done, total)
+            except BaseException:
+                # Else the pool judges every record that waits before it lets the error out.
+                for future in future_to_index:
+                    future.cancel()
+                raise
 
         return [r for r in results if r is not None]
 

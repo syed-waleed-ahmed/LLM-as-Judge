@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -12,7 +13,7 @@ from llm_judge.batch import (
 )
 from llm_judge.judge import Judge
 
-from .conftest import FakeProvider
+from .conftest import FakeProvider, FnProvider
 
 
 def _judge(settings, payload):
@@ -108,6 +109,30 @@ def test_batch_evaluator_runs_all_records(hermetic_settings, single_criterion_pa
     assert all(r.ok for r in results)
     assert [r.id for r in results] == ["0", "1", "2", "3", "4"]  # input order preserved
     assert seen[-1] == (5, 5)
+
+
+def test_an_interrupted_batch_judges_no_row_that_still_waits(
+    hermetic_settings, single_criterion_payload
+):
+    """Ctrl+C reaches the caller after the rows in progress, not after every row."""
+
+    def slow(messages):
+        time.sleep(0.02)
+        return single_criterion_payload
+
+    def interrupt(done, total):
+        if done == 2:
+            raise KeyboardInterrupt
+
+    provider = FnProvider(slow)
+    evaluator = BatchEvaluator(Judge(provider=provider, settings=hermetic_settings), max_workers=2)
+    records = [
+        BatchRecord(id=str(i), task_description="t", output_a=f"a{i}", output_b="b")
+        for i in range(60)
+    ]
+    with pytest.raises(KeyboardInterrupt):
+        evaluator.run(records, ["Helpfulness"], progress=interrupt)
+    assert provider.calls < 12
 
 
 def test_batch_isolates_per_row_failures(hermetic_settings):

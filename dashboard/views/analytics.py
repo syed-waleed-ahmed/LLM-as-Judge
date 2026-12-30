@@ -33,7 +33,7 @@ from dashboard.runs import (
 from dashboard.session import app_settings, experiment_store
 from dashboard.tables import KEYBOARD_HINT, chosen_rows, selectable_table
 from dashboard.text import plain
-from llm_judge.experiments import RunInfo, run_tie_margin
+from llm_judge.experiments import RunInfo, failure_cause, run_tie_margin
 from llm_judge.models import Usage
 
 #: Runs the page can choose from, and those it draws.
@@ -518,14 +518,18 @@ def effort() -> None:
     )
     causes: Counter[str] = Counter()
     affected: Counter[str] = Counter()
+    examples: dict[str, str] = {}  # each run names a cause by a message of its own
     for h in health:
-        causes.update(h.failures)
-        affected.update(h.failures.keys())
+        for message, count in h.failures.items():
+            cause = failure_cause(message)
+            causes[cause] += count
+            affected[cause] += 1
+            examples.setdefault(cause, message)
     if causes:
         st.markdown("#### Why rows failed")
         st.dataframe(
             [
-                {"reason": cause, "rows": count, "runs": affected[cause]}
+                {"reason": examples[cause], "rows": count, "runs": affected[cause]}
                 for cause, count in causes.most_common()
             ],
             hide_index=True,

@@ -557,6 +557,31 @@ def test_the_run_numbers_of_the_time_chart_are_those_of_its_table(app, tmp_path)
     assert math.isnan(listed["cached"])  # no number: it is not on the chart
 
 
+def test_the_same_failure_is_one_reason_across_runs(app, tmp_path):
+    """Two runs that met the same limit, with other waiting times, made two reasons."""
+    waits = iter(["1.5", "2.5", "3.5", "4.5"])
+
+    def limited(_messages):
+        message = f"Rate limit reached for model fn-model: try again in {next(waits)}s"
+        raise ProviderError(message, retryable=False)
+
+    judge = Judge(FnProvider(limited), Settings(_env_file=None, provider="mock", max_retries=0))
+    with ExperimentStore(tmp_path / "experiments.db") as store:
+        for name in ("monday", "tuesday"):
+            records = [
+                PairwiseRecord(id=f"{name}{i}", task_description="t", output_a="a", output_b="b")
+                for i in range(2)
+            ]
+            report = DatasetRunner(judge, max_workers=1).run(records)
+            record_dataset_run(store, report, judge, name=name)
+    _open(app, "analytics")
+    app.session_state["an:tab"] = "Time and tokens"
+    app.run()
+    assert not app.exception
+    table = next(d.value for d in app.dataframe if "reason" in d.value.columns)
+    assert [(row.rows, row.runs) for row in table.itertuples()] == [(4, 2)]
+
+
 def test_analytics_draws_the_criterion_means_of_both_outputs(app):
     _open(app, "benchmarks")
     app.selectbox(key="bm:name").select("summarization").run()

@@ -208,6 +208,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   because their own choice of two criteria was more than the picker takes. So did any page
   that got more criteria from a judge profile than the server's limit. The picker now keeps
   the first criteria up to the limit and says so when it leaves some out.
+- Review page: a row of the random sample that somebody answered again after seeing the
+  judge's answer was named in two notes under the agreement, as left out of the sample and
+  as a reviewed row outside it. Only rows that are not in the sample count as outside it
+  now (`ReviewedRows.outside`).
+- Analytics, Time and tokens: "Why rows failed" added up the failures of each run by cause,
+  but not over the runs, so the same rate limit with another waiting time was one line per
+  run. The causes are added up over all runs shown.
 - The REST API answered 400 with the server's file path when its store could not be opened, as
   if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
   server's log.

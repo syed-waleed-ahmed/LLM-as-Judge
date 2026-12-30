@@ -49,10 +49,14 @@ class Settings(BaseSettings):
     at construction time but required before making a real API call.
     """
 
+    # ``populate_by_name`` lets code build settings by field name. It also makes the field
+    # names environment variables, and the prefix keeps those apart from the variables of
+    # other tools: without it an ``OPENAI_API_KEY`` in the shell became the judge's key. The
+    # aliases are the documented names and take no prefix.
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
-        env_prefix="",
+        env_prefix="JUDGE_",
         extra="ignore",
         populate_by_name=True,
     )

@@ -56,6 +56,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   remaining row instead of interrupting the run for `--resume`. The error of the last provider
   alone decided. A chain is now tried again if any of its providers can be, after the shortest
   wait one of them asked for.
+- An explanation that quotes `<think>` or `</think>`, as when an output leaks such a tag, cut the
+  judge's reply at that place unless the reply was one bare JSON object. The reply was refused
+  and asked for again, or the draft that came before a correction was taken for the verdict.
+  A tag inside the answer is now read as the text it is.
 - A reply with half an emoji in it, which a model writes when it stops inside one or escapes one
   half, was accepted, and then the run could not be recorded: every judged row was lost on that
   one character, and an empty experiment stayed behind. The half is now replaced by U+FFFD when

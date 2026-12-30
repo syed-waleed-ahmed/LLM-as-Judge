@@ -135,6 +135,29 @@ def test_a_later_object_without_scores_does_not_replace_the_answer():
     assert parse_judge_result(raw).criteria[0].output_b_score == 8
 
 
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        "<think>B is better.</think>\n{final}",
+        "Here is my judgment:\n{final}",
+        "```json\n{final}\n```\nLet me know if you need more.",
+        "{draft}\n\nCorrection:\n{final}",
+        "<think>I first thought {draft}</think>{final} I hope this helps.",
+        "I first thought {draft} but no.</think>\n{final}",
+    ],
+)
+@pytest.mark.parametrize("tag", ["<think>", "</think>", "<THINKING>", "</thinking>"])
+def test_a_tag_that_an_explanation_quotes_marks_nothing(wrap, tag):
+    """The reply was cut at such a tag unless it was one bare JSON object. It was then
+    refused, or the draft before it was taken for the answer."""
+    final = json.loads(_reply(2, 8))
+    final["criteria"][0]["output_a_explanation"] = f"Output A leaks its {tag} tag."
+    raw = wrap.replace("{draft}", _reply(9, 1)).replace("{final}", json.dumps(final))
+    result = parse_judge_result(raw)
+    assert (result.criteria[0].output_a_score, result.criteria[0].output_b_score) == (2, 8)
+    assert tag in result.criteria[0].output_a_explanation
+
+
 def test_an_explanation_may_mention_the_tag():
     payload = json.loads(_reply(2, 8))
     payload["overall_comment"] = "Output A leaks its </think> tag."

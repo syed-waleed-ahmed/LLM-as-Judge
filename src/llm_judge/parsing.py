@@ -13,7 +13,8 @@ from .models import JudgeResult
 
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 
-_THINK_RE = re.compile(r"<(/?)think(?:ing)?>", re.IGNORECASE)
+# A reasoning tag, or the start of what may be a JSON object.
+_MARK_RE = re.compile(r"<(/?)think(?:ing)?>|\{", re.IGNORECASE)
 
 # Half of a surrogate pair, as a character or as the escape that ``json.loads`` turns into one.
 _HALF_PAIR = re.compile("[\ud800-\udfff]")
@@ -32,50 +33,41 @@ def _strip_code_fences(text: str) -> str:
     return stripped
 
 
-def _without_reasoning(text: str) -> str:
-    """Drop ``<think>`` blocks: what a model considered on the way is not its answer.
+def _answers(text: str) -> list[dict[str, Any]]:
+    """Every complete JSON object in ``text`` outside a ``<think>`` block, in order.
 
-    A closing tag without an opening one ends a block too, because some chat
-    templates leave the opening tag out. A block that never ends drops the rest.
-    """
-    kept: list[str] = []
-    position = 0
-    thinking = False
-    for tag in _THINK_RE.finditer(text):
-        if tag.group(1):
-            if not thinking:
-                kept.clear()
-            thinking, position = False, tag.end()
-        elif not thinking:
-            kept.append(text[position : tag.start()])
-            thinking = True
-    if not thinking:
-        kept.append(text[position:])
-    return "".join(kept)
+    What a model considered on the way is not its answer, so the objects inside a block are
+    left out. A closing tag without an opening one ends a block too, because some chat
+    templates leave the opening tag out, and a block that never ends drops the rest. A tag
+    inside an object marks nothing: it is part of a string there, such as an explanation that
+    quotes what an output says.
 
-
-def _json_objects(text: str) -> list[dict[str, Any]]:
-    """Every complete JSON object embedded in ``text``, in order, without nested ones.
-
-    Each ``{`` is tried as a start position and decoded with
-    :meth:`json.JSONDecoder.raw_decode`. That respects string literals and
-    nesting, so braces inside strings or stray braces in surrounding prose
-    can't produce a wrong slice.
+    Each ``{`` outside a block is tried as a start position and decoded with
+    :meth:`json.JSONDecoder.raw_decode`. That respects string literals and nesting, so braces
+    inside strings or stray braces in surrounding prose can't produce a wrong slice. An object
+    inside another one is part of that one.
     """
     decoder = json.JSONDecoder()
     found: list[dict[str, Any]] = []
-    start = text.find("{")
+    thinking = False
     attempts = 0
-    while start != -1 and attempts < _MAX_DECODE_ATTEMPTS:
-        attempts += 1
-        end = start + 1
-        try:
-            obj, end = decoder.raw_decode(text, start)
-        except (ValueError, RecursionError):
-            pass
-        else:
+    position = 0
+    while attempts < _MAX_DECODE_ATTEMPTS:
+        mark = _MARK_RE.search(text, position)
+        if mark is None:
+            break
+        position = mark.end()
+        if mark.group() != "{":
+            if mark.group(1) and not thinking:
+                found.clear()  # all that came before it was reasoning
+            thinking = not mark.group(1)
+        elif not thinking:
+            attempts += 1
+            try:
+                obj, position = decoder.raw_decode(text, mark.start())
+            except (ValueError, RecursionError):
+                continue
             found.append(obj)
-        start = text.find("{", end)
     return found
 
 
@@ -140,7 +132,7 @@ def extract_json_object(raw: str, *, expect: str | None = None) -> dict[str, Any
     try:
         data: Any = json.loads(candidate)
     except (ValueError, RecursionError):  # not only JSONDecodeError: a number can be too long
-        found = _json_objects(_without_reasoning(candidate))
+        found = _answers(candidate)
         if not found:
             raise ResponseParsingError(
                 "Judge response did not contain a valid JSON object.", raw_response=raw

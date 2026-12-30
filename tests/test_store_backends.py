@@ -188,6 +188,16 @@ def test_listing_counts_pagination_and_filters(store):
     assert detail == {"exp": 3, "other": 1}
 
 
+def test_an_empty_id_is_no_prefix_of_the_only_run(store):
+    """It matched every run, so deleting the run "" deleted the one run of a store."""
+    run = _record(store, "one")
+    for blank in ("", "  "):
+        assert store.get_run(blank) is None
+        with pytest.raises(ExperimentError, match="No run"):
+            store.delete_run(blank)
+    assert store.require_run(run.id).id == run.id
+
+
 def test_prefix_lookup_escapes_wildcards_and_detects_ambiguity(store):
     run = _record(store, "one")
     assert store.require_run(run.id[:15]).id == run.id

@@ -182,6 +182,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   counted as judged, and a result that no longer fits the result model ended in a validation
   error. The first two are reported as a corrupt line with its number, like a line that is
   not JSON, and the last one names the checkpoint and the row.
+- An empty run id was read as the prefix of every run. With one run in the store,
+  `llm-judge experiments delete ""`, for example from a script with an empty variable,
+  deleted it. An empty id now matches no run.
 - The REST API answered 400 with the server's file path when its store could not be opened, as
   if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
   server's log.

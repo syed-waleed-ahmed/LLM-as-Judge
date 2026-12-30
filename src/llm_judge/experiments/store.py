@@ -438,7 +438,9 @@ class ExperimentStore:
     )
 
     def get_run(self, run_id: str) -> RunInfo | None:
-        """Look up a run by id, or by a unique id prefix."""
+        """Look up a run by id, or by a unique id prefix. An empty id is the prefix of none."""
+        if not run_id.strip():
+            return None
         with self._tx() as db:
             rows = db.execute(
                 f"{self._RUN_SELECT} WHERE r.id = ? OR r.id LIKE ? ESCAPE '\\' "

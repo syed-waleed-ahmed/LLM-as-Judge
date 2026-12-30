@@ -107,6 +107,18 @@ def fallback_warnings(events: Sequence[FallbackEvent]) -> list[EvaluationWarning
     return warnings
 
 
+def _next_try(failures: Sequence[ProviderError]) -> tuple[bool, float | None]:
+    """Whether a chain that failed is worth another try, and the wait it asks for.
+
+    It is if any of its providers is: a fallback that is down must not turn the rate limit
+    of the primary into a failed row. The wait is the shortest one asked for, and none if a
+    provider that can be tried again named no wait, since that one may answer at once.
+    """
+    waits = [failure.retry_after for failure in failures if failure.retryable]
+    known = [wait for wait in waits if wait is not None]
+    return bool(waits), min(known) if known and len(known) == len(waits) else None
+
+
 class FallbackProvider(RequestProvider):
     """Try ``primary`` first, then each of ``fallbacks`` in order, on provider errors."""
 
@@ -127,6 +139,7 @@ class FallbackProvider(RequestProvider):
 
     def complete_request(self, request: JudgeRequest) -> JudgeReply:
         errors: list[str] = []  # "label: error", for the combined message
+        failures: list[ProviderError] = []
         first_error = ""
         chain = self.chain
         for index, provider in enumerate(chain):
@@ -136,12 +149,14 @@ class FallbackProvider(RequestProvider):
                 raise  # a spent budget is a policy limit, not an outage
             except ProviderError as exc:
                 errors.append(f"{label(provider)}: {exc}")
+                failures.append(exc)
                 first_error = first_error or str(exc)
                 if index == len(chain) - 1:
+                    retryable, retry_after = _next_try(failures)
                     raise ProviderError(
                         "Every configured provider failed. " + " | ".join(errors),
-                        retryable=exc.retryable,
-                        retry_after=exc.retry_after,
+                        retryable=retryable,
+                        retry_after=retry_after,
                     ) from exc
                 logger.warning(
                     "Provider %s failed (%s); falling back to %s.",

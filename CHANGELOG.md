@@ -51,6 +51,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Compare runs, Analytics and Judge agreement could show the figures of the other run. The newer
   one now carries the end of its id. Judge agreement could already do this in 2.6.4, for any two
   runs of the same name and judge.
+- With `JUDGE_FALLBACK_PROVIDERS` set and the fallback down, a rate limit of the primary judge
+  failed the row at once instead of being waited out, and a used-up daily quota failed every
+  remaining row instead of interrupting the run for `--resume`. The error of the last provider
+  alone decided. A chain is now tried again if any of its providers can be, after the shortest
+  wait one of them asked for.
 - The REST API answered 400 with the server's file path when its store could not be opened, as
   if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
   server's log.

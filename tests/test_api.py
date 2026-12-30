@@ -313,6 +313,62 @@ def test_api_keys_are_enforced():
     assert client.get("/api/v1/system/status", headers={"X-API-Key": "k1"}).json()["auth_required"]
 
 
+def _status_below(app, root_path: str, headers: dict[str, str] | None = None) -> int:
+    """GET /api/v1/criteria as uvicorn passes it on when started with --root-path."""
+    import asyncio
+
+    sent: list[dict] = []
+    path = f"{root_path}/api/v1/criteria"
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "root_path": root_path,
+        "headers": [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()],
+        "client": ("203.0.113.7", 40000),
+        "server": ("testserver", 80),
+        "state": {},
+    }
+
+    async def receive() -> dict:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message: dict) -> None:
+        sent.append(message)
+
+    asyncio.run(app(scope, receive, send))
+    return next(m["status"] for m in sent if m["type"] == "http.response.start")
+
+
+def test_api_keys_are_enforced_below_a_path_prefix():
+    from starlette.applications import Starlette
+    from starlette.routing import Mount
+
+    def app():
+        return create_app(
+            _settings(api_keys="k1", api_rate_limit_per_minute=3),
+            store=ExperimentStore(":memory:"),
+        )
+
+    mounted = TestClient(Starlette(routes=[Mount("/judge", app=app())]))
+    assert mounted.get("/judge/health").status_code == 200
+    assert mounted.get("/judge/api/v1/criteria").status_code == 401
+    assert mounted.post("/judge/api/v1/evaluate/pairwise", json=PAIR).status_code == 401
+    key = {"X-API-Key": "k1"}
+    codes = [mounted.get("/judge/api/v1/criteria", headers=key).status_code for _ in range(4)]
+    assert codes == [200, 200, 200, 429]  # and the rate limit counts there too
+
+    behind_a_proxy = app()
+    assert _status_below(behind_a_proxy, "/judge") == 401
+    assert _status_below(behind_a_proxy, "/judge", key) == 200
+    assert _status_below(behind_a_proxy, "") == 401
+
+
 def test_admin_routes_are_disabled_or_protected():
     assert _client().get("/api/v1/jobs").json()["error"]["code"] == "admin_disabled"
     client = _client(api_admin_key="root")

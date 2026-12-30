@@ -122,6 +122,21 @@ def _add_middleware(app: FastAPI, state: AppState) -> None:
         )
 
 
+def _route_path(request: Request) -> str:
+    """The path below the prefix the app is served at: a mount, or a proxy's root path.
+
+    The path of a request holds that prefix, so a test on the full path would take every
+    route of an app served at ``/judge`` for a public one.
+    """
+    path: str = request.scope["path"]
+    root: str = request.scope.get("root_path", "")
+    if root and path.startswith(root):
+        rest = path[len(root) :]
+        if not rest or rest.startswith("/"):
+            return rest
+    return path
+
+
 def _refuse(request: Request, state: AppState) -> JSONResponse | None:
     """Authentication and rate limiting for /api/v1, applied before body parsing.
 
@@ -129,7 +144,7 @@ def _refuse(request: Request, state: AppState) -> JSONResponse | None:
     an unverified header is never trusted as an identity. Failed
     authentication attempts are rate-limited by address too.
     """
-    if not request.url.path.startswith("/api/v1"):
+    if not _route_path(request).startswith("/api/v1"):
         return None
     host = request.client.host if request.client else None
     key = presented_key(request.headers, "x-api-key")

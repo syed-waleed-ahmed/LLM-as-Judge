@@ -12,6 +12,17 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   servers stop at 256 tokens, which is too short for most verdicts. The error for a reply that was
   cut off now names the setting.
 
+### Security
+
+- The REST API asked for no key and counted no request when it was served below a path prefix:
+  mounted in another application, or behind a proxy with `uvicorn --root-path /judge`. Every
+  route answered anybody. The check now looks at the path below the prefix.
+- Settings were also read from variables without the `JUDGE_` prefix, named after the setting:
+  `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `TEMPERATURE`, `PROVIDER`, `DB_PATH` and the others, in
+  the environment and in `.env`. An `OPENAI_API_KEY` that another tool uses was sent as the
+  token to the server named in `JUDGE_OPENAI_BASE_URL`. Only the documented names are read now.
+  If a setting stops working after the upgrade, give it its documented name.
+
 ### Fixed
 
 - Small models on Ollama failed at reference grading and RAG evaluation. They could repeat the same

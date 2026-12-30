@@ -8,6 +8,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A job that a restarted server could not finish, because it has another judge or other
+  settings than the server that began the job, showed none of the rows that were already judged
+  and counted none as done. After one more restart it showed them and still counted none. A job
+  that waits for the next start counted none either. Such a job now shows and counts its judged
+  rows as soon as it stops.
+- Two jobs that were queued within one tick of the clock, which is up to 16 ms on Windows,
+  could continue in the other order after a restart. A later job now always has the higher
+  number, also after the clock was set back.
 - The tie-margin table of `validate` could give the run's own margin another agreement than the
   first line of the report. It decided every winner again from the stored scores, which keep
   four decimals, so a gap that was just above the margin counted as a tie. That row now has the

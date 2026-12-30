@@ -294,7 +294,7 @@ class JobManager:
             except Exception as exc:
                 logger.exception("Job %s can't be continued", job.id)
                 job.waits_for_next_start = True
-                job.stored_rows = partial(self.folder.results, stored) if self.folder else None
+                self._show_judged(job)
                 job.finish(
                     "failed",
                     f"{exc} The job is tried again when the server starts next, unless it is "
@@ -351,8 +351,25 @@ class JobManager:
                 job.finish("cancelled" if stopped else "completed")
         except Exception as exc:  # a job failure must never take down the worker
             logger.exception("Job %s failed", job.id)
+            if job.report is None:
+                self._show_judged(job, [record.id for record in records])
             job.finish("failed", str(exc))
         self._keep(job)
+
+    def _show_judged(self, job: Job, order: Sequence[str] = ()) -> None:
+        """Let a job without a report show and count the rows that its checkpoint holds.
+
+        An earlier server judged them, or this one before the run failed.
+        """
+        if self.folder is None:
+            return
+        rows = partial(self.folder.judged, job.id, job.kind, order)
+        try:
+            job.done = len(rows())
+        except Exception:  # a checkpoint that can't be read is no reason to lose the job
+            logger.exception("The judged rows of job %s can't be read", job.id)
+            return
+        job.stored_rows = rows
 
     def _keep(self, job: Job) -> None:
         """Note in the folder how a job ended, or that it is about to be cancelled."""

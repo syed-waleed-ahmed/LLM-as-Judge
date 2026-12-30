@@ -81,6 +81,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   was shown as failed, and deleting it changed nothing: the next server judged its rows and
   recorded the run. Deleting it now cancels it for good. Its error says that it is tried again
   at the next start, and the rows it had judged can be read meanwhile.
+- `scripts/mtbench_study.py order` went on after Ctrl+C: the way of asking that was interrupted
+  stopped, the other one judged every remaining pair, and the command ended with exit code 0.
+  It now stops both, says so and ends with 130; repeating the command goes on from there.
 - The REST API answered 400 with the server's file path when its store could not be opened, as
   if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
   server's log.

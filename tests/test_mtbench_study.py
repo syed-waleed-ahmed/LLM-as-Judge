@@ -261,3 +261,30 @@ def test_a_comparison_that_ran_out_of_calls_goes_on(tmp_path):
     )
     assert stopped is None and len(both) == 20
     assert len(provider.requests) == 40  # none was judged twice
+
+
+class _Interrupted(_Orderly):
+    """Somebody presses Ctrl+C during its fifth request."""
+
+    def complete_request(self, request: JudgeRequest) -> JudgeReply:
+        if len(self.requests) == 4:
+            self.requests.append(request)
+            raise KeyboardInterrupt
+        return super().complete_request(request)
+
+
+def test_an_interrupted_comparison_stops_both_ways(tmp_path):
+    """The way that was interrupted stopped, the other one went on through every pair, and
+    the command ended as if nothing had happened."""
+    settings = Settings(_env_file=None)
+    provider = _Interrupted()
+    judge = Judge(provider=provider, settings=settings)
+    both, stopped = study.compare_orders(judge, _labelled(40), tmp_path)
+    assert stopped and both == []
+    assert len(provider.requests) == 5
+    again = _Orderly()
+    both, stopped = study.compare_orders(
+        Judge(provider=again, settings=settings), _labelled(40), tmp_path
+    )
+    assert stopped is None and len(both) == 40
+    assert len(again.requests) == 76  # the four pairs judged before are not judged again

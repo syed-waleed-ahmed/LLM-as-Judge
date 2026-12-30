@@ -265,10 +265,17 @@ def compare_orders(
     both: list[tuple[RowOutcome, RowOutcome]] = []
     # In small steps, so that a run that stops early has judged the same pairs both ways.
     for start in range(0, len(records), chunk):
-        reports = [runner.run(records[start : start + chunk]) for runner in runners]
-        found = [{o.id: o for o in report.outcomes if o.ok} for report in reports]
-        both += [(first, found[1][row]) for row, first in found[0].items() if row in found[1]]
-        stopped = next((report.stop_reason for report in reports if report.interrupted), None)
+        found: list[dict[str, RowOutcome]] = []
+        stopped = None
+        for runner in runners:
+            report = runner.run(records[start : start + chunk])
+            found.append({o.id: o for o in report.outcomes if o.ok})
+            if report.interrupted:
+                # Also without a reason, which is Ctrl+C: the other way must not go on alone.
+                stopped = report.stop_reason or "The run was interrupted."
+                break
+        if len(found) == len(runners):
+            both += [(first, found[1][row]) for row, first in found[0].items() if row in found[1]]
         if stopped:
             return both, stopped
     return both, None

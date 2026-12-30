@@ -129,7 +129,8 @@ Global options: `--provider {groq,ollama,openai_compatible,panel,mock}` and
 Exit codes:
 
 - `0`: success.
-- `1`: some rows failed, a health check failed, or `compare --fail-on-regression` found a regression.
+- `1`: some rows failed, a health check failed, `compare --fail-on-regression` found a regression,
+  or the results had to be written beside the output file because another program held it.
 - `2`: configuration or validation error.
 - `130`: the run was interrupted, or a call budget or provider quota ran out (resume it with `--resume`; `benchmark` keeps no checkpoint and starts again).
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 from ..calibration import measure_score_agreement, score_agreement_markdown
@@ -16,6 +17,7 @@ from ..datasets import (
     PairwiseRecord,
     PointwiseRecord,
     Record,
+    RowOutcome,
     RunReport,
     load_dataset,
     load_sample,
@@ -176,9 +178,46 @@ def _add_checkpoint_options(p: argparse.ArgumentParser) -> None:
 
 def _check_output_path(path: str) -> None:
     """Fail before any (possibly paid) evaluation if results can't be written."""
-    suffix = Path(path).suffix
-    if suffix.lower() not in _OUTPUT_SUFFIXES:
-        raise CliError(f"unsupported output format '{suffix}'; use .csv, .jsonl or .json")
+    out = Path(path)
+    if out.suffix.lower() not in _OUTPUT_SUFFIXES:
+        raise CliError(f"unsupported output format '{out.suffix}'; use .csv, .jsonl or .json")
+    existed = out.exists()
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with out.open("a", encoding="utf-8"):  # changes nothing in a file that is there
+            pass
+        if not existed:
+            out.unlink()
+    except OSError as exc:
+        raise CliError(
+            f"can't write {path}: {exc.strerror or exc}. Is it open in another program?"
+        ) from None
+
+
+def _write_results(outcomes: Sequence[RowOutcome], output: str) -> bool:
+    """Write the results. False if they went to a file beside ``output`` instead.
+
+    The path was tried before the first row, so a failure here is a file that another program
+    opened meanwhile, such as a spreadsheet. The rows are judged and paid for, and a run
+    without a checkpoint has them nowhere else.
+    """
+    try:
+        write_outcomes(outcomes, output)
+        return True
+    except OSError as exc:
+        out = Path(output)
+        spare = out.with_name(f"{out.stem}.rescued{out.suffix}")
+        reason = exc.strerror or str(exc)
+        try:
+            write_outcomes(outcomes, spare)
+        except OSError:
+            raise CliError(f"can't write {output}: {reason}") from None
+        print(
+            f"Can't write {output}: {reason}. Is it open in another program? "
+            f"The results are in {spare} instead.",
+            file=sys.stderr,
+        )
+        return False
 
 
 def _load_records(args: argparse.Namespace, source: str, kind: DatasetKind | None) -> list[Record]:
@@ -346,19 +385,20 @@ def _batch(args: argparse.Namespace) -> int:
     criteria = given_criteria(args)
     checkpoint = _checkpoint_path(args)
     report, judge = _run(args, records, criteria, checkpoint)
-    write_outcomes(report.outcomes, args.output)
+    written = _write_results(report.outcomes, args.output)
     summary = summarize(report)
     if args.json:
         print_json(summary)
     else:
         print_run_summary(summary)
-    info(
-        args,
-        f"\nWrote {len(report.outcomes)} result(s) to {args.output} "
-        f"({report.succeeded} ok, {report.failed} failed).",
-    )
+    if written:
+        info(
+            args,
+            f"\nWrote {len(report.outcomes)} result(s) to {args.output} "
+            f"({report.succeeded} ok, {report.failed} failed).",
+        )
     _record_if_asked(args, report, judge, args.input)
-    return _finish(report, checkpoint)
+    return _finish(report, checkpoint) or int(not written)
 
 
 # --- validate -----------------------------------------------------------------------------
@@ -399,15 +439,16 @@ def _validate(args: argparse.Namespace) -> int:
     criteria = given_criteria(args)
     checkpoint = _checkpoint_path(args)
     run, judge = _run(args, records, criteria, checkpoint)
-    write_outcomes(run.outcomes, args.output)
+    written = _write_results(run.outcomes, args.output)
     _record_if_asked(args, run, judge, args.input)
     if run.interrupted and not any(o.ok and _is_labelled(o.record) for o in run.outcomes):
-        return _finish(run, checkpoint)  # nothing to measure yet
+        return _finish(run, checkpoint) or int(not written)  # nothing to measure yet
     markdown = _print_agreement(args, run, judge)
-    info(args, f"\nWrote {len(run.outcomes)} verdict(s) to {args.output}.")
+    if written:
+        info(args, f"\nWrote {len(run.outcomes)} verdict(s) to {args.output}.")
     if args.report:
         info(args, f"Wrote the report to {write_text(args.report, markdown)}")
-    return _finish(run, checkpoint)
+    return _finish(run, checkpoint) or int(not written)
 
 
 def _print_agreement(args: argparse.Namespace, run: RunReport, judge: Judge) -> str:
@@ -485,18 +526,19 @@ def _stress(args: argparse.Namespace) -> int:
         progress=_show_progress,
     )
     print(file=sys.stderr)
-    write_outcomes(run.outcomes, args.output)
+    written = _write_results(run.outcomes, args.output)
     if run.report is None:
         info(args, "No row was judged both as it is and with a change, so there is no result.")
-        return _finish(run, checkpoint)
+        return _finish(run, checkpoint) or int(not written)
     if args.json:
         print_json(run.report)
     else:
         print_stress(run.report)
-    info(args, f"\nWrote {len(run.outcomes)} judgment(s) to {args.output}.")
+    if written:
+        info(args, f"\nWrote {len(run.outcomes)} judgment(s) to {args.output}.")
     if args.report:
         info(args, f"Wrote the report to {write_text(args.report, stress_markdown(run.report))}")
-    return _finish(run, checkpoint)
+    return _finish(run, checkpoint) or int(not written)
 
 
 # --- benchmark ----------------------------------------------------------------------------
@@ -531,17 +573,16 @@ def _benchmark(args: argparse.Namespace) -> int:
 
     report, judge = _run(args, records, criteria)
     summary = summarize(report)
-    if args.output:
-        write_outcomes(report.outcomes, args.output)
+    written = _write_results(report.outcomes, args.output) if args.output else True
     if args.json:
         print_json(summary)
     else:
         print(f"Benchmark '{args.dataset}' with provider {settings.provider}")
         print_run_summary(summary)
-        if args.output:
+        if args.output and written:
             print(f"\nPer-row results written to {args.output}")
     _record_if_asked(args, report, judge, source)
-    return _finish(report)
+    return _finish(report) or int(not written)
 
 
 # --- datasets -----------------------------------------------------------------------------

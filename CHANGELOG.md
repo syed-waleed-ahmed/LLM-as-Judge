@@ -93,6 +93,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `scripts/mtbench_study.py order` went on after Ctrl+C: the way of asking that was interrupted
   stopped, the other one judged every remaining pair, and the command ended with exit code 0.
   It now stops both, says so and ends with 130; repeating the command goes on from there.
+- `batch`, `validate`, `stress` and `benchmark` first tried their output file when every row was
+  judged. A file that could not be written, such as one open in a spreadsheet on Windows, ended
+  the command with "Permission denied", and a run without a checkpoint lost its rows. The file
+  is now tried before the first row. If another program takes it during the run, the results
+  go to a file beside it, `results.rescued.csv` for `results.csv`, and the command says so and
+  ends with exit code 1.
 - The REST API answered 400 with the server's file path when its store could not be opened, as
   if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
   server's log.

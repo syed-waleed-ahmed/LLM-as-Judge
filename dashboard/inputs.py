@@ -146,10 +146,15 @@ def criteria_picker(
             fill_criteria(key, given or [resolve_criterion(name) for name in default])
     presets = list(REFERENCE_CRITERIA_PRESETS if reference else {}) + list(CRITERIA_PRESETS)
     limit = with_demo_caps(app_settings()).max_criteria
+    state_key = kept(f"{key}:criteria", list(default)[:limit])
+    held = list(st.session_state.get(state_key) or [])
+    if len(held) > limit:  # a profile with more criteria than this server takes at once
+        fill(state_key, held[:limit])
+        st.toast(f"Only the first {limit} of {len(held)} criteria are kept: the limit here.")
     chosen = st.multiselect(
         "Criteria",
         presets,
-        key=kept(f"{key}:criteria", list(default)),
+        key=state_key,
         accept_new_options=True,
         max_selections=limit,
         placeholder="Choose criteria, or type your own",

@@ -84,6 +84,45 @@ def test_every_page_renders(app, page):
     assert app.title[0].value
 
 
+@pytest.mark.parametrize("page", ["playground", "datasets", "benchmarks", "profiles"])
+def test_pages_open_when_one_criterion_is_the_limit(page, tmp_path, monkeypatch):
+    """A page's own choice of two criteria was more than its picker takes then."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("JUDGE_PROVIDER", "mock")
+    monkeypatch.setenv("JUDGE_DB_PATH", str(tmp_path / "experiments.db"))
+    monkeypatch.setenv("JUDGE_MAX_CRITERIA", "1")
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    _open(at, page)
+    pickers = [m for m in at.multiselect if m.label == "Criteria"]
+    assert all(len(m.value) <= 1 for m in pickers)
+
+
+def test_a_longer_choice_than_the_limit_is_cut_to_it(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("JUDGE_PROVIDER", "mock")
+    monkeypatch.setenv("JUDGE_MAX_CRITERIA", "2")
+
+    def script():
+        import streamlit as st
+
+        from dashboard.inputs import criteria_picker, fill
+
+        if "filled" not in st.session_state:  # as a judge profile from another server would
+            st.session_state["filled"] = True
+            fill("x:criteria", ["Helpfulness", "Conciseness", "Creativity"])
+        chosen = criteria_picker("x", default=["Helpfulness"], from_profile=False)
+        st.write(",".join(c.name for c in chosen))
+
+    at = AppTest.from_function(script, default_timeout=60)
+    at.run()
+    assert not at.exception
+    assert at.markdown[-1].value == "Helpfulness,Conciseness"
+    assert "first 2 of 3" in at.toast[0].value
+    at.run()
+    assert not at.exception and not at.toast
+
+
 def test_overview_explains_the_mock_judge(app):
     assert app.title[0].value == "LLM-as-Judge"
     assert any("offline mock judge" in i.value for i in app.info)

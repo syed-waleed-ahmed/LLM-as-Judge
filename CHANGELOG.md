@@ -204,6 +204,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the 500 answer had no CORS header, so a browser showed a network error in its place. The
   error is now answered inside the request context: one `request` line with status 500, the
   traceback under the same id, and the same headers as any other answer.
+- Dashboard: with `JUDGE_MAX_CRITERIA=1` the Playground and Datasets pages ended in an error,
+  because their own choice of two criteria was more than the picker takes. So did any page
+  that got more criteria from a judge profile than the server's limit. The picker now keeps
+  the first criteria up to the limit and says so when it leaves some out.
 - The REST API answered 400 with the server's file path when its store could not be opened, as
   if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
   server's log.

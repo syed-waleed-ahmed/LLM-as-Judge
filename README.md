@@ -903,7 +903,7 @@ All settings are read from the environment (or `.env`). See
 | `JUDGE_PRICES` | *(empty)* | Your prices per million tokens as `model=input/output`, comma-separated and in one currency. Results then carry a `cost`. |
 | `JUDGE_EMBEDDINGS_PROVIDER` | *(empty)* | `ollama` or `openai_compatible`: adds embedding-based `semantic_similarity` to reference grading. |
 | `JUDGE_EMBEDDINGS_MODEL` | *(empty)* | Embedding model, e.g. `nomic-embed-text` on Ollama. |
-| `JUDGE_EMBEDDINGS_BASE_URL` / `JUDGE_EMBEDDINGS_API_KEY` | *(provider defaults)* | Override the embeddings endpoint and key (default: the Ollama or OpenAI-compatible settings). |
+| `JUDGE_EMBEDDINGS_BASE_URL` / `JUDGE_EMBEDDINGS_API_KEY` | *(provider defaults)* | Override the embeddings endpoint and key (default: the Ollama or OpenAI-compatible settings). `JUDGE_OPENAI_API_KEY` is the default key only on its own server: an endpoint on another host or port gets the key you name here, or none. |
 | `JUDGE_API_KEYS` | — | Comma-separated keys required by `/api/v1` (open if unset). |
 | `JUDGE_API_ADMIN_KEY` | — | Enables admin routes (they're disabled if unset). |
 | `JUDGE_API_RATE_LIMIT` | `60` | Requests per minute per client (0 disables). |

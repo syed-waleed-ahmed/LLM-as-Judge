@@ -22,6 +22,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the environment and in `.env`. An `OPENAI_API_KEY` that another tool uses was sent as the
   token to the server named in `JUDGE_OPENAI_BASE_URL`. Only the documented names are read now.
   If a setting stops working after the upgrade, give it its documented name.
+- `JUDGE_OPENAI_API_KEY` was sent to the embeddings server when `JUDGE_EMBEDDINGS_BASE_URL`
+  named another server and no `JUDGE_EMBEDDINGS_API_KEY` was set. The key now goes only to
+  the scheme, host and port of `JUDGE_OPENAI_BASE_URL`. An embeddings endpoint elsewhere that
+  needs the same key must be given it in `JUDGE_EMBEDDINGS_API_KEY`.
 - An input made of blank lines kept the injection check busy for up to a minute at the default
   input limit, and every other request of the server or the dashboard waited meanwhile. The
   check now takes a few milliseconds for any input.

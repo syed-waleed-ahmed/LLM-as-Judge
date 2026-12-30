@@ -196,3 +196,26 @@ def test_configured_backends_are_built():
 def test_invalid_embedding_configuration_is_rejected(overrides, message):
     with pytest.raises(ConfigurationError, match=message):
         build_embedder(_settings(**overrides))
+
+
+def test_the_chat_servers_key_stays_on_the_chat_server():
+    def key_sent(**overrides) -> str | None:
+        settings = Settings(
+            _env_file=None,
+            embeddings_provider="openai_compatible",
+            embeddings_model="embed-model",
+            openai_base_url="https://chat.example/v1",
+            openai_api_key="chat-key",
+            **overrides,
+        )
+        embedder = build_embedder(settings)
+        assert isinstance(embedder, OpenAICompatibleEmbeddings)
+        return embedder._client.headers.get("authorization")
+
+    assert key_sent() == "Bearer chat-key"
+    assert key_sent(embeddings_base_url="https://CHAT.example:443/embed/v1") == "Bearer chat-key"
+    assert key_sent(embeddings_base_url="http://embeddings.example:1234/v1") is None
+    assert key_sent(embeddings_base_url="https://chat.example:8443/v1") is None
+    assert key_sent(embeddings_base_url="http://chat.example/v1") is None
+    own = key_sent(embeddings_base_url="http://embeddings.example/v1", embeddings_api_key="own")
+    assert own == "Bearer own"

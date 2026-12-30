@@ -179,12 +179,30 @@ def build_embedder(settings: Settings) -> EmbeddingProvider | None:
             "Set JUDGE_EMBEDDINGS_BASE_URL (or JUDGE_OPENAI_BASE_URL) for openai_compatible "
             "embeddings."
         )
+    api_key = settings.embeddings_api_key
+    if not api_key and _same_server(base_url, settings.openai_base_url):
+        api_key = settings.openai_api_key  # the chat server's key goes to no other server
     return OpenAICompatibleEmbeddings(
         base_url,
         settings.embeddings_model,
-        api_key=settings.embeddings_api_key or settings.openai_api_key,
+        api_key=api_key,
         timeout=settings.request_timeout,
     )
+
+
+def _same_server(url: str, other: str | None) -> bool:
+    """Whether two URLs name the same scheme, host and port."""
+    if not other:
+        return False
+    try:
+        first, second = httpx.URL(url), httpx.URL(other)
+    except httpx.InvalidURL:
+        return False
+
+    def port(address: httpx.URL) -> int | None:
+        return address.port or {"http": 80, "https": 443}.get(address.scheme)
+
+    return (first.scheme, first.host, port(first)) == (second.scheme, second.host, port(second))
 
 
 __all__ = [

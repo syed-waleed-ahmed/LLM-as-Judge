@@ -95,6 +95,51 @@ def test_label_swapping_handles_paired_labels():
         ("Output A is weak (A nice try).", "Output B is weak (A nice try)."),
         ("Winner: Output B, A lost.", "Winner: Output A, B lost."),
         ("Output A earns an A+ in the U.S.A.", "Output B earns an A+ in the U.S.A."),
+        # A letter as the subject of a short form, of a past tense or after "Hence".
+        (
+            "Output B is more helpful. A didn't answer the question.",
+            "Output A is more helpful. B didn't answer the question.",
+        ),
+        (
+            "Output A can't be checked. B won't mislead.",
+            "Output B can't be checked. A won't mislead.",
+        ),
+        (
+            "Output B is more helpful. A provided less detail.",
+            "Output A is more helpful. B provided less detail.",
+        ),
+        ("Output B is more helpful. Hence B wins.", "Output A is more helpful. Hence A wins."),
+        ("Output A rambles. Overall B is stronger.", "Output B rambles. Overall A is stronger."),
+        # The verdict at the end of a sentence, and the one that was beaten.
+        (
+            "Output B is more helpful, so the winner is B.",
+            "Output A is more helpful, so the winner is A.",
+        ),
+        (
+            "Of the two, the better one is A; Output B drifts.",
+            "Of the two, the better one is B; Output A drifts.",
+        ),
+        ("Output B edges out A.", "Output A edges out B."),
+        # One letter alone, where only an output can be meant.
+        (
+            "Both answers are wrong, but B offers a clearer argument.",
+            "Both answers are wrong, but A offers a clearer argument.",
+        ),
+        ("The proof fails if A is false.", "The proof fails if A is false."),
+        ("It is rich in B vitamins.", "It is rich in B vitamins."),
+        # The options of the task and the article before a participle stay as they are.
+        ("Output A lists options A, B and C.", "Output B lists options A, B and C."),
+        ("Output A says the answer is B.", "Output B says the answer is B."),
+        ("Output A says vitamin B is vital.", "Output B says vitamin B is vital."),
+        ("Output A earns an overall B grade.", "Output B earns an overall B grade."),
+        (
+            "Output A is thin. A detailed answer would cite it.",
+            "Output B is thin. A detailed answer would cite it.",
+        ),
+        (
+            "Output B is vague. A detailed in-depth answer is needed.",
+            "Output A is vague. A detailed in-depth answer is needed.",
+        ),
     ],
 )
 def test_every_mention_of_an_output_is_swapped(seen, meant):
@@ -102,7 +147,10 @@ def test_every_mention_of_an_output_is_swapped(seen, meant):
     assert swap_labels(meant) == seen
 
 
-PIECES = "A B Output Outputs and or than is has 's , . : ( ) / vitamin the \n - prefer a".split(" ")
+PIECES = (
+    "A B Output Outputs and or than is has 's , . : ( ) / vitamin the \n - prefer a "
+    "didn't provided less Hence wins winner better one out options"
+).split(" ")
 
 
 @given(st.lists(st.sampled_from(PIECES)).map(" ".join))

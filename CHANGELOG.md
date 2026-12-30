@@ -117,6 +117,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A SQLite store whose file can only be read, as on a read-only mount, no longer opened since
   2.7.0: "attempt to write a readonly database". It opens again, and its runs can be read,
   compared and exported. Recording into it is refused as before.
+- With both orders judged, the explanations of the swapped order are rewritten to the labels
+  of the result. That missed a letter on its own in several common turns: "A didn't answer",
+  "A provided less detail", "Hence B wins", "the winner is B", "edges out A", and a single
+  "but B offers more". The explanation then argued against its own verdict. These are read as
+  outputs now, and the options of a task, as in "options A, B and C", are no longer exchanged.
 - The REST API answered 400 with the server's file path when its store could not be opened, as
   if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
   server's log.

@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import os
 import sqlite3
+import stat
 import sys
 import threading
 import types
@@ -243,6 +244,22 @@ def test_reopening_keeps_the_data(store, tmp_path):
     with ExperimentStore(location) as reopened:
         assert reopened.require_run(run.id).name == "persisted"
         assert len(reopened.get_rows(run.id)) == 3
+
+
+def test_a_file_that_can_only_be_read_is_opened(tmp_path):
+    path = tmp_path / "runs.db"
+    with ExperimentStore(path) as store:
+        run = _record(store, "kept")
+    path.chmod(stat.S_IREAD)
+    try:
+        with ExperimentStore(path) as reopened:
+            assert reopened.require_run(run.id).name == "kept"
+            assert len(reopened.get_rows(run.id)) == 3
+            if not os.access(path, os.W_OK):  # an administrator may write it all the same
+                with pytest.raises(StoreUnavailableError, match="readonly"):
+                    reopened.ensure_experiment("another")
+    finally:
+        path.chmod(stat.S_IREAD | stat.S_IWRITE)
 
 
 def test_a_newer_schema_is_refused(store, tmp_path):

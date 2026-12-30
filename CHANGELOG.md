@@ -108,6 +108,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An embeddings server that returns a vector with a value that is no number gave a semantic
   similarity of 1.0, the highest there is, without a warning. It is now reported as
   `semantic_similarity_unavailable`, and `cosine_similarity` raises for such a vector.
+- A SQLite store whose file can only be read, as on a read-only mount, no longer opened since
+  2.7.0: "attempt to write a readonly database". It opens again, and its runs can be read,
+  compared and exported. Recording into it is refused as before.
 - The REST API answered 400 with the server's file path when its store could not be opened, as
   if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
   server's log.

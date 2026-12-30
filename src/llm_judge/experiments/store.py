@@ -275,10 +275,13 @@ class ExperimentStore:
         """Create the tables, or bring those of an older version up to date step by step."""
         with self._tx() as db:
             db.create_schema()
-            db.execute(
-                "INSERT INTO meta (key, value) VALUES ('schema_version', '1') "
-                "ON CONFLICT (key) DO NOTHING"
-            )
+            # Only for a new store: a statement that writes nothing still asks for the right
+            # to write, and a file that can only be read would not open.
+            if not db.execute("SELECT 1 AS n FROM meta WHERE key = 'schema_version'"):
+                db.execute(
+                    "INSERT INTO meta (key, value) VALUES ('schema_version', '1') "
+                    "ON CONFLICT (key) DO NOTHING"
+                )
             version = self._schema_version(db)
             has_data = any(
                 db.execute(f"SELECT 1 AS n FROM {table} LIMIT 1")  # nosec B608 - fixed names

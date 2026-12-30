@@ -159,6 +159,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `POST /api/v1/datasets/validate` with CSV `content` changed a line break inside a cell from
   `\r\n` to `\r\r\n` on a server that runs on Windows, so the dataset got another
   fingerprint than the same file has on disk. The content is read as it was sent.
+- Analytics, Time and tokens: the chart numbered only the runs that have a time per verdict,
+  and the table every run, so run 2 of the chart was run 3 of the table as soon as one run
+  came from the cache or failed. The table now carries the chart's numbers, and a run that
+  is not on the chart has none.
 - The REST API answered 400 with the server's file path when its store could not be opened, as
   if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
   server's log.

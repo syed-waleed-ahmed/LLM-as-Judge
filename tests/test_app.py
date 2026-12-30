@@ -7,6 +7,7 @@ using the offline mock judge, so nothing touches the network.
 from __future__ import annotations
 
 import json
+import math
 import re
 import subprocess
 import sys
@@ -487,6 +488,34 @@ def test_analytics_charts_recorded_runs(app):
         assert len(app.get("plotly_chart")) == 1, tab
         assert chooser is None or app.selectbox(key=chooser).value
         assert any(m.label == "Rows" for m in app.metric) == (tab == "Scores")
+
+
+def test_the_run_numbers_of_the_time_chart_are_those_of_its_table(app, tmp_path):
+    """A run that came from the cache has no time per verdict, and no place on the chart."""
+    judge = Judge(
+        FnProvider(lambda _m: make_payload(make_entry("Helpfulness", 9, 2))),
+        Settings(_env_file=None, provider="mock", cache_size=64),
+    )
+
+    def rows(tag: str) -> list[PairwiseRecord]:
+        return [
+            PairwiseRecord(id=str(i), task_description=f"t {tag}", output_a=f"a{i}", output_b="b")
+            for i in range(3)
+        ]
+
+    with ExperimentStore(tmp_path / "experiments.db") as store:
+        for name, tag in (("first", "one"), ("cached", "one"), ("third", "three")):
+            record_dataset_run(store, DatasetRunner(judge).run(rows(tag)), judge, name=name)
+    _open(app, "analytics")
+    app.session_state["an:tab"] = "Time and tokens"
+    app.run()
+    assert not app.exception
+    (chart,) = [json.loads(c.proto.spec) for c in app.get("plotly_chart")]
+    drawn = dict(zip(chart["data"][0]["x"], ["first", "third"], strict=True))
+    table = next(d.value for d in app.dataframe if "median" in d.value.columns)
+    listed = {row.run: row.number for row in table.itertuples()}
+    assert {name: listed[name] for name in drawn.values()} == {v: k for k, v in drawn.items()}
+    assert math.isnan(listed["cached"])  # no number: it is not on the chart
 
 
 def test_analytics_draws_the_criterion_means_of_both_outputs(app):

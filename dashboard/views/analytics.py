@@ -440,14 +440,16 @@ def effort() -> None:
     health = [health_of(r) for r in selected]
     usage = [summary_of(r).usage for r in selected]
     timed = [
-        (r.name, h.latency_median, h.latency_p95)
+        (r, h.latency_median, h.latency_p95)
         for r, h in zip(selected, health, strict=True)
         if h.latency_median is not None and h.latency_p95 is not None
     ]
+    # As on the chart's axis, which has no place for a run without a time per verdict.
+    numbers = {r.id: i for i, (r, _, _) in enumerate(timed, 1)}
     if timed:
         st.plotly_chart(
             charts.interval_trend(
-                [name for name, _, _ in timed],
+                [r.name for r, _, _ in timed],
                 [(middle, middle, slow) for _, middle, slow in timed],
                 theme=theme,
                 name="Median",
@@ -461,6 +463,11 @@ def effort() -> None:
             "The diamond is the median time per verdict and the bar reaches to the 95th "
             "percentile (the slowest row, below 20). Retries and waiting for a rate limit count; "
             "answers from the cache don't."
+            + (
+                " A run without a number in the table has no such time, and is not on the chart."
+                if len(timed) < len(selected)
+                else ""
+            )
         )
     known = [u for u in usage if u is not None and u.calls]
     if known:
@@ -472,7 +479,7 @@ def effort() -> None:
     st.dataframe(
         [
             {
-                "number": i,
+                "number": numbers.get(r.id) if timed else i,
                 "run": r.name,
                 "created": local_datetime(r.created_at),
                 "judge": judge_name(r),

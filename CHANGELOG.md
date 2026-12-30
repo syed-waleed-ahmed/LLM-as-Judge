@@ -163,6 +163,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and the table every run, so run 2 of the chart was run 3 of the table as soon as one run
   came from the cache or failed. The table now carries the chart's numbers, and a run that
   is not on the chart has none.
+- Analytics, Scores: the histogram of pairwise margins put the same lead into different bars
+  for the two outputs (A ahead by 0.5 in "0.5 to 0.6", B ahead by 0.5 in "0.4 to 0.5"), and
+  an exact tie into the bar "A ahead by 0.0 to 0.1", in A's colour when the tie margin is 0.
+  The bars are centred on 0, 0.1, 0.2 and so on now, alike on both sides, and a tie has the
+  neutral bar in the middle.
 - The REST API answered 400 with the server's file path when its store could not be opened, as
   if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
   server's log.

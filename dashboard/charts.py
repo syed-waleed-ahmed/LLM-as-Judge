@@ -475,16 +475,20 @@ def interval_trend(
 def margin_histogram(
     values: Sequence[float], *, theme: Theme, x_title: str, tie_margin: float = 0.05
 ) -> go.Figure:
-    """Distribution of pairwise score margins (A minus B, from -1 to 1) in 0.1 bins.
+    """Distribution of pairwise score margins (A minus B, from -1 to 1) in bins of 0.1.
 
-    The margin is a polarity, so bins are colored by side: Output A's color where A scored
-    higher, on the left as everywhere else, Output B's where B did, neutral around zero.
+    The bins are centred on 0, 0.1, 0.2 and so on, alike on both sides: a lead of 0.5 is drawn
+    at the same distance from the middle whoever has it, and a tie in the middle, where it is
+    nobody's. The margin is a polarity, so bins are colored by side: Output A's color where A
+    scored higher, on the left as everywhere else, Output B's where B did, neutral around zero.
     """
-    edges = [round(-1 + 0.1 * i, 1) for i in range(21)]
-    counts = [0] * 20
+    counts = [0] * 21
     for v in values:
-        counts[min(19, max(0, int((max(-1.0, min(1.0, v)) + 1) * 10)))] += 1
-    centers = [round(lo + 0.05, 2) for lo in edges[:-1]]
+        # By its size first, so that a value on the edge of two bins goes the same way for
+        # both outputs: away from the middle.
+        steps = min(10, math.floor(min(1.0, abs(v)) * 10 + 0.5 + 1e-9))
+        counts[10 + (steps if v > 0 else -steps)] += 1
+    centers = [round((i - 10) / 10, 1) for i in range(21)]
 
     def color(center: float) -> str:
         if center > tie_margin:
@@ -493,18 +497,20 @@ def margin_histogram(
             return theme.series_b
         return theme.neutral
 
+    def label(center: float) -> str:
+        if center == 0:
+            return "Tied, or within 0.05"
+        lead = abs(center)
+        side = "A" if center > 0 else "B"
+        return f"{side} ahead by {lead - 0.05:.2f} to {min(1.0, lead + 0.05):.2f}"
+
     fig = go.Figure(
         go.Bar(
             x=centers,
             y=counts,
             width=0.092,
             marker={"color": [color(c) for c in centers]},
-            customdata=[
-                f"A ahead by {lo:.1f} to {lo + 0.1:.1f}"
-                if lo >= 0
-                else f"B ahead by {abs(lo + 0.1):.1f} to {-lo:.1f}"
-                for lo in edges[:-1]
-            ],
+            customdata=[label(c) for c in centers],
             hovertemplate="%{customdata}: %{y} row(s)<extra></extra>",
         )
     )
@@ -530,8 +536,8 @@ def margin_histogram(
         )
         fig.update_layout(margin={"t": 28})
     step = max(1, math.ceil(max(counts, default=1) / 4))
-    fig.update_xaxes(
-        range=[1, -1], tickvals=[1, 0.5, 0, -0.5, -1], ticktext=["1", "0.5", "0", "0.5", "1"]
+    fig.update_xaxes(  # half a bin beyond 1, where the bars of a lead of 1 are centred
+        range=[1.05, -1.05], tickvals=[1, 0.5, 0, -0.5, -1], ticktext=["1", "0.5", "0", "0.5", "1"]
     )
     fig.update_yaxes(
         title_text="Rows", showgrid=True, dtick=step, tickformat="d", ticksuffix="", automargin=True

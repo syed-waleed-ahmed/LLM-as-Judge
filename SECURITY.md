@@ -54,7 +54,7 @@ has tests.
 | Abuse of the REST API | Authentication and rate limiting in middleware, before the body is parsed; the rate-limit identity is the *authenticated* key or the client address, never an unverified header, and failed authentication is rate-limited too. Optional API keys use constant-time comparison. Admin routes are disabled unless `JUDGE_API_ADMIN_KEY` is set. Also a request-size limit that covers chunked bodies, a concurrency cap that sheds load with 503 (jobs included), and a bounded job queue. | `api/security.py`, `api/app.py`, `jobs.py` |
 | Information disclosure in API errors | One JSON error envelope with request ids; stack traces and internals are never returned | `api/errors.py` |
 | Privacy of evaluated content | The experiment store keeps hashes of raw inputs, not the inputs, unless the operator sets `JUDGE_STORE_INPUTS`. Then anyone with an API key can read the stored texts. A server with `JUDGE_API_JOBS_DIR` keeps the rows of a job there until the job ends. Public-demo sessions keep nothing after the session ends. | `experiments/store.py`, `job_files.py`, `dashboard/session.py` |
-| Vulnerable dependencies | `pip-audit` runs in CI, weekly as well as on every push, and fails on any advisory except the accepted ones below | `.github/workflows/ci.yml` |
+| Vulnerable dependencies | `pip-audit` runs in CI, weekly as well as on every push, over every optional group that the Docker image installs, and fails on any advisory except the accepted ones below | `.github/workflows/ci.yml` |
 
 ### Who can see what
 

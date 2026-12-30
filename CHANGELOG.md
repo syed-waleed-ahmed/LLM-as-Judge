@@ -59,6 +59,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   tab, as in a model called `gpt;=1+1`. A spreadsheet that takes one of these for the
   separator, as Excel does in many countries, starts a cell there and works the formula out.
   It gets the leading `'` now, like a formula at the start of a cell.
+- The dependency audit in CI installed the project with its `ui` extra only, so FastAPI,
+  PyYAML and psycopg, which the Docker image and the `api`, `yaml` and `postgres` extras
+  ship, were never checked for advisories. It now installs every extra of the image.
 - An input made of blank lines kept the injection check busy for up to a minute at the default
   input limit, and every other request of the server or the dashboard waited meanwhile. The
   check now takes a few milliseconds for any input.

@@ -41,6 +41,25 @@ def test_read_records_from_jsonl(tmp_path):
     assert records[0].id == "0"  # falls back to row index
 
 
+def _pairs_file(tmp_path, ids: list[object]):
+    path = tmp_path / "in.jsonl"
+    row = {"task_description": "t", "output_a": "a", "output_b": "b"}
+    lines = [json.dumps(row if i is None else {"id": i, **row}) for i in ids]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def test_the_id_zero_is_an_id(tmp_path):
+    """It was taken for a missing one and replaced by the row number, which another row had."""
+    assert [r.id for r in read_records(_pairs_file(tmp_path, [2, 0, 1]))] == ["2", "0", "1"]
+
+
+def test_a_row_without_an_id_never_takes_the_id_of_another_row(tmp_path):
+    assert [r.id for r in read_records(_pairs_file(tmp_path, ["x", None, ""]))] == ["x", "1", "2"]
+    with pytest.raises(ValueError, match="Row 2 has no id"):
+        read_records(_pairs_file(tmp_path, ["1", "2", None]))
+
+
 def test_read_records_from_jsonl_with_a_byte_order_mark(tmp_path):
     path = tmp_path / "in.jsonl"
     row = {"id": "1", "task_description": "t", "output_a": "a", "output_b": "b"}

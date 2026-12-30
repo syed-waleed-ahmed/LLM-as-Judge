@@ -75,7 +75,7 @@ def read_records(path: str | Path) -> list[BatchRecord]:
     """Read :class:`BatchRecord`s from a ``.csv`` or ``.jsonl`` file.
 
     Optional ``model_a`` and ``model_b`` columns name the models that produced
-    each output.
+    each output. A row without an ``id`` gets its 0-based row number.
     """
     path = Path(path)
     if not path.exists():
@@ -89,14 +89,21 @@ def read_records(path: str | Path) -> list[BatchRecord]:
     else:
         raise ValueError(f"Unsupported input format '{suffix}'. Use .csv or .jsonl.")
 
+    given = {_optional_str(row.get("id")) for row in rows}
     records: list[BatchRecord] = []
     for i, row in enumerate(rows):
         missing = [f for f in _REQUIRED_FIELDS if _optional_str(row.get(f)) is None]
         if missing:
             raise ValueError(f"Row {i} is missing required field(s): {missing}")
+        row_id = _optional_str(row.get("id"))  # 0 is an id; only a blank one is none
+        if row_id is None and str(i) in given:
+            raise ValueError(
+                f"Row {i} has no id, and its row number is the id of another row. "
+                "Give every row an id."
+            )
         records.append(
             BatchRecord(
-                id=str(row.get("id") or i),
+                id=row_id or str(i),
                 task_description=str(row["task_description"]),
                 output_a=str(row["output_a"]),
                 output_b=str(row["output_b"]),

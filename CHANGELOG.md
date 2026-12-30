@@ -99,6 +99,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   is now tried before the first row. If another program takes it during the run, the results
   go to a file beside it, `results.rescued.csv` for `results.csv`, and the command says so and
   ends with exit code 1.
+- `llm_judge.batch.read_records` took the id `0` of a JSONL row for a missing one and gave the
+  row its row number, which another row could have: two results then carried the same id. A row
+  without an id whose row number is the id of another row is refused now.
 - The REST API answered 400 with the server's file path when its store could not be opened, as
   if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
   server's log.

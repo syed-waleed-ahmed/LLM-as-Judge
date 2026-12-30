@@ -144,6 +144,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   people and of the distance between people now end where the scale ends.
 - `measure_human_agreement` and `measure_score_agreement` could give a kappa outside its own
   interval when they were called with a handful of `resamples`. The interval now holds it.
+- Judge agreement between two runs paired rows by id and task alone. Two runs over other
+  outputs, such as two versions of a model, were reported as the agreement of two judges, or
+  as "run-to-run stability" of one. Only rows that both runs judged word for word are paired
+  now, and a note counts the rows that were left out.
 - The REST API answered 400 with the server's file path when its store could not be opened, as
   if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
   server's log.

@@ -235,8 +235,14 @@ def judge_agreement(store: ExperimentStore, run_a: str, run_b: str) -> JudgeAgre
         raise ExperimentError(f"Can't compare a {a.kind} run with a {b.kind} run.")
     rows_a = {r.row_id: r for r in store.get_rows(a.id) if r.ok}
     rows_b = {r.row_id: r for r in store.get_rows(b.id) if r.ok}
-    shared = [
+    same_task = [
         rid for rid in rows_a if rid in rows_b and rows_a[rid].task_hash == rows_b[rid].task_hash
+    ]
+    # Two judgments of other texts say nothing about the judges: they differ as the texts do.
+    shared = [
+        rid
+        for rid in same_task
+        if rows_a[rid].content_fingerprint == rows_b[rid].content_fingerprint
     ]
     report = JudgeAgreement(
         run_a=a.id,
@@ -246,6 +252,12 @@ def judge_agreement(store: ExperimentStore, run_a: str, run_b: str) -> JudgeAgre
         judge_b=f"{b.judge_provider}/{b.judge_model}",
         matched_rows=len(shared),
     )
+    if len(same_task) > len(shared):
+        report.notes.append(
+            f"{len(same_task) - len(shared)} row(s) have the same id and task in both runs but "
+            "other texts, and were left out: agreement is measured on rows that both runs "
+            "judged word for word. To compare two versions of the outputs, compare the runs."
+        )
     if len(shared) < 2:
         report.notes.append("Fewer than two matched rows; no statistics computed.")
         return report

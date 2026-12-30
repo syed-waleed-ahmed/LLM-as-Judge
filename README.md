@@ -683,6 +683,8 @@ for the method, the comparison with GPT-4 and the limits.
 - `judge_agreement(store, run_a, run_b)` compares two recorded runs over the
   same rows, typically by two different judges. It uses Cohen's kappa for
   winners, and Spearman correlation plus mean absolute difference for scores.
+  A row counts when both runs judged the same texts under the same id; rows
+  with other outputs are left out and counted in a note.
   CLI: `llm-judge experiments agreement <run-a> <run-b>`.
 
 #### Stress test

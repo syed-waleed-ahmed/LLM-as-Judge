@@ -51,6 +51,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Compare runs, Analytics and Judge agreement could show the figures of the other run. The newer
   one now carries the end of its id. Judge agreement could already do this in 2.6.4, for any two
   runs of the same name and judge.
+- The REST API answered 400 with the server's file path when its store could not be opened, as
+  if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
+  server's log.
 - A blank `JUDGE_DB_PATH` opened a private SQLite database that was gone when the program
   closed, with every run recorded in it. A blank value now means the default file, and the store
   refuses an empty location.

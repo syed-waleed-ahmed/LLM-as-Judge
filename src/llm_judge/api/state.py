@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections.abc import Iterator
@@ -12,12 +13,14 @@ from fastapi import Depends, Request
 
 from ..config import Settings
 from ..exceptions import LLMJudgeError
-from ..experiments import ExperimentStore
+from ..experiments import ExperimentError, ExperimentStore, StoreUnavailableError
 from ..jobs import JobManager
 from ..judge import Judge
 from .errors import ApiError
 from .schemas import ProviderHealthOut
 from .security import RateLimiter, key_matches, parse_keys, presented_key
+
+logger = logging.getLogger(__name__)
 
 _HEALTH_TTL_SECONDS = 30.0
 
@@ -48,10 +51,20 @@ class AppState:
         return base.with_settings(mitigate_position_bias=mitigate)
 
     def store(self) -> ExperimentStore:
-        """The experiment store."""
+        """The experiment store, opened on first use.
+
+        If it can't be opened, the log says why and the client hears only that it is
+        unavailable: the reason names the server's file or database, and no request caused it.
+        """
         with self._lock:
             if self._store is None:
-                self._store = ExperimentStore(self.settings.db_path)
+                try:
+                    self._store = ExperimentStore(self.settings.db_path)
+                except ExperimentError as exc:
+                    logger.error("The experiment store can't be opened: %s", exc)
+                    raise StoreUnavailableError(
+                        "The experiment store can't be opened. The server's log says why."
+                    ) from None
             return self._store
 
     def provider_health(self) -> ProviderHealthOut:

@@ -595,6 +595,23 @@ def test_an_unavailable_store_is_a_503_that_says_when_to_retry(monkeypatch):
     assert response.json()["error"]["code"] == "store_unavailable"
 
 
+def test_a_store_that_cannot_be_opened_is_a_503_without_the_servers_path(tmp_path, caplog):
+    """It was a 400, as if the request were wrong, and its message gave the path away."""
+    location = tmp_path / "private-folder" / "runs.db"
+    location.parent.mkdir()
+    location.write_bytes(b"these are notes, not a database " * 40)
+    app = create_app(_settings(db_path=str(location)))
+    client = TestClient(app, raise_server_exceptions=False)
+    with caplog.at_level("ERROR", logger="llm_judge.api.state"):
+        response = client.get("/api/v1/experiments")
+    assert response.status_code == 503 and response.headers["Retry-After"] == "10"
+    assert response.json()["error"]["code"] == "store_unavailable"
+    assert "private-folder" not in response.text
+    assert "private-folder" in caplog.text  # the person who runs the server reads it there
+    location.unlink()
+    assert client.get("/api/v1/experiments").json() == []  # and it works once that is fixed
+
+
 def test_benchmark_job(client):
     created = client.post("/api/v1/benchmarks/rag/jobs", json={"experiment": "bench"})
     job = _wait_for_job(client, created.json()["id"])

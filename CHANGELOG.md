@@ -122,6 +122,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   "A provided less detail", "Hence B wins", "the winner is B", "edges out A", and a single
   "but B offers more". The explanation then argued against its own verdict. These are read as
   outputs now, and the options of a task, as in "options A, B and C", are no longer exchanged.
+- An agent trace with a long list of tools lost its steps and its final answer at the input
+  limit, and the check said "the final answer was kept": the judge graded a list of tools. The
+  answer and the steps now come first, and tools from the end of the list are left out, with
+  a note for the judge. When the answer alone is longer than the limit, the check says that
+  its end was cut off. A trace without steps no longer reports one step as left out.
 - The REST API answered 400 with the server's file path when its store could not be opened, as
   if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
   server's log.

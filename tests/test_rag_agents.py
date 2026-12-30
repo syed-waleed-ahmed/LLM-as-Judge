@@ -281,3 +281,48 @@ def test_long_agent_traces_keep_the_final_answer():
     result = judge.evaluate_agent(trace, "Task Completion")
     assert "trace_truncated" in [c.code for c in result.checks]
     assert "The answer is 42." in provider.messages[0][1]["content"]
+
+
+def _truncation(result) -> str:
+    return next(c.message for c in result.checks if c.code == "trace_truncated")
+
+
+def test_a_long_list_of_tools_does_not_push_the_answer_out():
+    """The answer and the steps come first; the list of tools gets what they leave."""
+    tools = [{"name": f"tool_{i}", "description": "Does something. " * 20} for i in range(40)]
+    steps = [
+        {"type": "tool_call", "tool": "tool_1", "arguments": {"q": "x"}},
+        {"type": "tool_result", "tool": "tool_1", "content": "42"},
+    ]
+    trace = AgentTrace(task="Find it", tools=tools, steps=steps, final_answer="The number is 42.")
+    text = render_trace(trace, max_chars=4000)
+    assert len(text) <= 4000 and text.endswith("Final answer: The number is 42.")
+    assert "[1] tool_call tool_1" in text and "later step(s) omitted" not in text
+    assert "- tool_0:" in text and "more tool(s) omitted to fit the input limit" in text
+
+    provider = FakeProvider(make_pointwise_payload(("Task Completion", 6)))
+    result = _judge(provider, max_input_chars=4000).evaluate_agent(trace, "Task Completion")
+    assert "some of the tools were not shown" in _truncation(result)
+    assert "(the final answer was kept)" in _truncation(result)
+    assert "The number is 42." in provider.messages[0][1]["content"]
+    assert "input_truncated" not in [w.code for w in result.grade.warnings]
+
+
+def test_an_answer_longer_than_the_limit_is_said_to_be_cut():
+    steps = [{"type": "message", "content": "thinking"}]
+    answer = "lorem ipsum " * 400 + "CONCLUSION: 42."
+    trace = AgentTrace(task="Write it", steps=steps, final_answer=answer)
+    provider = FakeProvider(make_pointwise_payload(("Task Completion", 6)))
+    result = _judge(provider, max_input_chars=4000).evaluate_agent(trace, "Task Completion")
+    assert "CONCLUSION: 42." not in provider.messages[0][1]["content"]
+    assert "its end was cut off" in _truncation(result)
+    assert "was kept" not in _truncation(result)
+    assert "input_truncated" in [w.code for w in result.grade.warnings]
+
+
+def test_a_trace_without_steps_has_no_step_left_out():
+    tools = [{"name": f"tool_{i}", "description": "Does something. " * 20} for i in range(40)]
+    trace = AgentTrace(task="t", tools=tools, final_answer="Done.")
+    text = render_trace(trace, max_chars=4000)
+    assert "(no steps)" in text and "step(s) omitted" not in text
+    assert len(text) <= 4000 and text.endswith("Final answer: Done.")

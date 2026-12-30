@@ -130,6 +130,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `BatchEvaluator.run` went on after Ctrl+C until every row was judged, and only then let the
   interrupt through: the calls were spent and no result came back. The rows that still wait
   are no longer judged.
+- A round robin gave two candidates with the same win rate and the same mean score different
+  ranks when their scores were rounded in different ways: 0.7778 and 0.3333 average 0.55555,
+  twice 0.5556 average 0.5556, and both are 5/9. Mean scores that differ by less than the last
+  decimal of a score share a rank now.
 - The REST API answered 400 with the server's file path when its store could not be opened, as
   if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
   server's log.

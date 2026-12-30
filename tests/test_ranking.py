@@ -9,12 +9,15 @@ import pytest
 from llm_judge.config import Settings
 from llm_judge.exceptions import LLMJudgeError, ProviderError, ValidationError
 from llm_judge.judge import Judge
+from llm_judge.ranking import _assign_ranks
 
 from .conftest import (
     QUALITY,
     FnProvider,
     SlotAwareProvider,
     by_quality,
+    make_entry,
+    make_payload,
     make_pointwise_payload,
     single_output,
 )
@@ -55,6 +58,41 @@ def test_equal_candidates_share_a_rank(hermetic_settings):
     result = _judge(hermetic_settings).rank("t", {"a": "good", "b": "fine", "c": "weak"})
     ranks = {r.candidate: r.rank for r in result.leaderboard}
     assert ranks == {"a": 1, "b": 1, "c": 3}
+
+
+def test_equal_mean_scores_share_a_rank_whatever_their_rounding(hermetic_settings):
+    """Each beats one and loses to one. x and y both average 5/9 over their matches."""
+    given = {
+        frozenset(("x", "y")): {"x": 8, "y": 6},
+        frozenset(("y", "z")): {"y": 6, "z": 4},
+        frozenset(("z", "x")): {"z": 6, "x": 4},
+    }
+
+    def reply(slot_a: str, slot_b: str) -> dict:
+        scores = given[frozenset((slot_a, slot_b))]
+        return make_payload(make_entry("Helpfulness", scores[slot_a], scores[slot_b]))
+
+    result = _judge(hermetic_settings, reply).rank("t", {"X": "x", "Y": "y", "Z": "z"})
+    assert {r.candidate: r.score for r in result.leaderboard} == {"X": 0.5, "Y": 0.5, "Z": 0.5}
+    # 0.7778 and 0.3333 average 0.55555, twice 0.5556 is 0.5556: one number, rounded twice.
+    assert {r.candidate: r.rank for r in result.leaderboard} == {"X": 1, "Y": 1, "Z": 3}
+
+
+@pytest.mark.parametrize(
+    ("means", "ranks"),
+    [
+        ({"a": 0.5556, "b": 0.5555}, {"a": 1, "b": 2}),  # a difference that the scores show
+        ({"a": 0.55555, "b": 0.5556}, {"a": 1, "b": 1}),
+        # No chain: c is as far from a as a difference that counts.
+        ({"a": 0.5556, "b": 0.55554, "c": 0.55548}, {"a": 1, "b": 1, "c": 3}),
+        ({"a": None, "b": 0.0}, {"a": 1, "b": 1}),
+    ],
+)
+def test_a_rank_is_shared_only_within_the_rounding_of_the_scores(means, ranks):
+    assert _assign_ranks([(cid, 0.5, mean) for cid, mean in means.items()]) == ranks
+    # The win rate decides first, however close the mean scores are.
+    rows = [("a", 0.5, 0.1), ("b", 0.75, 0.1)]
+    assert _assign_ranks(rows) == {"b": 1, "a": 2}
 
 
 def test_list_candidates_get_numeric_ids(hermetic_settings):

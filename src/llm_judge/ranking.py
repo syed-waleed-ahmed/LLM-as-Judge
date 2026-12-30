@@ -48,6 +48,11 @@ Strategy = Literal["round_robin", "pointwise"]
 # Scores are compared to this precision when deciding whether two candidates
 # share a rank.
 _RANK_PRECISION = 6
+# The score of a match carries four decimals, so the mean of a candidate's scores is known
+# to half a unit of the last one. Two means that are closer than a whole unit may be one
+# number that was rounded in two ways: 0.7778 and 0.3333 average 0.55555, twice 0.5556
+# average 0.5556, and both are 5/9.
+_SCORE_UNIT = 1e-4 - 1e-9
 
 
 @dataclass
@@ -95,15 +100,18 @@ def _assign_ranks(rows: list[tuple[str, float, float | None]]) -> dict[str, int]
     """Competition ranking ("1224") over (candidate, score, tie-break) rows."""
 
     def key(row: tuple[str, float, float | None]) -> tuple[float, float]:
-        return (round(row[1], _RANK_PRECISION), round(row[2] or 0.0, _RANK_PRECISION))
+        return (round(row[1], _RANK_PRECISION), row[2] or 0.0)
 
     ordered = sorted(rows, key=key, reverse=True)
     ranks: dict[str, int] = {}
+    first: tuple[float, float] | None = None  # of the candidates that share the current rank
     for position, row in enumerate(ordered, start=1):
-        if position > 1 and key(row) == key(ordered[position - 2]):
+        score, mean = key(row)
+        if first is not None and score == first[0] and first[1] - mean < _SCORE_UNIT:
             ranks[row[0]] = ranks[ordered[position - 2][0]]
         else:
             ranks[row[0]] = position
+            first = (score, mean)
     return ranks
 
 

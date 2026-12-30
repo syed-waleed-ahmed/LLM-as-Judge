@@ -25,7 +25,7 @@ from llm_judge.datasets import (
     record_fingerprint,
     write_outcomes,
 )
-from llm_judge.estimates import rank_correlation, rate
+from llm_judge.estimates import rank_correlation, rate, spearman
 from llm_judge.exceptions import ValidationError
 from llm_judge.experiments import ExperimentStore, record_dataset_run
 from llm_judge.judge import Judge
@@ -170,6 +170,20 @@ def test_a_judge_that_ranks_in_reverse_shows_it():
     report = measure_score_agreement(_outcomes(*[(1 - s, str(s)) for s in scores]))
     assert report.rank_correlation.value == -1
     assert report.rank_correlation.ci_high < 0
+
+
+def test_equal_mean_human_scores_are_ties_however_they_were_added_up():
+    """0.1, 0.2 and 0.3 average 0.2, like 0.2 alone, though not to the last bit of a float."""
+    judge = [0.9, 0.1, 0.5, 0.3, 0.7, 0.2]
+    several = ["0.1|0.2|0.3", "0.2", "0|0.2|0.4", "0.5", "0.9", "0.7"]
+    single = ["0.2", "0.2", "0.2", "0.5", "0.9", "0.7"]
+    found = measure_score_agreement(_outcomes(*zip(judge, several, strict=True)))
+    wanted = measure_score_agreement(_outcomes(*zip(judge, single, strict=True)))
+    assert found.rank_correlation.value == wanted.rank_correlation.value
+    # Scores that differ by the last decimal of a judge's score are no tie.
+    assert spearman([1, 2, 3, 4, 5], [0.5, 0.5001, 0.2, 0.1, 0.0]) != spearman(
+        [1, 2, 3, 4, 5], [0.5, 0.5, 0.2, 0.1, 0.0]
+    )
 
 
 def test_no_rank_correlation_without_variation():

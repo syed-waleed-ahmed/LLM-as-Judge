@@ -134,6 +134,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ranks when their scores were rounded in different ways: 0.7778 and 0.3333 average 0.55555,
   twice 0.5556 average 0.5556, and both are 5/9. Mean scores that differ by less than the last
   decimal of a score share a rank now.
+- The rank correlation between a judge and people did not count two rows with the same mean
+  human score as tied when the means came from different votes: 0.1, 0.2 and 0.3 average 0.2
+  less the last bit of a float. With several human scores per row the figure was off, mostly
+  in the third decimal and by more in a small sample. Equal means are ties now.
 - The REST API answered 400 with the server's file path when its store could not be opened, as
   if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
   server's log.

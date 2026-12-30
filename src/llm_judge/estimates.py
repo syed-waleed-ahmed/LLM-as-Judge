@@ -116,13 +116,18 @@ def mean(values: list[float], *, seed: int = 0) -> Estimate:
     return estimate(fmean(values), low, high)
 
 
+def _same(a: float, b: float) -> bool:
+    """Whether two scores are one number: a mean of 0.1, 0.2 and 0.3 is 0.2 less one bit."""
+    return math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-12)
+
+
 def _ranks(values: Sequence[float]) -> list[float]:
     order = sorted(range(len(values)), key=lambda i: values[i])
     ranks = [0.0] * len(values)
     i = 0
     while i < len(order):
         j = i
-        while j + 1 < len(order) and values[order[j + 1]] == values[order[i]]:
+        while j + 1 < len(order) and _same(values[order[j + 1]], values[order[i]]):
             j += 1
         average = (i + j) / 2 + 1  # ties share the average rank
         for k in range(i, j + 1):

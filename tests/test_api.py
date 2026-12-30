@@ -100,6 +100,43 @@ def test_status_providers_criteria_and_benchmarks(client):
     assert "general_qa" in names
 
 
+_HALF = "Great answer \ud83d"  # what cutting a text inside an emoji leaves in JavaScript
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/api/v1/evaluate/pairwise", {**PAIR, "output_a": _HALF}),
+        ("/api/v1/evaluate/pairwise", {**PAIR, "candidate_a_model": _HALF}),
+        ("/api/v1/evaluate/pairwise", {**PAIR, "instructions": _HALF}),
+        ("/api/v1/evaluate/pairwise", {**PAIR, "criteria": [_HALF]}),
+        (
+            "/api/v1/evaluate/reference",
+            {"task_description": "t", "output": "o", "reference": _HALF},
+        ),
+        ("/api/v1/evaluate/rag", {"question": "q", "contexts": ["c"], "answer": _HALF}),
+        ("/api/v1/evaluate/batch", {"rows": [{"id": _HALF, **PAIR}]}),
+        ("/api/v1/evaluate/batch", {"rows": [{**PAIR, "model_a": _HALF, "output_a": _HALF}]}),
+        ("/api/v1/jobs", {"rows": [{"id": _HALF, **PAIR}], "experiment": _HALF}),
+        ("/api/v1/datasets/validate", {"rows": [{"id": _HALF, **PAIR}]}),
+        (
+            "/api/v1/datasets/validate",
+            {"content": f"task_description,output\nt,{_HALF}\n", "format": "csv"},
+        ),
+    ],
+)
+def test_half_an_emoji_in_a_request_is_read_as_a_broken_character(client, path, body):
+    """Most of these were answered 500, and three 422 with a reason nobody could act on."""
+    response = client.post(
+        path, content=json.dumps(body), headers={"Content-Type": "application/json"}
+    )
+    assert response.status_code in (200, 202), response.text
+    assert "\ud83d" not in response.text.lower()
+    if response.status_code == 202:
+        job = _wait_for_job(client, response.json()["id"])
+        assert job["status"] == "completed" and job["experiment"] == "Great answer \ufffd"
+
+
 def test_status_survives_a_health_check_that_raises():
     """The status route answered 500 when a server listed its models in a way the check
     did not expect."""

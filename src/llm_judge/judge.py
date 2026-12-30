@@ -68,7 +68,7 @@ from .models import (
 )
 from .observe import Activity, ActivityCounter, observed
 from .panel import Orders, ask_members, merge_pairwise, named_warnings, verdict_summary
-from .parsing import parse_judge_result
+from .parsing import parse_judge_result, whole_text
 from .pointwise import run_pointwise
 from .prompts import (
     PROMPT_VERSION,
@@ -626,7 +626,7 @@ class Judge:
         """Reject empty text and truncate oversized text (recording a warning)."""
         if not isinstance(value, str) or not value.strip():
             raise ValidationError(f"'{field}' must be a non-empty string.")
-        return _truncate(field, value, self.settings.max_input_chars, warnings)
+        return _truncate(field, whole_text(value), self.settings.max_input_chars, warnings)
 
     def validate_instructions(
         self, instructions: str | None, warnings: list[EvaluationWarning]
@@ -636,7 +636,7 @@ class Judge:
             return None
         if not isinstance(instructions, str):
             raise ValidationError("'instructions' must be a string.")
-        instructions = instructions.strip()
+        instructions = whole_text(instructions.strip())
         if not instructions:
             return None
         limit = self.settings.max_instructions_chars

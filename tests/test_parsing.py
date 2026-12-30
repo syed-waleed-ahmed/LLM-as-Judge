@@ -5,7 +5,7 @@ import json
 import pytest
 
 from llm_judge.exceptions import ResponseParsingError
-from llm_judge.parsing import extract_json_object, parse_judge_result
+from llm_judge.parsing import extract_json_object, parse_judge_result, whole_text
 
 from .conftest import make_entry, make_payload
 
@@ -154,3 +154,19 @@ def test_half_a_surrogate_pair_in_a_reply_is_replaced():
         assert data["criteria"][0]["explanation"] == "good \ufffd"
         assert data["list"] == ["\ufffdx", {"deep": ["\U0001f600 ok", 7, None]}]
         json.dumps(data, ensure_ascii=False).encode("utf-8")
+
+
+def test_whole_text_copies_only_what_it_changes_and_goes_to_any_depth():
+    clean = {"a": ["x", {"b": 1.5, "c": None}], "d": "\U0001f600"}
+    assert whole_text(clean) is clean
+    broken = {"k\ud83d": ["x", {"b": "\udc00", "c": 7}], "z": "last"}
+    assert whole_text(broken) == {"k\ufffd": ["x", {"b": "\ufffd", "c": 7}], "z": "last"}
+    assert list(whole_text(broken)) == ["k\ufffd", "z"]  # the keys keep their order
+    assert broken["k\ud83d"][1]["b"] == "\udc00"  # and the caller's data is as it was
+    deep: list = ["\ud83d"]
+    for _ in range(50_000):  # far deeper than Python recurses
+        deep = [deep]
+    cleaned = whole_text(deep)
+    for _ in range(50_000):
+        cleaned = cleaned[0]
+    assert cleaned == ["\ufffd"]

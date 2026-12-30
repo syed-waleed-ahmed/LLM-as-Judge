@@ -79,22 +79,51 @@ def _json_objects(text: str) -> list[dict[str, Any]]:
     return found
 
 
-def _without_half_pairs(data: dict[str, Any]) -> None:
-    """Replace half surrogate pairs in the strings of a parsed reply, in place.
-
-    A model can end a reply inside an emoji or escape one half of it. No file, database or
-    JSON response takes such a string, so the row would be judged and then lost. Without
-    recursion, because a reply may be nested as deep as ``json.loads`` goes.
-    """
-    pending: list[Any] = [data]
+def _holds_half_pair(value: Any) -> bool:
+    pending = [value]
     while pending:
         node = pending.pop()
-        for key, value in list(node.items()) if isinstance(node, dict) else enumerate(node):
-            if isinstance(value, str):
-                if _HALF_PAIR.search(value):
-                    node[key] = _HALF_PAIR.sub("\ufffd", value)
-            elif isinstance(value, (dict, list)):
-                pending.append(value)
+        if isinstance(node, str):
+            if _HALF_PAIR.search(node):
+                return True
+        elif isinstance(node, list):
+            pending.extend(node)
+        elif isinstance(node, dict):
+            pending.extend(node.keys())
+            pending.extend(node.values())
+    return False
+
+
+def whole_text(value: Any) -> Any:
+    """``value`` with half surrogate pairs in its strings replaced by U+FFFD.
+
+    Half a pair is what is left of an emoji when a program that counts in UTF-16, such as a
+    browser, cuts a text inside one, or when a model stops there. It can't be written to a
+    file, a database or a request, so every text that comes in passes through here; browsers
+    replace it the same way. Lists and dicts are searched to any depth, without recursion,
+    and come back as they are if nothing in them changes. They are never changed in place.
+    """
+    if not _holds_half_pair(value):
+        return value
+    result: list[Any] = [None]
+    pending: list[tuple[Any, Any, Any]] = [(result, 0, value)]
+    while pending:
+        target, key, node = pending.pop()
+        if isinstance(node, str):
+            target[key] = _HALF_PAIR.sub("\ufffd", node)
+        elif isinstance(node, list):
+            target[key] = copy = [None] * len(node)
+            pending.extend((copy, index, item) for index, item in enumerate(node))
+        elif isinstance(node, dict):
+            fresh: dict[Any, Any] = {}
+            target[key] = fresh
+            for name, item in node.items():
+                name = _HALF_PAIR.sub("\ufffd", name) if isinstance(name, str) else name
+                fresh[name] = None  # now, so that the keys keep their order
+                pending.append((fresh, name, item))
+        else:
+            target[key] = node
+    return result[0]
 
 
 def extract_json_object(raw: str, *, expect: str | None = None) -> dict[str, Any]:
@@ -123,7 +152,7 @@ def extract_json_object(raw: str, *, expect: str | None = None) -> dict[str, Any
             raw_response=raw,
         )
     if _MAY_HOLD_HALF_PAIR.search(raw):
-        _without_half_pairs(data)
+        data = whole_text(data)
     return data
 
 

@@ -8,9 +8,10 @@ import random
 from collections.abc import Iterable, Sequence
 from typing import Literal, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ..exceptions import ValidationError
+from ..parsing import whole_text
 
 DatasetKind = Literal["pairwise", "pointwise", "reference"]
 KINDS: tuple[DatasetKind, ...] = ("pairwise", "pointwise", "reference")
@@ -46,6 +47,12 @@ class _Record(BaseModel):
 
     id: str = Field(..., min_length=1)
     task_description: str = Field(..., min_length=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _whole_text(cls, data: object) -> object:
+        # A JSON file can hold half a surrogate pair as an escape.
+        return whole_text(data)
 
 
 #: Accepted spellings of a human verdict (case-insensitive), and what they mean.

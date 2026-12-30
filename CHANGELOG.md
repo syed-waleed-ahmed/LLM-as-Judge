@@ -58,8 +58,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   wait one of them asked for.
 - A reply with half an emoji in it, which a model writes when it stops inside one or escapes one
   half, was accepted, and then the run could not be recorded: every judged row was lost on that
-  one character, and an empty experiment stayed behind. The half is now replaced when the reply
-  is read.
+  one character, and an empty experiment stayed behind. The half is now replaced by U+FFFD when
+  the reply is read.
+- The same half character in a text to judge, which a program that cuts a text inside an emoji
+  sends, was answered 500 by most REST routes, refused as "not a valid string" in a dataset
+  row, and ended a direct call with a `UnicodeEncodeError`. It is read as U+FFFD everywhere,
+  the way browsers read it, and the text is judged.
 - A reply that was cut off inside deep nesting, as when a small model repeats a bracket until
   its window is full, ended the evaluation with a `RecursionError` from the Ollama and
   OpenAI-compatible providers. It is now the cut-off reply it is, and the judge asks again.

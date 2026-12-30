@@ -103,6 +103,21 @@ def test_reader_errors(tmp_path, name, content, message):
         list(iter_rows(_write(tmp_path / name, content)))
 
 
+def test_half_an_emoji_in_a_row_is_read_as_a_broken_character(tmp_path):
+    """In the task it was "not a valid string"; in the model name, a traceback."""
+    half = "\ud83d"
+    row = {"id": f"r{half}", "task_description": f"t {half}", "output": "o", "model": half}
+    path = _jsonl(tmp_path / "d.jsonl", [row])
+    assert half not in path.read_text(encoding="utf-8")  # it is an escape in the file
+    records, report = load_dataset(path, settings=_settings())
+    assert report.ok
+    record = records[0]
+    assert (record.id, record.task_description, record.model) == ("r\ufffd", "t \ufffd", "\ufffd")
+    assert PairwiseRecord(id="1", task_description="t", output_a=half, output_b="b").output_a == (
+        "\ufffd"
+    )
+
+
 def test_reader_limits(tmp_path):
     path = _jsonl(tmp_path / "d.jsonl", [PAIR] * 5)
     with pytest.raises(DatasetError, match="JUDGE_MAX_DATASET_BYTES"):

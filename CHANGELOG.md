@@ -56,6 +56,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   remaining row instead of interrupting the run for `--resume`. The error of the last provider
   alone decided. A chain is now tried again if any of its providers can be, after the shortest
   wait one of them asked for.
+- A reply with half an emoji in it, which a model writes when it stops inside one or escapes one
+  half, was accepted, and then the run could not be recorded: every judged row was lost on that
+  one character, and an empty experiment stayed behind. The half is now replaced when the reply
+  is read.
 - A reply that was cut off inside deep nesting, as when a small model repeats a bracket until
   its window is full, ended the evaluation with a `RecursionError` from the Ollama and
   OpenAI-compatible providers. It is now the cut-off reply it is, and the judge asks again.

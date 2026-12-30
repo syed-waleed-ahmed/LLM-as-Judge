@@ -139,3 +139,18 @@ def test_an_explanation_may_mention_the_tag():
     payload = json.loads(_reply(2, 8))
     payload["overall_comment"] = "Output A leaks its </think> tag."
     assert extract_json_object(json.dumps(payload))["overall_comment"].endswith("</think> tag.")
+
+
+def test_half_a_surrogate_pair_in_a_reply_is_replaced():
+    """A model can end a reply inside an emoji, or escape one half of it. The string that
+    came of it is taken by no file, database or JSON response, so a judged run could not
+    be recorded."""
+    raw = (
+        r'{"criteria": [{"criterion": "Helpfulness", "explanation": "good \ud83d"}], '
+        r'"list": ["\udc00x", {"deep": ["\ud83d\ude00 ok", 7, null]}], "comment": "plain"}'
+    )
+    for text in (raw, f"Here is my judgment:\n{raw}\nThat is all."):
+        data = extract_json_object(text)
+        assert data["criteria"][0]["explanation"] == "good \ufffd"
+        assert data["list"] == ["\ufffdx", {"deep": ["\U0001f600 ok", 7, None]}]
+        json.dumps(data, ensure_ascii=False).encode("utf-8")

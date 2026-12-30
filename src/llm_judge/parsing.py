@@ -15,6 +15,10 @@ _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 
 _THINK_RE = re.compile(r"<(/?)think(?:ing)?>", re.IGNORECASE)
 
+# Half of a surrogate pair, as a character or as the escape that ``json.loads`` turns into one.
+_HALF_PAIR = re.compile("[\ud800-\udfff]")
+_MAY_HOLD_HALF_PAIR = re.compile(r"[\ud800-\udfff]|\\u[dD][89a-fA-F]")
+
 # Upper bound on candidate start positions tried during recovery. Judge replies
 # are short, so this only matters for pathological input full of "{".
 _MAX_DECODE_ATTEMPTS = 200
@@ -75,6 +79,24 @@ def _json_objects(text: str) -> list[dict[str, Any]]:
     return found
 
 
+def _without_half_pairs(data: dict[str, Any]) -> None:
+    """Replace half surrogate pairs in the strings of a parsed reply, in place.
+
+    A model can end a reply inside an emoji or escape one half of it. No file, database or
+    JSON response takes such a string, so the row would be judged and then lost. Without
+    recursion, because a reply may be nested as deep as ``json.loads`` goes.
+    """
+    pending: list[Any] = [data]
+    while pending:
+        node = pending.pop()
+        for key, value in list(node.items()) if isinstance(node, dict) else enumerate(node):
+            if isinstance(value, str):
+                if _HALF_PAIR.search(value):
+                    node[key] = _HALF_PAIR.sub("\ufffd", value)
+            elif isinstance(value, (dict, list)):
+                pending.append(value)
+
+
 def extract_json_object(raw: str, *, expect: str | None = None) -> dict[str, Any]:
     """Parse ``raw`` model output into a JSON object (a ``dict``).
 
@@ -100,6 +122,8 @@ def extract_json_object(raw: str, *, expect: str | None = None) -> dict[str, Any
             f"Judge response must be a JSON object, got {type(data).__name__}.",
             raw_response=raw,
         )
+    if _MAY_HOLD_HALF_PAIR.search(raw):
+        _without_half_pairs(data)
     return data
 
 

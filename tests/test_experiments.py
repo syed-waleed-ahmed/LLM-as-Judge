@@ -85,6 +85,19 @@ def test_record_and_read_a_run(store):
     assert store.list_experiments()[0].runs == 1
 
 
+def test_a_reply_with_half_an_emoji_can_be_recorded(store):
+    """Every row was judged, and then recording the run failed on that one character."""
+
+    def reply(messages):
+        return make_pointwise_payload(("Helpfulness", 7), feedback="Nice \ud83d")
+
+    judge = Judge(FnProvider(reply), Settings(_env_file=None))
+    records = [PointwiseRecord(id="r0", task_description="t", output="an answer")]
+    info = _record(store, records, judge=judge, criteria=["Helpfulness"])
+    assert info.status == "completed"
+    assert store.get_rows(info.id)[0].result["feedback"] == "Nice \ufffd"
+
+
 def test_raw_inputs_are_not_stored(store):
     records = load_sample("general_qa")
     info = _record(store, records)

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
+import os
 import sys
 from typing import Any
 
@@ -49,6 +51,7 @@ def _serve(args: argparse.Namespace) -> int:
             "the API server needs FastAPI and Uvicorn: pip install 'llm-as-judge-platform[api]'"
         ) from None
     settings = load_settings(args)
+    options = _proxy_options(settings.api_trusted_proxies)
     if args.host not in _LOCAL_HOSTS and not parse_keys(settings.api_keys):
         print(
             f"warning: serving on {args.host} without JUDGE_API_KEYS. Anyone who can reach "
@@ -56,15 +59,38 @@ def _serve(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
     print(f"LLM-as-Judge API on http://{args.host}:{args.port} (docs at /docs)")
-    options: dict[str, Any] = {}
     if settings.log_format == "json":
         # Uvicorn's own set-up would undo ours, and the API logs each request itself.
-        options = {"log_config": None, "access_log": False}
+        options |= {"log_config": None, "access_log": False}
     name = (args.log_level or settings.log_level).strip().lower()
     # Uvicorn has names of its own ("trace") and fails on any other, such as "warn".
     level = name if name in uvicorn.config.LOG_LEVELS else level_number(name)
     uvicorn.run(create_app(settings), host=args.host, port=args.port, log_level=level, **options)
     return 0
+
+
+def _proxy_options(trusted_proxies: str) -> dict[str, Any]:
+    """From whom Uvicorn believes X-Forwarded-For: the proxies that the operator named.
+
+    Left to itself it believes the server's own machine. A client there could then give
+    itself a new address with every request, and the rate limit would never reach it.
+    """
+    entries = [entry.strip() for entry in trusted_proxies.split(",") if entry.strip()]
+    for number, entry in enumerate(entries, start=1):
+        # As Uvicorn reads them. What it can't read, it takes for a name and never trusts.
+        read = ipaddress.ip_network if "/" in entry else ipaddress.ip_address
+        try:
+            read(entry)
+        except ValueError:
+            raise CliError(
+                f"JUDGE_API_TRUSTED_PROXIES: entry {number} is no IP address or network. Name "
+                "your reverse proxies like 127.0.0.1 or 10.0.0.0/8, comma-separated."
+            ) from None
+    # Uvicorn's own variable counts as the operator's word too.
+    trusted = ",".join(entries) or os.environ.get("FORWARDED_ALLOW_IPS", "").strip()
+    if not trusted:
+        return {"proxy_headers": False}
+    return {"proxy_headers": True, "forwarded_allow_ips": trusted}
 
 
 def add_providers(commands: Commands) -> None:

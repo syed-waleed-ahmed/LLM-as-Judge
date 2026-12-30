@@ -138,6 +138,9 @@ class Settings(BaseSettings):
     api_keys: str | None = Field(default=None, alias="JUDGE_API_KEYS", repr=False)
     api_admin_key: str | None = Field(default=None, alias="JUDGE_API_ADMIN_KEY", repr=False)
     api_rate_limit_per_minute: int = Field(default=60, ge=0, alias="JUDGE_API_RATE_LIMIT")
+    # The reverse proxies in front of `llm-judge serve`, as comma-separated addresses or
+    # networks. Only from them is X-Forwarded-For believed; empty: from nobody.
+    api_trusted_proxies: str = Field(default="", alias="JUDGE_API_TRUSTED_PROXIES")
     api_max_body_bytes: int = Field(default=1_000_000, gt=0, alias="JUDGE_API_MAX_BODY_BYTES")
     api_max_concurrent: int = Field(default=4, ge=1, le=64, alias="JUDGE_API_MAX_CONCURRENT")
     api_max_batch_rows: int = Field(default=50, ge=1, alias="JUDGE_API_MAX_BATCH_ROWS")

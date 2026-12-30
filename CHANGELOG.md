@@ -6,6 +6,29 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `JUDGE_API_TRUSTED_PROXIES`: the addresses or networks of the reverse proxies in front of
+  `llm-judge serve`. Behind them a request is rate limited by the visitor's address, not by
+  the proxy's.
+
+### Changed
+
+- The `api` extra needs Uvicorn 0.31 or newer, the first that reads a network in its list of
+  trusted proxies.
+
+### Security
+
+- `llm-judge serve` believed `X-Forwarded-For` from the machine it runs on, which is Uvicorn's
+  default. A client on that machine could name another address in every request. Each address
+  has a rate limit of its own, so the limit never reached that client, also not when it tried
+  one wrong key after another. The header is now believed only from the proxies named in
+  `JUDGE_API_TRUSTED_PROXIES`, and from nobody while that is empty. **If a reverse proxy on the
+  same machine fronts your API, set `JUDGE_API_TRUSTED_PROXIES=127.0.0.1`.** Without it every
+  visitor without a valid key has the proxy's address and shares one rate limit, and a redirect
+  names `http` where the proxy serves `https`. Uvicorn's own `FORWARDED_ALLOW_IPS` is still used
+  while the setting is empty.
+
 ### Fixed
 
 - A job that a restarted server could not finish, because it has another judge or other

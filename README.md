@@ -455,7 +455,9 @@ Protections, all configurable:
 
 - **API keys.** `JUDGE_API_KEYS` (comma-separated), sent as `X-API-Key` or `Authorization: Bearer`.
 - **Admin routes.** Deleting runs and listing all jobs are disabled unless `JUDGE_API_ADMIN_KEY` is set.
-- **Rate limiting.** A per-client limit, with `Retry-After` on 429.
+- **Rate limiting.** A per-client limit, with `Retry-After` on 429. A client is its API key
+  or, without a valid one, the address it connects from. Behind a reverse proxy that is the
+  proxy for everybody, until you name the proxy in `JUDGE_API_TRUSTED_PROXIES`.
 - **Size limit.** Request bodies over the limit get a 413.
 - **Concurrency cap.** Excess load gets a 503, so free-tier quotas aren't exhausted silently.
 
@@ -912,6 +914,7 @@ All settings are read from the environment (or `.env`). See
 | `JUDGE_API_KEYS` | — | Comma-separated keys required by `/api/v1` (open if unset). |
 | `JUDGE_API_ADMIN_KEY` | — | Enables admin routes (they're disabled if unset). |
 | `JUDGE_API_RATE_LIMIT` | `60` | Requests per minute per client (0 disables). |
+| `JUDGE_API_TRUSTED_PROXIES` | — | Comma-separated addresses or networks of the reverse proxies in front of `llm-judge serve`. Only from them is `X-Forwarded-For` believed (from nobody if unset). |
 | `JUDGE_API_MAX_BODY_BYTES` | `1000000` | Larger request bodies get 413. |
 | `JUDGE_API_MAX_CONCURRENT` | `4` | Concurrent evaluations before 503. |
 | `JUDGE_API_MAX_BATCH_ROWS` / `JUDGE_API_MAX_JOB_ROWS` | `50` / `1000` | Row limits for sync batches and jobs. |

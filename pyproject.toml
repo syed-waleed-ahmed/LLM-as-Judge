@@ -54,7 +54,7 @@ ui = ["streamlit>=1.56", "plotly>=5.20", "pandas>=1.4"]
 yaml = ["pyyaml>=6.0"]
 # PostgreSQL / Supabase experiment store (JUDGE_DB_PATH=postgresql://...).
 postgres = ["psycopg[binary]>=3.1"]
-api = ["fastapi>=0.110", "uvicorn>=0.29"]
+api = ["fastapi>=0.110", "uvicorn>=0.31"]
 # MkDocs 2.0 drops the plugin/theme system Material relies on, so stay on 1.x.
 docs = ["mkdocs>=1.6,<2", "mkdocs-material>=9.5,<10"]
 all = ["llm-as-judge-platform[ui,api,yaml,postgres]"]
@@ -67,7 +67,7 @@ dev = [
     "bandit[toml]>=1.7",
     "pre-commit>=3.5",
     "fastapi>=0.110",
-    "uvicorn>=0.29",
+    "uvicorn>=0.31",
     "ruff>=0.17,<0.18",  # pinned: formatter output differs between minor versions
     "mypy>=2.5,<2.6",  # pinned: inference (and so unused-ignore checks) varies by version
 ]

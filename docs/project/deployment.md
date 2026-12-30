@@ -172,7 +172,23 @@ Before exposing the API beyond localhost:
 
 - set `JUDGE_API_KEYS`;
 - keep `JUDGE_API_ADMIN_KEY` unset unless you need the admin routes;
-- tune the `JUDGE_API_*` limits (rate, body size, concurrency, rows, queue).
+- tune the `JUDGE_API_*` limits (rate, body size, concurrency, rows, queue);
+- behind a reverse proxy, set `JUDGE_API_TRUSTED_PROXIES`.
+
+A request without a valid key is rate limited by the address it comes from.
+Behind a reverse proxy that is the proxy's address for every visitor, so they
+share one allowance. Set `JUDGE_API_TRUSTED_PROXIES` to the address or network
+the proxy connects from, `127.0.0.1` if it runs on the same machine. Then
+`llm-judge serve` reads the visitor's address and the scheme from the proxy's
+`X-Forwarded-For` and `X-Forwarded-Proto`. It believes those headers from nobody
+else, so no client can pick an address for itself. The proxy has to write
+`X-Forwarded-For` itself, by adding the address it sees or by replacing the
+header. One that passes on what the client sent gives that choice back.
+
+While the setting is empty, Uvicorn's own `FORWARDED_ALLOW_IPS` is used if it is
+set. Only `llm-judge serve` reads `JUDGE_API_TRUSTED_PROXIES`. If you start a
+server around `create_app` yourself, give it its own option, which for Uvicorn is
+`--forwarded-allow-ips`: by default Uvicorn believes the machine it runs on.
 
 This project doesn't claim a free public host for the API. Run it on
 infrastructure you control, and put it behind TLS.

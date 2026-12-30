@@ -6,6 +6,44 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `JUDGE_API_TRUSTED_PROXIES`: the addresses or networks of the reverse proxies in front of
+  `llm-judge serve`. Behind them a request is rate limited by the visitor's address, not by
+  the proxy's.
+
+### Changed
+
+- The `api` extra needs Uvicorn 0.31 or newer, the first that reads a network in its list of
+  trusted proxies.
+
+### Security
+
+- `llm-judge serve` believed `X-Forwarded-For` from the machine it runs on, which is Uvicorn's
+  default. A client on that machine could name another address in every request. Each address
+  has a rate limit of its own, so the limit never reached that client, also not when it tried
+  one wrong key after another. The header is now believed only from the proxies named in
+  `JUDGE_API_TRUSTED_PROXIES`, and from nobody while that is empty. **If a reverse proxy on the
+  same machine fronts your API, set `JUDGE_API_TRUSTED_PROXIES=127.0.0.1`.** Without it every
+  visitor without a valid key has the proxy's address and shares one rate limit, and a redirect
+  names `http` where the proxy serves `https`. Uvicorn's own `FORWARDED_ALLOW_IPS` is still used
+  while the setting is empty.
+
+### Fixed
+
+- A job that a restarted server could not finish, because it has another judge or other
+  settings than the server that began the job, showed none of the rows that were already judged
+  and counted none as done. After one more restart it showed them and still counted none. A job
+  that waits for the next start counted none either. Such a job now shows and counts its judged
+  rows as soon as it stops.
+- Two jobs that were queued within one tick of the clock, which is up to 16 ms on Windows,
+  could continue in the other order after a restart. A later job now always has the higher
+  number, also after the clock was set back.
+- The tie-margin table of `validate` could give the run's own margin another agreement than the
+  first line of the report. It decided every winner again from the stored scores, which keep
+  four decimals, so a gap that was just above the margin counted as a tie. That row now has the
+  verdicts of the run.
+
 ## [2.8.0] - 2026-12-30
 
 A release of fixes. A second audit of the whole platform found results that were wrong, lost or

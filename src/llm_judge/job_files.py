@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import os
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -21,6 +22,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
+from .datasets import DatasetKind
 from .datasets.runner import EvaluationResult, read_checkpoint
 from .exceptions import ConfigurationError
 from .file_lock import lock_file, unlock_file
@@ -36,7 +38,7 @@ class StoredJob(BaseModel):
     """The content of a job's file."""
 
     version: Literal[1] = 1
-    #: Orders the jobs of one second.
+    #: Orders the jobs: a later one has a higher number. It starts as the time of the clock.
     created_ns: int
     info: JobInfo
     payload_hash: str
@@ -65,6 +67,9 @@ class JobFolder:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
         self.path.mkdir(parents=True, exist_ok=True, mode=0o700)
+        #: The number of the newest job. The clock alone doesn't order two jobs: on Windows
+        #: it can stand still for 16 ms.
+        self._newest = 0
         self._lock = (self.path / "in-use.lock").open("ab")
         if not lock_file(self._lock):
             self._lock.close()
@@ -85,9 +90,10 @@ class JobFolder:
 
     def add(self, job: Job, payload: dict[str, Any]) -> None:
         """Keep a new job with the request that a restarted server needs to continue it."""
+        self._newest = max(time.time_ns(), self._newest + 1)
         self._write(
             StoredJob(
-                created_ns=time.time_ns(),
+                created_ns=self._newest,
                 info=job.info(),
                 payload_hash=job.payload_hash,
                 idempotency_key=job.idempotency_key,
@@ -133,18 +139,27 @@ class JobFolder:
         for path in self.path.glob("*.jsonl"):
             if not self._file(path.stem).exists():
                 self.delete(path.stem)
-        return sorted(jobs, key=lambda job: job.created_ns)
+        jobs.sort(key=lambda job: job.created_ns)
+        if jobs:  # the jobs of this server come after them, even if the clock was set back
+            self._newest = max(self._newest, jobs[-1].created_ns)
+        return jobs
 
     def results(self, stored: StoredJob) -> list[StoredResult]:
         """The judged rows of a job that has ended."""
-        path = self.checkpoint(stored.info.id)
+        # No ids: a server that died while it cancelled the job had no time to note the order.
+        return self.judged(stored.info.id, stored.info.kind, stored.row_ids)
+
+    def judged(
+        self, job_id: str, kind: DatasetKind, order: Sequence[str] = ()
+    ) -> list[StoredResult]:
+        """The rows in a job's checkpoint: those of ``order``, or all in the order judged."""
+        path = self.checkpoint(job_id)
         if not path.exists():
             return []
-        entries = read_checkpoint(path, stored.info.kind)
-        # A server that died while it cancelled the job had no time to note the order.
+        entries = read_checkpoint(path, kind)
         return [
-            StoredResult(row_id, entry.ok, entry.error, entry.evaluation(stored.info.kind))
-            for row_id in stored.row_ids or entries
+            StoredResult(row_id, entry.ok, entry.error, entry.evaluation(kind))
+            for row_id in order or entries
             if (entry := entries.get(row_id))
         ]
 

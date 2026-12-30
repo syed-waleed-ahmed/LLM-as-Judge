@@ -17,9 +17,11 @@ with warnings.catch_warnings():
 
 from llm_judge.api import create_app
 from llm_judge.config import Settings
+from llm_judge.datasets import PairwiseRecord
 from llm_judge.exceptions import ConfigurationError
 from llm_judge.experiments import ExperimentStore
 from llm_judge.job_files import KEEP_DAYS, JobFolder
+from llm_judge.jobs import Job, JobManager
 from llm_judge.judge import Judge
 
 from .conftest import FnProvider, make_entry, make_payload, slots
@@ -232,6 +234,55 @@ def test_a_job_is_not_continued_by_another_judge(folder, store):
         assert second.ended(untouched)["status"] == "completed"  # no row was judged yet
 
 
+def test_a_job_that_another_judge_ends_keeps_the_rows_of_the_first(folder, store):
+    """It showed none of them and counted none, and the next server showed them uncounted."""
+    with Server(folder, store, hold_after=2) as first:
+        job_id = first.submit()
+        assert first.holding.wait(20)
+        first.stop_now()
+    for restart in range(2):
+        with Server(folder, store, model="another-model") as later:
+            job = later.ended(job_id)
+            assert (job["status"], job["done"], job["total"]) == ("failed", 3, 4), restart
+            rows = later.get(job_id, "/rows")
+            assert [row["id"] for row in rows["rows"]] == ["r0", "r1", "r2"], restart
+            assert rows["total"] == 3 and all(row["ok"] for row in rows["rows"])
+        assert later.judged == []
+    assert _texts_in(folder) == []
+
+
+def test_a_job_whose_judged_rows_cannot_be_read_still_ends(folder, store):
+    with Server(folder, store, hold_after=1) as first:
+        job_id = first.submit()
+        assert first.holding.wait(20)
+        first.stop_now()
+    (folder / f"{job_id}.jsonl").write_text("nothing that a run wrote\n{}\n", "utf-8")
+    with Server(folder, store) as second:
+        job = second.ended(job_id)
+        assert (job["status"], job["done"]) == ("failed", 0)
+        assert second.get(job_id, "/rows")["total"] == 0
+        assert second.ended(second.submit("another"))["status"] == "completed"
+    assert json.loads((folder / f"{job_id}.json").read_text("utf-8"))["payload"] is None
+
+
+def test_a_job_that_fails_before_a_row_was_judged_has_none(folder):
+    def broken(records, stop, progress):
+        raise RuntimeError("no judge today")
+
+    queue = JobManager(folder=JobFolder(folder))
+    record = PairwiseRecord(id="1", task_description="t", output_a="a", output_b="b")
+    job, _ = queue.submit([record], "pairwise", broken, payload={})
+    assert job.wait(20)
+    assert (job.status, job.error, job.done, list(job.rows())) == (
+        "failed",
+        "no judge today",
+        0,
+        [],
+    )
+    queue.shutdown()
+    assert json.loads((folder / f"{job.id}.json").read_text("utf-8"))["info"]["status"] == "failed"
+
+
 def test_a_server_that_cannot_judge_leaves_the_job_for_the_next_start(folder, store):
     with Server(folder, store, hold_after=1) as first:
         job_id = first.submit()
@@ -241,6 +292,8 @@ def test_a_server_that_cannot_judge_leaves_the_job_for_the_next_start(folder, st
     with TestClient(create_app(broken, store=store)) as client:
         job = client.get(f"/api/v1/jobs/{job_id}").json()
         assert job["status"] == "failed" and "GROQ_API_KEY" in job["error"]
+        # The row in progress was finished when the first server stopped.
+        assert job["done"] == client.get(f"/api/v1/jobs/{job_id}/rows").json()["total"] == 2
     with Server(folder, store) as second:
         assert second.ended(job_id)["status"] == "completed"
 
@@ -265,6 +318,28 @@ def test_a_job_deleted_while_it_waits_for_the_next_start_does_not_come_back(fold
         # The row in progress was finished when the first server stopped.
         assert (job["status"], second.get(job_id, "/rows")["total"]) == ("cancelled", 2)
     assert second.judged == [] and store.count_runs() == 0
+
+
+def test_jobs_added_in_one_tick_of_the_clock_keep_their_order(folder, monkeypatch):
+    """The clock of Windows can stand still for 16 ms. Two jobs of one tick had the same
+    number, and a restarted server continued them in the order of their file names."""
+    ids = ["f", "e", "d", "c", "b", "a"]
+    kept = JobFolder(folder)
+    with monkeypatch.context() as clock:
+        clock.setattr("llm_judge.job_files.time.time_ns", lambda: 1_000)
+        for job_id in ids:
+            kept.add(Job(id=job_id, kind="pairwise", total=1, payload_hash="h"), {})
+    assert [stored.info.id for stored in kept.load()] == ids
+    kept.close()
+
+    # Nor does a clock that was set back put the jobs of the next server in front of them.
+    later = JobFolder(folder)
+    later.load()
+    with monkeypatch.context() as clock:
+        clock.setattr("llm_judge.job_files.time.time_ns", lambda: 5)
+        later.add(Job(id="0", kind="pairwise", total=1, payload_hash="h"), {})
+    assert [stored.info.id for stored in later.load()] == [*ids, "0"]
+    later.close()
 
 
 def test_two_servers_cannot_share_a_folder(folder, store):

@@ -393,7 +393,9 @@ def test_api_keys_are_enforced():
     assert client.get("/api/v1/system/status", headers={"X-API-Key": "k1"}).json()["auth_required"]
 
 
-def _status_below(app, root_path: str, headers: dict[str, str] | None = None) -> int:
+def _status_below(
+    app, root_path: str, headers: dict[str, str] | None = None, peer: str = "203.0.113.7"
+) -> int:
     """GET /api/v1/criteria as uvicorn passes it on when started with --root-path."""
     import asyncio
 
@@ -410,7 +412,7 @@ def _status_below(app, root_path: str, headers: dict[str, str] | None = None) ->
         "query_string": b"",
         "root_path": root_path,
         "headers": [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()],
-        "client": ("203.0.113.7", 40000),
+        "client": (peer, 40000),
         "server": ("testserver", 80),
         "state": {},
     }
@@ -956,6 +958,82 @@ def test_serve_warns_when_the_keys_setting_holds_no_key(keys, monkeypatch, capsy
     monkeypatch.setattr(config_module, "get_settings", lambda: _settings(api_keys=keys))
     assert main(["serve", "--host", "0.0.0.0"]) == 0
     assert "without JUDGE_API_KEYS" in capsys.readouterr().err
+
+
+def _served(monkeypatch, **overrides):
+    """The app of `llm-judge serve` inside the layers that Uvicorn puts around it."""
+    made = {}
+
+    def run(app, **options):
+        config = uvicorn.Config(app, **{**options, "log_config": None})
+        config.load()  # builds what a running server would serve, and opens no port
+        made["app"] = config.loaded_app
+
+    monkeypatch.setattr(uvicorn, "run", run)
+    monkeypatch.setattr(config_module, "get_settings", lambda: _settings(**overrides))
+    assert main(["serve"]) == 0
+    return made["app"]
+
+
+def _visits(app, peer: str, *forwarded_for: str) -> list[int]:
+    return [_status_below(app, "", {"X-Forwarded-For": v}, peer=peer) for v in forwarded_for]
+
+
+def test_serve_believes_a_forwarded_address_from_nobody_it_was_not_told_of(monkeypatch):
+    """Uvicorn believes the header from the server's own machine. A client there had a new
+    address for every request, and so a rate limit that never came."""
+    monkeypatch.delenv("FORWARDED_ALLOW_IPS", raising=False)
+    app = _served(monkeypatch, api_rate_limit_per_minute=3)
+    visitors = [f"198.51.100.{n}" for n in range(5)]
+    assert _visits(app, "127.0.0.1", *visitors) == [200, 200, 200, 429, 429]
+
+
+def test_serve_believes_the_proxies_it_was_told_of(monkeypatch):
+    monkeypatch.delenv("FORWARDED_ALLOW_IPS", raising=False)
+    app = _served(
+        monkeypatch, api_rate_limit_per_minute=2, api_trusted_proxies="10.0.0.9, 10.1.0.0/16"
+    )
+    one, other = "198.51.100.1", "198.51.100.2"
+    # Behind the proxy, every visitor has an allowance of their own...
+    assert _visits(app, "10.0.0.9", one, other, one, one) == [200, 200, 200, 429]
+    # ...and keeps it whatever address they wrote in front of the one the proxy added.
+    assert _visits(app, "10.1.2.3", f"203.0.113.50, {one}") == [429]
+    # Anybody else is the address they connect from.
+    assert _visits(app, "192.0.2.4", "198.51.100.7", "198.51.100.8", "198.51.100.9") == [
+        200,
+        200,
+        429,
+    ]
+
+
+def test_serve_leaves_uvicorns_own_setting_in_force_when_ours_is_empty(monkeypatch):
+    calls = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: calls.update(kw))
+    monkeypatch.delenv("FORWARDED_ALLOW_IPS", raising=False)
+    monkeypatch.setattr(config_module, "get_settings", lambda: _settings())
+    assert main(["serve"]) == 0
+    assert calls["proxy_headers"] is False and "forwarded_allow_ips" not in calls
+
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", "10.0.0.9")
+    assert main(["serve"]) == 0
+    assert (calls["proxy_headers"], calls["forwarded_allow_ips"]) == (True, "10.0.0.9")
+
+    ours = _settings(api_trusted_proxies=" 10.0.0.1 ,::1,")
+    monkeypatch.setattr(config_module, "get_settings", lambda: ours)
+    assert main(["serve"]) == 0
+    assert (calls["proxy_headers"], calls["forwarded_allow_ips"]) == (True, "10.0.0.1,::1")
+
+
+@pytest.mark.parametrize(
+    "value", ["127.0.0.l", "proxy.internal", "10.0.0.5/8", "*", "10.0.0.1 10.0.0.2", "10.0.0.1,x"]
+)
+def test_serve_refuses_a_trusted_proxy_that_is_no_address(value, monkeypatch, capsys):
+    """Uvicorn takes such a value without a word, and then believes nobody."""
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: pytest.fail("the server started"))
+    monkeypatch.setattr(config_module, "get_settings", lambda: _settings(api_trusted_proxies=value))
+    assert main(["serve"]) == 2
+    message = capsys.readouterr().err
+    assert "JUDGE_API_TRUSTED_PROXIES" in message and value not in message
 
 
 def test_the_mitigation_override_keeps_the_judges_cache_and_rate_limit_pause():

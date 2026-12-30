@@ -6,6 +6,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- The tie-margin table of `validate` could give the run's own margin another agreement than the
+  first line of the report. It decided every winner again from the stored scores, which keep
+  four decimals, so a gap that was just above the margin counted as a tie. That row now has the
+  verdicts of the run.
+
 ## [2.8.0] - 2026-12-30
 
 A release of fixes. A second audit of the whole platform found results that were wrong, lost or

@@ -25,7 +25,13 @@ from llm_judge.models import JudgeResult
 from llm_judge.providers import MockProvider
 from llm_judge.reliability import cohen_kappa
 
-from .conftest import PositionBiasedProvider, SlotAwareProvider, make_entry, make_payload
+from .conftest import (
+    FakeProvider,
+    PositionBiasedProvider,
+    SlotAwareProvider,
+    make_entry,
+    make_payload,
+)
 
 PAIR = {"task_description": "t", "output_a": "a", "output_b": "b"}
 
@@ -313,6 +319,20 @@ def test_an_unusual_tie_margin_is_added_to_the_sweep():
     margins = [p.tie_margin for p in report.tie_margins]
     assert 0.07 in margins
     assert margins == sorted(margins)
+
+
+def test_the_row_of_the_runs_own_margin_is_the_run():
+    """A result keeps four decimals of a score, so 7/9 and 6/9 are 0.1111 apart there: a tie
+    at that margin, although the run, which had every digit, found A ahead."""
+    settings = _settings(tie_margin=0.1111)
+    judge = Judge(FakeProvider(make_payload(make_entry("Helpfulness", 8, 7))), settings)
+    run = DatasetRunner(judge, ["Helpfulness"]).run([_record(human_winner="A")])
+    assert run.outcomes[0].result.overall_winner.value == "A"
+
+    report = measure_human_agreement(run.outcomes, tie_margin=settings.tie_margin)
+    [own] = [point for point in report.tie_margins if point.current]
+    assert (own.agreement, own.judge_tie_rate) == (report.agreement.value, 0.0)
+    assert "| 0.1111 (this run) | 100.0% |" in human_agreement_markdown(report)
 
 
 def test_unlabelled_and_failed_rows_are_counted_not_scored():

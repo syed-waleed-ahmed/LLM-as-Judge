@@ -101,7 +101,10 @@ class LengthCheck(BaseModel):
 
 
 class TieMarginPoint(BaseModel):
-    """Agreement if the stored scores were turned into winners with this tie margin."""
+    """Agreement if the stored scores were turned into winners with this tie margin.
+
+    The point of the run's own margin has the verdicts of the run.
+    """
 
     tie_margin: float
     agreement: float
@@ -456,7 +459,12 @@ def _tie_margins(items: list[_Item], current: float | None) -> list[TieMarginPoi
     votes = sum(len(item.votes) for item in items)
     points = []
     for margin in sorted(margins):
-        verdicts = [decide_winner(i.score_a, i.score_b, margin).value for i in items]
+        # At its own margin the run is the answer. A stored score has four decimals, which
+        # can turn a gap that was just above the margin into a tie.
+        verdicts = [
+            i.verdict if margin == current else decide_winner(i.score_a, i.score_b, margin).value
+            for i in items
+        ]
         pairs = list(zip(items, verdicts, strict=True))
         kappa = _kappa([_kappa_counts(item, verdict) for item, verdict in pairs])
         points.append(

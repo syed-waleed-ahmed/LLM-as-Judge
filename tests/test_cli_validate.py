@@ -135,6 +135,17 @@ def test_labels_that_cannot_be_used_are_refused_before_judging(
     assert not (tmp_path / "out.jsonl").exists()
 
 
+@pytest.mark.parametrize("choice", [("--limit", "2"), ("--sample", "1", "--seed", "3")])
+def test_chosen_rows_without_a_label_are_refused_before_judging(tmp_path, capsys, choice):
+    """They were judged first, and then the report asked for a human_score column."""
+    rows = [_graded(1), _graded(2), _graded(3, 0.7), _graded(4, 0.2)]
+    assert _validate(tmp_path, rows, "--pass-threshold", "0.5", *choice) == 2
+    printed = capsys.readouterr()
+    assert "has a human label" in printed.err
+    assert "Evaluating" not in printed.err
+    assert not (tmp_path / "out.jsonl").exists()
+
+
 @pytest.mark.parametrize("scale", ["5", "5-1", "1-1", "a-b", "1 to 5"])
 def test_an_unreadable_scale_is_a_usage_error(tmp_path, capsys, scale):
     with pytest.raises(SystemExit):

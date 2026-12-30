@@ -168,6 +168,15 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   an exact tie into the bar "A ahead by 0.0 to 0.1", in A's colour when the tie margin is 0.
   The bars are centred on 0, 0.1, 0.2 and so on now, alike on both sides, and a tie has the
   neutral bar in the middle.
+- `--workers -1` ended `rank`, `batch` and the other commands in a traceback from the thread
+  pool, and `--workers 0` ran with the default number without saying so. The option takes a
+  whole number from 1 up, like `--max-calls`, and anything else is a usage error.
+- `--no-checkpoint` together with `--resume`, or with `--checkpoint`, was taken without a word:
+  the run kept no checkpoint and judged every row again. Both pairs are a usage error now,
+  before any row is read.
+- `validate --pass-threshold` with `--limit` or `--sample` could choose rows of which none has a
+  human label. It judged them and then asked for a `human_score` column that the file already
+  has. It stops before the first call now and says that the chosen rows have no label.
 - The REST API answered 400 with the server's file path when its store could not be opened, as
   if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
   server's log.

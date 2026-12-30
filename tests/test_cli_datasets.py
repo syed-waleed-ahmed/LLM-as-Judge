@@ -276,6 +276,40 @@ def test_max_calls_must_be_positive(tmp_path, capsys):
     assert "at least 1" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("value", ["0", "-1", "two"])
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["batch", "--input", "x.csv", "--output", "y.csv"],
+        ["rank", "--task", "t", "--candidates-file", "c.json"],
+    ],
+    ids=["batch", "rank"],
+)
+def test_workers_must_be_a_number_from_one_up(command, value, capsys):
+    """-1 ended in a traceback from the thread pool, and 0 was read as the default."""
+    with pytest.raises(SystemExit) as stopped:
+        main([*command, "--workers", value])
+    assert stopped.value.code == 2
+    assert "--workers: must be a whole number, at least 1" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "options",
+    [["--no-checkpoint", "--resume"], ["--checkpoint", "run.ck", "--no-checkpoint"]],
+    ids=["resume", "checkpoint"],
+)
+@pytest.mark.parametrize("command", ["batch", "validate", "stress"])
+def test_checkpoint_options_that_rule_each_other_out_are_refused(
+    command, options, tmp_path, capsys
+):
+    """Both were taken before, and every row was judged again without a word."""
+    data = _pairs(tmp_path, "one", "two")
+    out = tmp_path / "out.csv"
+    assert main([command, "--input", str(data), "--output", str(out), *options]) == 2
+    assert f"use either {options[0]} or {options[-1]}" in capsys.readouterr().err
+    assert not out.exists()
+
+
 def test_results_that_cannot_be_written_are_refused_before_any_evaluation(
     tmp_path, capsys, monkeypatch
 ):

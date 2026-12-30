@@ -19,6 +19,7 @@ from .common import (
     add_instructions_options,
     add_json_option,
     add_task_options,
+    at_least_one,
     build_judge,
     chosen_criteria,
     given_criteria,
@@ -139,7 +140,7 @@ def add_rank(commands: Commands) -> None:
         help="round_robin compares every pair; pointwise grades each candidate (cheaper).",
     )
     add_criteria_options(p, default="Helpfulness")
-    p.add_argument("--workers", type=int, default=None, help="Max concurrent requests.")
+    p.add_argument("--workers", type=at_least_one, default=None, help="Max concurrent requests.")
     p.add_argument(
         "--mitigate-bias",
         action="store_true",

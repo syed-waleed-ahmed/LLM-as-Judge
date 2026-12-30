@@ -39,6 +39,7 @@ from .common import (
     Commands,
     add_criteria_options,
     add_instructions_options,
+    at_least_one,
     build_judge,
     chosen_criteria,
     given_criteria,
@@ -114,7 +115,7 @@ def _add_row_options(p: argparse.ArgumentParser, *, labelled: bool = False) -> N
         default="Helpfulness, or Correctness,Completeness for reference datasets (benchmark "
         "samples use their own)",
     )
-    p.add_argument("--workers", type=int, default=None, help="Max concurrent requests.")
+    p.add_argument("--workers", type=at_least_one, default=None, help="Max concurrent requests.")
     if labelled:
         p.add_argument(
             "--single-order",
@@ -142,13 +143,6 @@ def _add_row_options(p: argparse.ArgumentParser, *, labelled: bool = False) -> N
     add_instructions_options(p)
 
 
-def _call_limit(value: str) -> int:
-    number = int(value)
-    if number < 1:
-        raise argparse.ArgumentTypeError("must be at least 1")
-    return number
-
-
 def _add_checkpoint_options(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--checkpoint",
@@ -158,7 +152,7 @@ def _add_checkpoint_options(p: argparse.ArgumentParser) -> None:
     )
     p.add_argument(
         "--max-calls",
-        type=_call_limit,
+        type=at_least_one,
         default=None,
         help="Stop after N judge requests and keep the checkpoint, e.g. to spread a run over "
         "several days of a free tier. Repair retries count; requests refused by a rate limit "
@@ -336,7 +330,12 @@ def _record_if_asked(
 
 
 def _checkpoint_path(args: argparse.Namespace) -> Path | None:
+    """Where the run notes its finished rows, or None for a run that keeps no such file."""
     if args.no_checkpoint:
+        if args.resume:
+            raise CliError("use either --no-checkpoint or --resume: there is nothing to resume")
+        if args.checkpoint:
+            raise CliError("use either --checkpoint or --no-checkpoint")
         return None
     return Path(args.checkpoint or f"{args.output}.checkpoint.jsonl")
 
@@ -380,10 +379,10 @@ def add_batch(commands: Commands) -> None:
 
 
 def _batch(args: argparse.Namespace) -> int:
+    checkpoint = _checkpoint_path(args)
     _check_output_path(args.output)
     records = _select(args, _load_records(args, args.input, args.kind))
     criteria = given_criteria(args)
-    checkpoint = _checkpoint_path(args)
     report, judge = _run(args, records, criteria, checkpoint)
     written = _write_results(report.outcomes, args.output)
     summary = summarize(report)
@@ -434,10 +433,15 @@ def add_validate(commands: Commands) -> None:
 
 
 def _validate(args: argparse.Namespace) -> int:
+    checkpoint = _checkpoint_path(args)
     _check_output_path(args.output)
     records = _select(args, _to_validate(args, _load_records(args, args.input, None)))
+    if not any(_is_labelled(r) for r in records):
+        raise CliError(
+            f"none of the {len(records)} row(s) chosen with --limit or --sample has a human "
+            "label, so the judge can't be compared with people; choose more rows"
+        )
     criteria = given_criteria(args)
-    checkpoint = _checkpoint_path(args)
     run, judge = _run(args, records, criteria, checkpoint)
     written = _write_results(run.outcomes, args.output)
     _record_if_asked(args, run, judge, args.input)
@@ -503,9 +507,9 @@ def add_stress(commands: Commands) -> None:
 
 
 def _stress(args: argparse.Namespace) -> int:
+    checkpoint = _checkpoint_path(args)
     _check_output_path(args.output)
     records = _select(args, _load_records(args, args.input, args.kind))
-    checkpoint = _checkpoint_path(args)
     judge, workers = _judge_and_workers(args)
     changes = changes_for(judge, kind_of(records[0]), args.changes)
     times = 1 + len(changes)

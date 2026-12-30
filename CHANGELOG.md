@@ -6,6 +6,18 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.9.0] - 2026-12-30
+
+A small release of fixes for the REST API and for `validate`. `llm-judge serve` no longer believes
+a forwarded address from the machine it runs on, a job that stops after a restart shows the rows
+it had judged, and the tie-margin table agrees with the report.
+
+Before you upgrade:
+
+- If a reverse proxy on the same machine fronts your API, set
+  `JUDGE_API_TRUSTED_PROXIES=127.0.0.1`. The Security entry below says what happens without it.
+- The `api` extra needs Uvicorn 0.31 or newer.
+
 ### Added
 
 - `JUDGE_API_TRUSTED_PROXIES`: the addresses or networks of the reverse proxies in front of
@@ -1441,7 +1453,8 @@ of scripts into an installable, tested, and documented framework.
 - Legacy flat modules (`config.py`, `judge.py`, `prompts.py`) superseded by the
   package.
 
-[Unreleased]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.8.0...HEAD
+[Unreleased]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.9.0...HEAD
+[2.9.0]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.8.0...v2.9.0
 [2.8.0]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.7.0...v2.8.0
 [2.7.0]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.6.4...v2.7.0
 [2.6.4]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.6.3...v2.6.4

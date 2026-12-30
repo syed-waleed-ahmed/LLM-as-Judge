@@ -6,6 +6,29 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-30
+
+A release of fixes. A second audit of the whole platform found results that were wrong, lost or
+misleading in particular situations, and places where a key or a password could reach the wrong
+server or an error message. The release also adds a setting for the reply length of
+OpenAI-compatible servers and two warnings.
+
+Before you upgrade:
+
+- Settings are read only under their documented names, the ones in `.env.example`. A bare name
+  that used to work, such as `OPENAI_API_KEY`, `TEMPERATURE` or `DB_PATH`, is no longer read:
+  write `JUDGE_OPENAI_API_KEY`, `JUDGE_TEMPERATURE` or `JUDGE_DB_PATH`. `GROQ_API_KEY`,
+  `GROQ_MODEL`, `LOG_LEVEL` and `LOG_FORMAT` are documented names and stay.
+- `JUDGE_OPENAI_API_KEY` goes only to the server in `JUDGE_OPENAI_BASE_URL`. An embeddings
+  endpoint on another host or port that needs the same key must be given it in
+  `JUDGE_EMBEDDINGS_API_KEY`.
+- A dataset file with capitalised field names, such as `Reference` or `ID`, is read with those
+  columns now. It can get another kind and other ids than before, so its rows are judged again
+  and don't pair up with those of an earlier run in a comparison.
+- `--workers 0`, and `--no-checkpoint` together with `--resume` or `--checkpoint`, are usage
+  errors. A command whose results went to a file beside the one asked for ends with exit code 1.
+- Judge agreement between two runs counts only the rows that both runs judged word for word.
+
 ### Added
 
 - `JUDGE_OPENAI_MAX_TOKENS` sets the longest reply of an OpenAI-compatible server. Without it some
@@ -1380,7 +1403,8 @@ of scripts into an installable, tested, and documented framework.
 - Legacy flat modules (`config.py`, `judge.py`, `prompts.py`) superseded by the
   package.
 
-[Unreleased]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.7.0...HEAD
+[Unreleased]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.8.0...HEAD
+[2.8.0]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.7.0...v2.8.0
 [2.7.0]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.6.4...v2.7.0
 [2.6.4]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.6.3...v2.6.4
 [2.6.3]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.6.2...v2.6.3

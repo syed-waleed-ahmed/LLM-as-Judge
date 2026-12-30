@@ -67,15 +67,24 @@ def _record(store, records: Sequence[Any], fn: Fn, name: str, **where: Any) -> R
     return record_dataset_run(store, report, judge, name=name, **where)
 
 
-def _graded(store, score: float, name: str, experiment: str = "bot", **where: Any) -> RunInfo:
-    """Six graded rows around ``score``."""
+def _graded(
+    store,
+    score: float,
+    name: str,
+    experiment: str = "bot",
+    *,
+    output: str | None = None,
+    **where: Any,
+) -> RunInfo:
+    """Six graded rows around ``score``. Their outputs hold the run's name, or ``output``."""
+    word = output or name
     records = [
-        PointwiseRecord(id=f"q{i}", task_description=f"Task {i}", output=f"{name} {i}")
+        PointwiseRecord(id=f"q{i}", task_description=f"Task {i}", output=f"{word} {i}")
         for i in range(6)
     ]
 
     def fn(text: str) -> dict[str, Any]:
-        row = next(i for i in range(6) if f"{name} {i}" in text)
+        row = next(i for i in range(6) if f"{word} {i}" in text)
         return make_pointwise_payload(("Clarity", score + 0.1 * (row % 3)))
 
     return _record(store, records, fn, name, experiment=experiment, **where)
@@ -297,7 +306,17 @@ def test_a_run_choice_that_the_filters_hide_is_replaced(start, store):
 
 
 def test_reliability_links_to_the_rows_where_two_judges_differ(start, store):
-    first, second = _graded(store, 5, "first"), _graded(store, 7, "second")
+    first = _graded(store, 5, "first", output="answer")
+    second = _graded(store, 7, "second", output="answer")
     links = _links(start("reliability"))
     query = links["See the rows where they differ"]
     assert first.id in query and second.id in query
+
+
+def test_reliability_pairs_no_rows_of_two_runs_over_other_outputs(start, store):
+    """Two versions of a model are not two judges: their rows share ids and tasks, not texts."""
+    _graded(store, 5, "first")
+    _graded(store, 7, "second")
+    at = start("reliability")
+    assert "See the rows where they differ" not in _links(at)
+    assert any("other texts" in caption.value for caption in at.caption)

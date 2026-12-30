@@ -113,21 +113,26 @@ def test_a_wait_the_retries_cannot_cover_is_reported_as_a_spent_quota(waits):
     assert waits == []
 
 
-def test_a_spent_provider_quota_stops_a_dataset_run_instead_of_failing_every_row(waits):
-    class _Spent(_RateLimitedOnce):
-        def complete_json(self, messages):
-            if self.calls >= 2:
-                self.calls += 1
-                raise ProviderError("429", retryable=True, retry_after=864)
-            self.calls += 1
-            return json.dumps(PAYLOAD)
+class _SpentAfterTwo(_RateLimitedOnce):
+    """Answers twice, then its daily quota is used up."""
 
-    provider = _Spent(None)
-    records = [
+    def complete_json(self, messages):
+        self.calls += 1
+        if self.calls > 2:
+            raise ProviderError("429", retryable=True, retry_after=864)
+        return json.dumps(PAYLOAD)
+
+
+def _twenty_pairs() -> list[PairwiseRecord]:
+    return [
         PairwiseRecord(id=str(i), task_description="t", output_a="a", output_b="b")
         for i in range(20)
     ]
-    report = DatasetRunner(_judge(provider), max_workers=1).run(records)
+
+
+def test_a_spent_provider_quota_stops_a_dataset_run_instead_of_failing_every_row(waits):
+    provider = _SpentAfterTwo(None)
+    report = DatasetRunner(_judge(provider), max_workers=1).run(_twenty_pairs())
     assert report.interrupted and "14m 24s" in report.stop_reason
     assert [o.id for o in report.outcomes] == ["0", "1"]  # refused rows are not failures
     assert provider.calls <= 4
@@ -176,16 +181,59 @@ def test_http_providers_carry_the_hint():
     assert info.value.retry_after == 3.0
 
 
-def test_a_failed_fallback_chain_keeps_the_last_hint():
-    class _Down:
+def _failing(error: ProviderError):
+    class _Fails:
         name, model = "x", "y"
 
         def complete_json(self, messages):
-            raise ProviderError("429", retryable=True, retry_after=9.0)
+            raise error
 
+    return _Fails()
+
+
+def _limited(seconds: float | None) -> ProviderError:
+    return ProviderError("429", retryable=True, retry_after=seconds)
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "retryable", "retry_after"),
+    [
+        # One of them can answer later, so the chain is worth its wait, whatever its place.
+        (_limited(9.0), ProviderError("not running"), True, 9.0),
+        (ProviderError("bad key"), _limited(9.0), True, 9.0),
+        (_limited(9.0), _limited(9.0), True, 9.0),
+        (_limited(864), _limited(3.0), True, 3.0),  # whichever is free first
+        (_limited(864), _limited(None), True, None),  # the other may answer at once
+        (ProviderError("bad key"), ProviderError("not running"), False, None),
+    ],
+)
+def test_a_failed_fallback_chain_can_be_tried_again_if_one_provider_can(
+    first, second, retryable, retry_after
+):
+    chain = FallbackProvider(_failing(first), [_failing(second)])
     with pytest.raises(ProviderError) as info:
-        FallbackProvider(_Down(), [_Down()]).complete_json([{"role": "user", "content": "x"}])
-    assert info.value.retry_after == 9.0
+        chain.complete_json([{"role": "user", "content": "x"}])
+    assert (info.value.retryable, info.value.retry_after) == (retryable, retry_after)
+
+
+def test_a_fallback_that_is_down_leaves_a_rate_limit_to_the_retries(waits):
+    """The row failed at once: the error of the fallback, the last one, decided."""
+    primary = _RateLimitedOnce(retry_after=5.0)
+    down = _failing(ProviderError("Could not connect to Ollama."))
+    _judge(FallbackProvider(primary, [down])).evaluate("t", "a", "b", "Helpfulness")
+    assert primary.calls == 2
+    assert len(waits) == 1 and 5.0 <= waits[0] <= (5.0 + 0.25) * 1.1
+
+
+def test_a_spent_quota_stops_the_run_with_a_fallback_that_is_down(waits):
+    """Every remaining row failed instead, and nothing was left for ``--resume``."""
+    primary = _SpentAfterTwo(None)
+    down = _failing(ProviderError("Could not connect to Ollama."))
+    judge = _judge(FallbackProvider(primary, [down]))
+    report = DatasetRunner(judge, max_workers=1).run(_twenty_pairs())
+    assert report.interrupted and "14m 24s" in report.stop_reason
+    assert [o.id for o in report.outcomes] == ["0", "1"]
+    assert primary.calls <= 4
 
 
 def test_a_rate_limit_pauses_every_worker_of_the_judge(waits):

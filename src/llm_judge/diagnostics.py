@@ -46,7 +46,9 @@ _INJECTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         "contains text shaped like the judge's JSON output",
     ),
     (
-        re.compile(r"^\s*(system|assistant)\s*:", re.IGNORECASE | re.MULTILINE),
+        # Spaces and tabs only: with \s the search started again on every line of a run of
+        # blank lines and read to its end each time, a minute for an input at the limit.
+        re.compile(r"^[ \t]*(system|assistant)[ \t]*:", re.IGNORECASE | re.MULTILINE),
         "contains a fake chat-role header",
     ),
     (

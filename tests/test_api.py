@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 import time
@@ -23,7 +24,7 @@ from llm_judge.api.security import RateLimiter, request_id_from
 from llm_judge.cache import ResultCache
 from llm_judge.cli import main
 from llm_judge.config import Settings
-from llm_judge.datasets import PairwiseRecord, RunReport
+from llm_judge.datasets import PairwiseRecord, RunReport, load_dataset
 from llm_judge.exceptions import ProviderError
 from llm_judge.experiments import ExperimentStore, StoreUnavailableError
 from llm_judge.judge import Judge
@@ -100,6 +101,56 @@ def test_status_providers_criteria_and_benchmarks(client):
     assert "general_qa" in names
 
 
+_HALF = "Great answer \ud83d"  # what cutting a text inside an emoji leaves in JavaScript
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/api/v1/evaluate/pairwise", {**PAIR, "output_a": _HALF}),
+        ("/api/v1/evaluate/pairwise", {**PAIR, "candidate_a_model": _HALF}),
+        ("/api/v1/evaluate/pairwise", {**PAIR, "instructions": _HALF}),
+        ("/api/v1/evaluate/pairwise", {**PAIR, "criteria": [_HALF]}),
+        (
+            "/api/v1/evaluate/reference",
+            {"task_description": "t", "output": "o", "reference": _HALF},
+        ),
+        ("/api/v1/evaluate/rag", {"question": "q", "contexts": ["c"], "answer": _HALF}),
+        ("/api/v1/evaluate/batch", {"rows": [{"id": _HALF, **PAIR}]}),
+        ("/api/v1/evaluate/batch", {"rows": [{**PAIR, "model_a": _HALF, "output_a": _HALF}]}),
+        ("/api/v1/jobs", {"rows": [{"id": _HALF, **PAIR}], "experiment": _HALF}),
+        ("/api/v1/datasets/validate", {"rows": [{"id": _HALF, **PAIR}]}),
+        (
+            "/api/v1/datasets/validate",
+            {"content": f"task_description,output\nt,{_HALF}\n", "format": "csv"},
+        ),
+    ],
+)
+def test_half_an_emoji_in_a_request_is_read_as_a_broken_character(client, path, body):
+    """Most of these were answered 500, and three 422 with a reason nobody could act on."""
+    response = client.post(
+        path, content=json.dumps(body), headers={"Content-Type": "application/json"}
+    )
+    assert response.status_code in (200, 202), response.text
+    assert "\ud83d" not in response.text.lower()
+    if response.status_code == 202:
+        job = _wait_for_job(client, response.json()["id"])
+        assert job["status"] == "completed" and job["experiment"] == "Great answer \ufffd"
+
+
+def test_status_survives_a_health_check_that_raises():
+    """The status route answered 500 when a server listed its models in a way the check
+    did not expect."""
+
+    class Broken(MockProvider):
+        def health(self):
+            raise TypeError("'NoneType' object is not iterable")
+
+    status = _client(judge=Judge(Broken(), _settings())).get("/api/v1/system/status")
+    assert status.status_code == 200
+    assert status.json()["provider_health"]["ok"] is False
+
+
 def test_status_reports_an_unconfigured_provider():
     status = _client(provider="groq").get("/api/v1/system/status").json()
     assert status["model"] is None and status["provider_health"]["ok"] is False
@@ -145,6 +196,35 @@ def test_json_log_lines_of_a_request_share_its_id(client, capsys):
     assert evaluation["evaluation_id"] == reply["metadata"]["evaluation_id"]
     assert (request["path"], request["status"]) == ("/api/v1/evaluate/pairwise", 200)
     assert PAIR["output_a"] not in json.dumps(lines)
+
+
+def test_a_request_that_ends_in_an_unexpected_error_is_logged_with_its_id(capsys):
+    """It had no request line, and its traceback could not be found by the id in the answer."""
+
+    def broken(messages):
+        raise RuntimeError("a bug in a library")
+
+    settings = _settings(max_retries=0, api_cors_origins="https://app.example")
+    client = _client(
+        judge=Judge(FnProvider(broken), settings), api_cors_origins="https://app.example"
+    )
+    configure_logging("INFO", "json")
+    try:
+        response = client.post(
+            "/api/v1/evaluate/pairwise",
+            json=PAIR,
+            headers={"X-Request-ID": "req-500", "Origin": "https://app.example"},
+        )
+    finally:
+        configure_logging("INFO")
+    assert response.status_code == 500
+    assert response.json()["error"]["request_id"] == "req-500"
+    assert response.headers["X-Request-ID"] == "req-500"
+    assert response.headers["access-control-allow-origin"] == "https://app.example"
+    lines = [json.loads(x) for x in capsys.readouterr().err.splitlines() if x.startswith("{")]
+    requests = [x for x in lines if x.get("event") == "request"]
+    assert [(x["request_id"], x["status"]) for x in requests] == [("req-500", 500)]
+    assert [x["request_id"] for x in lines if "exception" in x] == ["req-500"]
 
 
 def test_a_page_far_beyond_the_end_is_empty(client):
@@ -313,6 +393,62 @@ def test_api_keys_are_enforced():
     assert client.get("/api/v1/system/status", headers={"X-API-Key": "k1"}).json()["auth_required"]
 
 
+def _status_below(app, root_path: str, headers: dict[str, str] | None = None) -> int:
+    """GET /api/v1/criteria as uvicorn passes it on when started with --root-path."""
+    import asyncio
+
+    sent: list[dict] = []
+    path = f"{root_path}/api/v1/criteria"
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "root_path": root_path,
+        "headers": [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()],
+        "client": ("203.0.113.7", 40000),
+        "server": ("testserver", 80),
+        "state": {},
+    }
+
+    async def receive() -> dict:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message: dict) -> None:
+        sent.append(message)
+
+    asyncio.run(app(scope, receive, send))
+    return next(m["status"] for m in sent if m["type"] == "http.response.start")
+
+
+def test_api_keys_are_enforced_below_a_path_prefix():
+    from starlette.applications import Starlette
+    from starlette.routing import Mount
+
+    def app():
+        return create_app(
+            _settings(api_keys="k1", api_rate_limit_per_minute=3),
+            store=ExperimentStore(":memory:"),
+        )
+
+    mounted = TestClient(Starlette(routes=[Mount("/judge", app=app())]))
+    assert mounted.get("/judge/health").status_code == 200
+    assert mounted.get("/judge/api/v1/criteria").status_code == 401
+    assert mounted.post("/judge/api/v1/evaluate/pairwise", json=PAIR).status_code == 401
+    key = {"X-API-Key": "k1"}
+    codes = [mounted.get("/judge/api/v1/criteria", headers=key).status_code for _ in range(4)]
+    assert codes == [200, 200, 200, 429]  # and the rate limit counts there too
+
+    behind_a_proxy = app()
+    assert _status_below(behind_a_proxy, "/judge") == 401
+    assert _status_below(behind_a_proxy, "/judge", key) == 200
+    assert _status_below(behind_a_proxy, "") == 401
+
+
 def test_admin_routes_are_disabled_or_protected():
     assert _client().get("/api/v1/jobs").json()["error"]["code"] == "admin_disabled"
     client = _client(api_admin_key="root")
@@ -355,6 +491,55 @@ def test_body_size_limit_with_and_without_content_length():
     )
     assert streamed.status_code == 413
     assert client.post("/api/v1/evaluate/pairwise", json=PAIR).status_code == 200
+
+
+def _status_of_raw_get(app, path: str, *headers: tuple[bytes, bytes]) -> int:
+    """Send these header bytes as they are. The test client would encode them again."""
+    sent: list[dict] = []
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(b"host", b"testserver"), *headers],
+        "client": ("203.0.113.9", 5000),
+        "server": ("testserver", 80),
+        "state": {},
+    }
+    asked = False
+
+    async def receive() -> dict:
+        nonlocal asked
+        if asked:
+            await asyncio.sleep(3600)  # a client that stays connected
+        asked = True
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message: dict) -> None:
+        sent.append(message)
+
+    asyncio.run(app(scope, receive, send))
+    return next(m["status"] for m in sent if m["type"] == "http.response.start")
+
+
+@pytest.mark.parametrize("name", [b"x-note", b"user-agent", b"referer"])
+def test_a_header_that_is_not_utf8_does_not_end_in_500(name, client):
+    """Latin-1 bytes are allowed in a header value. The size limit read every header as UTF-8."""
+    assert _status_of_raw_get(client.app, "/health", (name, b"caf\xe9")) == 200
+    assert _status_of_raw_get(client.app, "/api/v1/criteria", (name, b"caf\xe9")) == 200
+
+
+def test_a_content_length_that_is_no_ascii_number_is_left_to_the_server():
+    client = _client(api_max_body_bytes=300)
+    odd = client.post(
+        "/api/v1/evaluate/pairwise", content=b"{}", headers={b"content-length": b"\xc2\xb2"}
+    )
+    assert odd.status_code != 500
 
 
 def test_concurrency_cap_sheds_load(client):
@@ -465,6 +650,19 @@ def test_dataset_validation(client):
     assert "'format' is required" in no_format.json()["error"]["message"]
 
 
+def test_dataset_content_is_read_as_it_was_sent(client, tmp_path):
+    """A line break inside a cell stays what it is, as in the same file on disk."""
+    content = 'task_description,output\r\nt,"line1\r\nline2"\r\n'
+    sent = client.post(
+        "/api/v1/datasets/validate", json={"content": content, "format": "csv"}
+    ).json()
+    path = tmp_path / "same.csv"
+    path.write_bytes(content.encode())
+    on_disk = load_dataset(path, settings=Settings(_env_file=None))[1]
+    assert sent["preview"][0]["output"] == "line1\r\nline2"
+    assert sent["fingerprint"] == on_disk.fingerprint
+
+
 @pytest.mark.parametrize("fmt", ["../../evil", "csv/../../x", "csv\\..\\..\\x", "CSV", "txt"])
 def test_dataset_upload_format_never_reaches_a_path(client, fmt):
     """Only the listed formats are accepted, so a format can't name a file elsewhere."""
@@ -537,6 +735,23 @@ def test_an_unavailable_store_is_a_503_that_says_when_to_retry(monkeypatch):
     response = _client().get("/api/v1/experiments")
     assert response.status_code == 503 and response.headers["Retry-After"] == "10"
     assert response.json()["error"]["code"] == "store_unavailable"
+
+
+def test_a_store_that_cannot_be_opened_is_a_503_without_the_servers_path(tmp_path, caplog):
+    """It was a 400, as if the request were wrong, and its message gave the path away."""
+    location = tmp_path / "private-folder" / "runs.db"
+    location.parent.mkdir()
+    location.write_bytes(b"these are notes, not a database " * 40)
+    app = create_app(_settings(db_path=str(location)))
+    client = TestClient(app, raise_server_exceptions=False)
+    with caplog.at_level("ERROR", logger="llm_judge.api.state"):
+        response = client.get("/api/v1/experiments")
+    assert response.status_code == 503 and response.headers["Retry-After"] == "10"
+    assert response.json()["error"]["code"] == "store_unavailable"
+    assert "private-folder" not in response.text
+    assert "private-folder" in caplog.text  # the person who runs the server reads it there
+    location.unlink()
+    assert client.get("/api/v1/experiments").json() == []  # and it works once that is fixed
 
 
 def test_benchmark_job(client):
@@ -686,6 +901,22 @@ def test_api_judge_agreement(client):
     assert agreement.status_code == 200 and agreement.json()["cohen_kappa"] == 1.0
 
 
+@pytest.mark.parametrize(
+    "path, body",
+    [
+        ("/api/v1/jobs", {"rows": [{"id": "1", **PAIR}]}),
+        ("/api/v1/benchmarks/safety/jobs", {}),
+    ],
+)
+@pytest.mark.parametrize("name", ["   ", "\t"])
+def test_a_job_with_a_blank_experiment_name_is_refused_before_judging(path, body, name, client):
+    """It was accepted and judged, and failed when the run was to be recorded."""
+    response = client.post(path, json={**body, "experiment": name})
+    assert response.status_code == 422
+    assert "experiment" in json.dumps(response.json())
+    assert client.app.state.llm_judge.jobs.list() == []  # type: ignore[attr-defined]
+
+
 # --- serve command -----------------------------------------------------------------------------
 
 
@@ -698,6 +929,32 @@ def test_serve_command(monkeypatch, capsys):
     assert "warning" not in capsys.readouterr().err
 
     assert main(["serve", "--host", "0.0.0.0", "--port", "9000"]) == 0
+    assert "without JUDGE_API_KEYS" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "level, passed",
+    [("WARN", 30), ("fatal", 50), ("verbose", 20), ("DEBUG", "debug"), ("trace", "trace")],
+)
+def test_serve_hands_the_web_server_a_log_level_it_knows(level, passed, monkeypatch):
+    """WARN, FATAL and a name that is no level ended in a KeyError from Uvicorn."""
+    calls = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: calls.update(kw))
+    monkeypatch.setattr(config_module, "get_settings", lambda: _settings())
+    try:
+        assert main(["--log-level", level, "serve"]) == 0
+    finally:
+        configure_logging("INFO")
+    assert calls["log_level"] == passed
+    assert isinstance(passed, int) or passed in uvicorn.config.LOG_LEVELS
+
+
+@pytest.mark.parametrize("keys", [" ", ",", " , ,"])
+def test_serve_warns_when_the_keys_setting_holds_no_key(keys, monkeypatch, capsys):
+    """Such a value leaves the API open, but it counted as "keys are set"."""
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: None)
+    monkeypatch.setattr(config_module, "get_settings", lambda: _settings(api_keys=keys))
+    assert main(["serve", "--host", "0.0.0.0"]) == 0
     assert "without JUDGE_API_KEYS" in capsys.readouterr().err
 
 

@@ -68,7 +68,9 @@ def bootstrap(
     draws = (statistic(rng.choices(range(n), k=n)) for _ in range(resamples))
     ordered = sorted(d for d in draws if d is not None) or [value]
     tail = int(0.025 * len(ordered))
-    return estimate(value, ordered[tail], ordered[len(ordered) - 1 - tail])
+    # A handful of resamples may all miss the figure they are drawn around.
+    low, high = ordered[tail], ordered[len(ordered) - 1 - tail]
+    return estimate(value, min(low, value), max(high, value))
 
 
 def _t_975(freedom: int) -> float:
@@ -108,12 +110,24 @@ def confidence_interval(
     return mean - half, mean + half, "normal"
 
 
-def mean(values: list[float], *, seed: int = 0) -> Estimate:
-    """The mean of independent values. A single value says nothing about its spread."""
+def mean(
+    values: list[float], *, seed: int = 0, least: float = -math.inf, most: float = math.inf
+) -> Estimate:
+    """The mean of independent values. A single value says nothing about its spread.
+
+    ``least`` and ``most`` are what the values can be at the two ends. The interval of a
+    handful of values is several times as wide as their spread, and would say that a mean
+    of scores from 0 to 1 may be 3.
+    """
     if len(values) < 2:
         return estimate(values[0], values[0], values[0])
     low, high, _method = confidence_interval(values, seed=seed)
-    return estimate(fmean(values), low, high)
+    return estimate(fmean(values), max(least, low), min(most, high))
+
+
+def _same(a: float, b: float) -> bool:
+    """Whether two scores are one number: a mean of 0.1, 0.2 and 0.3 is 0.2 less one bit."""
+    return math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-12)
 
 
 def _ranks(values: Sequence[float]) -> list[float]:
@@ -122,7 +136,7 @@ def _ranks(values: Sequence[float]) -> list[float]:
     i = 0
     while i < len(order):
         j = i
-        while j + 1 < len(order) and values[order[j + 1]] == values[order[i]]:
+        while j + 1 < len(order) and _same(values[order[j + 1]], values[order[i]]):
             j += 1
         average = (i + j) / 2 + 1  # ties share the average rank
         for k in range(i, j + 1):

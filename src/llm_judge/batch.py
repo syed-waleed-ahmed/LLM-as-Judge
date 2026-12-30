@@ -75,7 +75,7 @@ def read_records(path: str | Path) -> list[BatchRecord]:
     """Read :class:`BatchRecord`s from a ``.csv`` or ``.jsonl`` file.
 
     Optional ``model_a`` and ``model_b`` columns name the models that produced
-    each output.
+    each output. A row without an ``id`` gets its 0-based row number.
     """
     path = Path(path)
     if not path.exists():
@@ -89,14 +89,21 @@ def read_records(path: str | Path) -> list[BatchRecord]:
     else:
         raise ValueError(f"Unsupported input format '{suffix}'. Use .csv or .jsonl.")
 
+    given = {_optional_str(row.get("id")) for row in rows}
     records: list[BatchRecord] = []
     for i, row in enumerate(rows):
         missing = [f for f in _REQUIRED_FIELDS if _optional_str(row.get(f)) is None]
         if missing:
             raise ValueError(f"Row {i} is missing required field(s): {missing}")
+        row_id = _optional_str(row.get("id"))  # 0 is an id; only a blank one is none
+        if row_id is None and str(i) in given:
+            raise ValueError(
+                f"Row {i} has no id, and its row number is the id of another row. "
+                "Give every row an id."
+            )
         records.append(
             BatchRecord(
-                id=str(row.get("id") or i),
+                id=row_id or str(i),
                 task_description=str(row["task_description"]),
                 output_a=str(row["output_a"]),
                 output_b=str(row["output_b"]),
@@ -150,6 +157,11 @@ class BatchEvaluator:
 
         ``progress`` (if given) is called as ``progress(done, total)`` after each
         record completes, for use with a progress bar.
+
+        Ctrl+C, or an error raised by ``progress``, ends the run after the records
+        that are being judged: those that still wait are not judged, and the error
+        goes on to the caller. :class:`~llm_judge.datasets.DatasetRunner` keeps what
+        was judged until then, in a checkpoint that a later run goes on from.
         """
         total = len(records)
         results: list[BatchRowResult | None] = [None] * total
@@ -160,12 +172,18 @@ class BatchEvaluator:
                 pool.submit(in_context(self._evaluate_one), record, criteria): idx
                 for idx, record in enumerate(records)
             }
-            for future in as_completed(future_to_index):
-                idx = future_to_index[future]
-                results[idx] = future.result()
-                done += 1
-                if progress:
-                    progress(done, total)
+            try:
+                for future in as_completed(future_to_index):
+                    idx = future_to_index[future]
+                    results[idx] = future.result()
+                    done += 1
+                    if progress:
+                        progress(done, total)
+            except BaseException:
+                # Else the pool judges every record that waits before it lets the error out.
+                for future in future_to_index:
+                    future.cancel()
+                raise
 
         return [r for r in results if r is not None]
 

@@ -7,6 +7,7 @@ using the offline mock judge, so nothing touches the network.
 from __future__ import annotations
 
 import json
+import math
 import re
 import subprocess
 import sys
@@ -81,6 +82,45 @@ def _open(at: AppTest, page: str) -> AppTest:
 def test_every_page_renders(app, page):
     _open(app, page)
     assert app.title[0].value
+
+
+@pytest.mark.parametrize("page", ["playground", "datasets", "benchmarks", "profiles"])
+def test_pages_open_when_one_criterion_is_the_limit(page, tmp_path, monkeypatch):
+    """A page's own choice of two criteria was more than its picker takes then."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("JUDGE_PROVIDER", "mock")
+    monkeypatch.setenv("JUDGE_DB_PATH", str(tmp_path / "experiments.db"))
+    monkeypatch.setenv("JUDGE_MAX_CRITERIA", "1")
+    at = AppTest.from_file(APP, default_timeout=60)
+    at.run()
+    _open(at, page)
+    pickers = [m for m in at.multiselect if m.label == "Criteria"]
+    assert all(len(m.value) <= 1 for m in pickers)
+
+
+def test_a_longer_choice_than_the_limit_is_cut_to_it(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("JUDGE_PROVIDER", "mock")
+    monkeypatch.setenv("JUDGE_MAX_CRITERIA", "2")
+
+    def script():
+        import streamlit as st
+
+        from dashboard.inputs import criteria_picker, fill
+
+        if "filled" not in st.session_state:  # as a judge profile from another server would
+            st.session_state["filled"] = True
+            fill("x:criteria", ["Helpfulness", "Conciseness", "Creativity"])
+        chosen = criteria_picker("x", default=["Helpfulness"], from_profile=False)
+        st.write(",".join(c.name for c in chosen))
+
+    at = AppTest.from_function(script, default_timeout=60)
+    at.run()
+    assert not at.exception
+    assert at.markdown[-1].value == "Helpfulness,Conciseness"
+    assert "first 2 of 3" in at.toast[0].value
+    at.run()
+    assert not at.exception and not at.toast
 
 
 def test_overview_explains_the_mock_judge(app):
@@ -487,6 +527,59 @@ def test_analytics_charts_recorded_runs(app):
         assert len(app.get("plotly_chart")) == 1, tab
         assert chooser is None or app.selectbox(key=chooser).value
         assert any(m.label == "Rows" for m in app.metric) == (tab == "Scores")
+
+
+def test_the_run_numbers_of_the_time_chart_are_those_of_its_table(app, tmp_path):
+    """A run that came from the cache has no time per verdict, and no place on the chart."""
+    judge = Judge(
+        FnProvider(lambda _m: make_payload(make_entry("Helpfulness", 9, 2))),
+        Settings(_env_file=None, provider="mock", cache_size=64),
+    )
+
+    def rows(tag: str) -> list[PairwiseRecord]:
+        return [
+            PairwiseRecord(id=str(i), task_description=f"t {tag}", output_a=f"a{i}", output_b="b")
+            for i in range(3)
+        ]
+
+    with ExperimentStore(tmp_path / "experiments.db") as store:
+        for name, tag in (("first", "one"), ("cached", "one"), ("third", "three")):
+            record_dataset_run(store, DatasetRunner(judge).run(rows(tag)), judge, name=name)
+    _open(app, "analytics")
+    app.session_state["an:tab"] = "Time and tokens"
+    app.run()
+    assert not app.exception
+    (chart,) = [json.loads(c.proto.spec) for c in app.get("plotly_chart")]
+    drawn = dict(zip(chart["data"][0]["x"], ["first", "third"], strict=True))
+    table = next(d.value for d in app.dataframe if "median" in d.value.columns)
+    listed = {row.run: row.number for row in table.itertuples()}
+    assert {name: listed[name] for name in drawn.values()} == {v: k for k, v in drawn.items()}
+    assert math.isnan(listed["cached"])  # no number: it is not on the chart
+
+
+def test_the_same_failure_is_one_reason_across_runs(app, tmp_path):
+    """Two runs that met the same limit, with other waiting times, made two reasons."""
+    waits = iter(["1.5", "2.5", "3.5", "4.5"])
+
+    def limited(_messages):
+        message = f"Rate limit reached for model fn-model: try again in {next(waits)}s"
+        raise ProviderError(message, retryable=False)
+
+    judge = Judge(FnProvider(limited), Settings(_env_file=None, provider="mock", max_retries=0))
+    with ExperimentStore(tmp_path / "experiments.db") as store:
+        for name in ("monday", "tuesday"):
+            records = [
+                PairwiseRecord(id=f"{name}{i}", task_description="t", output_a="a", output_b="b")
+                for i in range(2)
+            ]
+            report = DatasetRunner(judge, max_workers=1).run(records)
+            record_dataset_run(store, report, judge, name=name)
+    _open(app, "analytics")
+    app.session_state["an:tab"] = "Time and tokens"
+    app.run()
+    assert not app.exception
+    table = next(d.value for d in app.dataframe if "reason" in d.value.columns)
+    assert [(row.rows, row.runs) for row in table.itertuples()] == [(4, 2)]
 
 
 def test_analytics_draws_the_criterion_means_of_both_outputs(app):

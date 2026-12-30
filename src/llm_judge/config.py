@@ -49,10 +49,14 @@ class Settings(BaseSettings):
     at construction time but required before making a real API call.
     """
 
+    # ``populate_by_name`` lets code build settings by field name. It also makes the field
+    # names environment variables, and the prefix keeps those apart from the variables of
+    # other tools: without it an ``OPENAI_API_KEY`` in the shell became the judge's key. The
+    # aliases are the documented names and take no prefix.
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
-        env_prefix="",
+        env_prefix="JUDGE_",
         extra="ignore",
         populate_by_name=True,
     )
@@ -189,6 +193,15 @@ class Settings(BaseSettings):
     @classmethod
     def _check_prices(cls, value: str) -> str:
         parse_prices(value)
+        return value
+
+    @field_validator("db_path", mode="before")
+    @classmethod
+    def _blank_db_path(cls, value: object) -> object:
+        # Blank means unset. SQLite would open an empty name as a private database that is
+        # gone when it closes, and every recorded run with it.
+        if isinstance(value, str) and not value.strip():
+            return cls.model_fields["db_path"].default
         return value
 
     @field_validator("seed", mode="before")

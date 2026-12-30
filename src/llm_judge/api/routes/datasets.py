@@ -35,7 +35,9 @@ def validate(body: ValidateRequest, state: State) -> DatasetReport:
         raise ApiError(422, "invalid_request", "Unsupported 'format'.")
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / f"upload{suffix}"
-        path.write_text(body.content or "", encoding="utf-8")
+        # As bytes: written as text, a line break inside a cell would get a second "\r"
+        # on Windows, and the dataset another fingerprint than the same file has on disk.
+        path.write_bytes((body.content or "").encode("utf-8"))
         report = load_dataset(path, kind=body.kind, settings=state.settings)[1]
     report.source = f"<upload.{body.format}>"
     return report

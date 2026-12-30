@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field
@@ -34,6 +35,8 @@ _MAX_STEPS = 200
 _MAX_STEP_CHARS = 2_000
 # Room for the note that replaces the steps left out of a long trace.
 _OMISSION_NOTE_CHARS = 120
+#: The headings and blank lines around the tools, the steps and the answer.
+_FRAME_CHARS = 40
 
 
 class ToolSpec(BaseModel):
@@ -221,44 +224,100 @@ def render_trace(trace: AgentTrace, max_chars: int | None = None) -> str:
     """A compact, readable text form of the trajectory for the judge.
 
     With ``max_chars``, later steps are dropped (with an explicit marker) so the
-    text fits. The tools and the final answer are always kept, so the judge
-    never grades a trajectory whose outcome was cut off.
+    text fits, and then tools from the end of a long list. The final answer is
+    kept, so the judge never grades a trajectory whose outcome was left out. An
+    answer that is longer than the limit by itself can't fit: the text is then
+    longer than ``max_chars`` and holds the answer alone.
     """
-    return _render_trace(trace, max_chars)[0]
+    return _render_trace(trace, max_chars).text
 
 
-def _render_trace(trace: AgentTrace, max_chars: int | None) -> tuple[str, int]:
-    """The rendered trace, and how many later steps were left out of it."""
-    head, steps, tail = _trace_sections(trace)
-    if max_chars is None:
-        return "\n".join([*head, *steps, *tail]), 0
-    budget = max_chars - len("\n".join([*head, *tail])) - _OMISSION_NOTE_CHARS
-    kept: list[str] = []
-    omitted = 0
-    used = 0
-    for line in steps:
-        if used + len(line) + 1 > budget:
-            omitted = len(steps) - len(kept)
-            kept.append(f"[... {omitted} later step(s) omitted to fit the input limit ...]")
-            break
-        kept.append(line)
-        used += len(line) + 1
-    return "\n".join([*head, *kept, *tail]), omitted
+@dataclass(frozen=True)
+class _Rendered:
+    """A trace as the judge gets it, and what the input limit left out of it."""
+
+    text: str
+    omitted_steps: int = 0
+    omitted_tools: int = 0
+    #: The final answer alone is longer than the limit, so the judge cuts its end off.
+    answer_cut: bool = False
+
+    @property
+    def message(self) -> str | None:
+        """What a reader of the result has to know, or None if all of the trace was shown."""
+        if self.answer_cut:
+            return (
+                "The final answer alone was longer than the input limit: its end was cut off, "
+                "and the judge was shown neither the steps nor the tools."
+            )
+        left_out = [
+            name
+            for name, omitted in (
+                ("later steps", self.omitted_steps),
+                ("some of the tools", self.omitted_tools),
+            )
+            if omitted
+        ]
+        if not left_out:
+            return None
+        return (
+            f"The trace was longer than the input limit; {' and '.join(left_out)} were not "
+            "shown to the judge (the final answer was kept)."
+        )
 
 
-def _trace_sections(trace: AgentTrace) -> tuple[list[str], list[str], list[str]]:
-    """The lines of the rendered trace: before the steps, the steps, and after them."""
-    head: list[str] = []
-    if trace.tools:
-        head.append("Available tools:")
-        for tool in trace.tools:
-            required = f" (required: {', '.join(tool.required_args)})" if tool.required_args else ""
-            head.append(f"- {tool.name}: {tool.description}{required}")
-        head.append("")
-    head.append("Trajectory:")
+def _render_trace(trace: AgentTrace, max_chars: int | None) -> _Rendered:
+    """The rendered trace, and what was left out of it to fit ``max_chars``."""
+    tools = [_tool_line(tool) for tool in trace.tools]
     steps = [_step_line(i, step) for i, step in enumerate(trace.steps, start=1)]
-    tail = ["", f"Final answer: {trace.final_answer.strip() or '(none)'}"]
-    return head, steps or ["(no steps)"], tail
+    answer = f"Final answer: {trace.final_answer.strip() or '(none)'}"
+    whole = _trace_text(tools, 0, steps, 0, answer)
+    if max_chars is None or len(whole) <= max_chars:
+        return _Rendered(whole)
+    # The answer comes first and the steps second. The tools get what those leave, and a
+    # third of it at least: forty descriptions must not push the answer out of the text.
+    room = max_chars - len(answer) - _FRAME_CHARS - 2 * _OMISSION_NOTE_CHARS
+    kept_tools = _fitting(tools, max(room // 3, room - _chars(steps)))
+    kept_steps = _fitting(steps, room - _chars(tools[:kept_tools]))
+    omitted_tools, omitted_steps = len(tools) - kept_tools, len(steps) - kept_steps
+    text = _trace_text(tools[:kept_tools], omitted_tools, steps[:kept_steps], omitted_steps, answer)
+    return _Rendered(text, omitted_steps, omitted_tools, answer_cut=len(text) > max_chars)
+
+
+def _chars(lines: Sequence[str]) -> int:
+    return sum(len(line) + 1 for line in lines)
+
+
+def _fitting(lines: Sequence[str], budget: int) -> int:
+    """How many of the first ``lines`` take ``budget`` characters at most."""
+    used = 0
+    for count, line in enumerate(lines):
+        used += len(line) + 1
+        if used > budget:
+            return count
+    return len(lines)
+
+
+def _trace_text(
+    tools: Sequence[str], omitted_tools: int, steps: Sequence[str], omitted_steps: int, answer: str
+) -> str:
+    lines: list[str] = []
+    if tools or omitted_tools:
+        lines += ["Available tools:", *tools]
+        if omitted_tools:
+            lines.append(f"[... {omitted_tools} more tool(s) omitted to fit the input limit ...]")
+        lines.append("")
+    lines += ["Trajectory:", *steps]
+    if omitted_steps:
+        lines.append(f"[... {omitted_steps} later step(s) omitted to fit the input limit ...]")
+    elif not steps:
+        lines.append("(no steps)")
+    return "\n".join([*lines, "", answer])
+
+
+def _tool_line(tool: ToolSpec) -> str:
+    required = f" (required: {', '.join(tool.required_args)})" if tool.required_args else ""
+    return f"- {tool.name}: {tool.description}{required}"
 
 
 def _step_line(index: int, step: AgentStep) -> str:
@@ -285,19 +344,14 @@ def run_agent_evaluation(
     task = f"An AI agent was given this task:\n{trace.task}"
     if trace.max_steps:
         task += f"\n(Step budget: {trace.max_steps}.)"
-    rendered, omitted_steps = _render_trace(trace, judge.settings.max_input_chars)
-    if omitted_steps:
+    rendered = _render_trace(trace, judge.settings.max_input_chars)
+    if rendered.message:
         checks.append(
-            TraceCheck(
-                code="trace_truncated",
-                severity="warning",
-                message="The trace was longer than the input limit; later steps were not "
-                "shown to the judge (the final answer was kept).",
-            )
+            TraceCheck(code="trace_truncated", severity="warning", message=rendered.message)
         )
     grade = judge.evaluate_pointwise(
         task,
-        rendered,
+        rendered.text,
         list(criteria) if criteria else list(DEFAULT_AGENT_CRITERIA),
         reference=trace.reference_answer,
         candidate_model=candidate_model,

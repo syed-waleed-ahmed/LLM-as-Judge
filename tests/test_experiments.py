@@ -85,6 +85,19 @@ def test_record_and_read_a_run(store):
     assert store.list_experiments()[0].runs == 1
 
 
+def test_a_reply_with_half_an_emoji_can_be_recorded(store):
+    """Every row was judged, and then recording the run failed on that one character."""
+
+    def reply(messages):
+        return make_pointwise_payload(("Helpfulness", 7), feedback="Nice \ud83d")
+
+    judge = Judge(FnProvider(reply), Settings(_env_file=None))
+    records = [PointwiseRecord(id="r0", task_description="t", output="an answer")]
+    info = _record(store, records, judge=judge, criteria=["Helpfulness"])
+    assert info.status == "completed"
+    assert store.get_rows(info.id)[0].result["feedback"] == "Nice \ufffd"
+
+
 def test_raw_inputs_are_not_stored(store):
     records = load_sample("general_qa")
     info = _record(store, records)
@@ -243,6 +256,23 @@ def test_criterion_deltas_use_the_same_rows_as_the_headline(store):
     c = compare_runs(store, run(None).id, run("hard").id)
     assert (c.matched_rows, c.mean_delta) == (2, 0)
     assert c.criteria_deltas == {"Helpfulness": 0}
+
+
+def test_the_change_of_a_criterion_named_like_a_column_is_its_own(store):
+    """A criterion called "overall_score" is not the row's overall score."""
+
+    def run(given: int):
+        judge = Judge(
+            provider=FnProvider(
+                lambda _m: make_pointwise_payload(("overall_score", given), ("Clarity", 10))
+            ),
+            settings=Settings(_env_file=None),
+        )
+        records = [PointwiseRecord(id=str(i), task_description="t", output="o") for i in range(3)]
+        return _record(store, records, judge=judge, criteria=["overall_score", "Clarity"])
+
+    c = compare_runs(store, run(4).id, run(7).id)
+    assert c.criteria_deltas == {"overall_score": 3, "Clarity": 0}
 
 
 def test_identical_runs_show_no_change(store):
@@ -520,6 +550,8 @@ def _pairwise_run(store, name, tasks):
             ["position_inconsistent", "close_call", "a"],
         ),
         ((None, None), [], []),
+        # About the criteria of the whole run: every row has it, so it singles out none.
+        ((0.9, 0.2), ["criterion_needs_reference", "a"], ["a"]),
     ],
 )
 def test_row_flags_put_the_strongest_reason_first(scores, codes, flags):

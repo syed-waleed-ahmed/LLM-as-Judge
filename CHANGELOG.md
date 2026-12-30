@@ -11,6 +11,60 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `JUDGE_OPENAI_MAX_TOKENS` sets the longest reply of an OpenAI-compatible server. Without it some
   servers stop at 256 tokens, which is too short for most verdicts. The error for a reply that was
   cut off now names the setting.
+- The warning `criterion_needs_reference`. `Correctness`, `Completeness` and `Factual
+  Consistency` are criteria for grading against a reference, and their descriptions tell the
+  judge to compare with the reference answer. Used by name in a comparison, a grade without a
+  reference or a ranking, they asked for a comparison that the judge can't make, without a
+  word. The result now says so, once for a ranking. Scores and prompts are unchanged, and a
+  criterion with a description of your own is not flagged. The warning is about the criteria
+  of a run, so it does not mark single rows as doubtful.
+
+### Changed
+
+- A column is recognised in any case: `ID`, `Reference`, `Output_A` and `Human_Score` are the
+  fields `id`, `reference`, `output_a` and `human_score`. Until now only the aliases, such as
+  `Question`, were read that way, and a capitalised field name was an ignored column: a file
+  with `Question`, `Response` and `Reference` was judged without its reference. Such a file now
+  gets the kind its columns say, and its own ids in place of row numbers, so the rows of an
+  earlier run of it are judged again and don't pair up with the new ones in a comparison.
+
+### Security
+
+- The REST API asked for no key and counted no request when it was served below a path prefix:
+  mounted in another application, or behind a proxy with `uvicorn --root-path /judge`. Every
+  route answered anybody. The check now looks at the path below the prefix.
+- Settings were also read from variables without the `JUDGE_` prefix, named after the setting:
+  `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `TEMPERATURE`, `PROVIDER`, `DB_PATH` and the others, in
+  the environment and in `.env`. An `OPENAI_API_KEY` that another tool uses was sent as the
+  token to the server named in `JUDGE_OPENAI_BASE_URL`. Only the documented names are read now.
+  If a setting stops working after the upgrade, give it its documented name.
+- `JUDGE_OPENAI_API_KEY` was sent to the embeddings server when `JUDGE_EMBEDDINGS_BASE_URL`
+  named another server and no `JUDGE_EMBEDDINGS_API_KEY` was set. The key now goes only to
+  the scheme, host and port of `JUDGE_OPENAI_BASE_URL`. An embeddings endpoint elsewhere that
+  needs the same key must be given it in `JUDGE_EMBEDDINGS_API_KEY`.
+- A database URL that the store did not take for PostgreSQL was opened as a SQLite path, and
+  the error repeated it with its password, also in the REST API's answer. That happened for
+  `postgresql+psycopg://`, an upper-case scheme and a URL inside quotes or after a space.
+  All of them are PostgreSQL URLs now. A connection in another form (`host=… password=…`,
+  the URL of another database, `user:password@host` without a scheme) is refused with a
+  message that repeats none of it; the first of these used to create a database file with
+  the password in its name.
+- A Markdown report took text from the dataset and from the judge's server for its own layout.
+  A row id, a model name, a run or experiment name or the error page of a server could put an
+  image that the reader's viewer fetches, a link, raw HTML or a heading and a table of its own
+  into the report. Such text is now escaped and shown as it is, and a backtick in a server's
+  fingerprint no longer ends its code span. Notes of several lines are quoted like the judge
+  instructions; both remain the operator's own Markdown.
+- A formula inside a cell of an exported CSV was left as it was when it followed a `;` or a
+  tab, as in a model called `gpt;=1+1`. A spreadsheet that takes one of these for the
+  separator, as Excel does in many countries, starts a cell there and works the formula out.
+  It gets the leading `'` now, like a formula at the start of a cell.
+- The dependency audit in CI installed the project with its `ui` extra only, so FastAPI,
+  PyYAML and psycopg, which the Docker image and the `api`, `yaml` and `postgres` extras
+  ship, were never checked for advisories. It now installs every extra of the image.
+- An input made of blank lines kept the injection check busy for up to a minute at the default
+  input limit, and every other request of the server or the dashboard waited meanwhile. The
+  check now takes a few milliseconds for any input.
 
 ### Fixed
 
@@ -26,6 +80,170 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Compare runs, Analytics and Judge agreement could show the figures of the other run. The newer
   one now carries the end of its id. Judge agreement could already do this in 2.6.4, for any two
   runs of the same name and judge.
+- With `JUDGE_FALLBACK_PROVIDERS` set and the fallback down, a rate limit of the primary judge
+  failed the row at once instead of being waited out, and a used-up daily quota failed every
+  remaining row instead of interrupting the run for `--resume`. The error of the last provider
+  alone decided. A chain is now tried again if any of its providers can be, after the shortest
+  wait one of them asked for.
+- An explanation that quotes `<think>` or `</think>`, as when an output leaks such a tag, cut the
+  judge's reply at that place unless the reply was one bare JSON object. The reply was refused
+  and asked for again, or the draft that came before a correction was taken for the verdict.
+  A tag inside the answer is now read as the text it is.
+- A reply with half an emoji in it, which a model writes when it stops inside one or escapes one
+  half, was accepted, and then the run could not be recorded: every judged row was lost on that
+  one character, and an empty experiment stayed behind. The half is now replaced by U+FFFD when
+  the reply is read.
+- The same half character in a text to judge, which a program that cuts a text inside an emoji
+  sends, was answered 500 by most REST routes, refused as "not a valid string" in a dataset
+  row, and ended a direct call with a `UnicodeEncodeError`. It is read as U+FFFD everywhere,
+  the way browsers read it, and the text is judged.
+- A reply that was cut off inside deep nesting, as when a small model repeats a bracket until
+  its window is full, ended the evaluation with a `RecursionError` from the Ollama and
+  OpenAI-compatible providers. It is now the cut-off reply it is, and the judge asks again.
+- A response that could not be decoded, a loop of redirects or a `usage` field that is no object
+  ended the evaluation with an error of httpx or of Python instead of a `ProviderError`. Token
+  counts that a server reports as `true`, `false` or below zero are no longer added up.
+- `llm-judge health` ended in a traceback, and `/api/v1/system/status` answered 500, when a
+  server listed its models as `null` or the health check of a plugin raised. A check that fails
+  is now a failed check.
+- A job that a restarted server could not continue, say because its provider key was missing,
+  was shown as failed, and deleting it changed nothing: the next server judged its rows and
+  recorded the run. Deleting it now cancels it for good. Its error says that it is tried again
+  at the next start, and the rows it had judged can be read meanwhile.
+- `scripts/mtbench_study.py order` went on after Ctrl+C: the way of asking that was interrupted
+  stopped, the other one judged every remaining pair, and the command ended with exit code 0.
+  It now stops both, says so and ends with 130; repeating the command goes on from there.
+- `batch`, `validate`, `stress` and `benchmark` first tried their output file when every row was
+  judged. A file that could not be written, such as one open in a spreadsheet on Windows, ended
+  the command with "Permission denied", and a run without a checkpoint lost its rows. The file
+  is now tried before the first row. If another program takes it during the run, the results
+  go to a file beside it, `results.rescued.csv` for `results.csv`, and the command says so and
+  ends with exit code 1.
+- `llm_judge.batch.read_records` took the id `0` of a JSONL row for a missing one and gave the
+  row its row number, which another row could have: two results then carried the same id. A row
+  without an id whose row number is the id of another row is refused now.
+- With a result cache (`JUDGE_CACHE_SIZE`), one failed call to the embeddings server was kept:
+  the result without its semantic similarity was served for the same answer until the cache
+  dropped it, also when the server worked again. Such a result is no longer cached.
+- An embeddings server that returns a vector with a value that is no number gave a semantic
+  similarity of 1.0, the highest there is, without a warning. It is now reported as
+  `semantic_similarity_unavailable`, and `cosine_similarity` raises for such a vector.
+- A SQLite store whose file can only be read, as on a read-only mount, no longer opened since
+  2.7.0: "attempt to write a readonly database". It opens again, and its runs can be read,
+  compared and exported. Recording into it is refused as before.
+- With both orders judged, the explanations of the swapped order are rewritten to the labels
+  of the result. That missed a letter on its own in several common turns: "A didn't answer",
+  "A provided less detail", "Hence B wins", "the winner is B", "edges out A", and a single
+  "but B offers more". The explanation then argued against its own verdict. These are read as
+  outputs now, and the options of a task, as in "options A, B and C", are no longer exchanged.
+- An agent trace with a long list of tools lost its steps and its final answer at the input
+  limit, and the check said "the final answer was kept": the judge graded a list of tools. The
+  answer and the steps now come first, and tools from the end of the list are left out, with
+  a note for the judge. When the answer alone is longer than the limit, the check says that
+  its end was cut off. A trace without steps no longer reports one step as left out.
+- `BatchEvaluator.run` went on after Ctrl+C until every row was judged, and only then let the
+  interrupt through: the calls were spent and no result came back. The rows that still wait
+  are no longer judged.
+- A round robin gave two candidates with the same win rate and the same mean score different
+  ranks when their scores were rounded in different ways: 0.7778 and 0.3333 average 0.55555,
+  twice 0.5556 average 0.5556, and both are 5/9. Mean scores that differ by less than the last
+  decimal of a score share a rank now.
+- The rank correlation between a judge and people did not count two rows with the same mean
+  human score as tied when the means came from different votes: 0.1, 0.2 and 0.3 average 0.2
+  less the last bit of a float. With several human scores per row the figure was off, mostly
+  in the third decimal and by more in a small sample. Equal means are ties now.
+- With a handful of rows, `validate` on a graded dataset gave intervals that leave the scale:
+  a mean distance of "0.250 | 0.000 to 3.426" between scores from 0 to 1, or a judge that is
+  between 4.8 below and 5.4 above people. The intervals of the mean distance, of judge minus
+  people and of the distance between people now end where the scale ends.
+- `measure_human_agreement` and `measure_score_agreement` could give a kappa outside its own
+  interval when they were called with a handful of `resamples`. The interval now holds it.
+- Judge agreement between two runs paired rows by id and task alone. Two runs over other
+  outputs, such as two versions of a model, were reported as the agreement of two judges, or
+  as "run-to-run stability" of one. Only rows that both runs judged word for word are paired
+  now, and a note counts the rows that were left out.
+- A criterion of a graded run that is named like a column of the results (`id`, `model`,
+  `error`, `feedback`, `overall_score` and the others) was written over that column: in the
+  CSV and in the rows of a recorded run every id read `5.0`. Its scores now go to a column of
+  their own, `id (score)`.
+- `POST /api/v1/datasets/validate` with CSV `content` changed a line break inside a cell from
+  `\r\n` to `\r\r\n` on a server that runs on Windows, so the dataset got another
+  fingerprint than the same file has on disk. The content is read as it was sent.
+- Analytics, Time and tokens: the chart numbered only the runs that have a time per verdict,
+  and the table every run, so run 2 of the chart was run 3 of the table as soon as one run
+  came from the cache or failed. The table now carries the chart's numbers, and a run that
+  is not on the chart has none.
+- Analytics, Scores: the histogram of pairwise margins put the same lead into different bars
+  for the two outputs (A ahead by 0.5 in "0.5 to 0.6", B ahead by 0.5 in "0.4 to 0.5"), and
+  an exact tie into the bar "A ahead by 0.0 to 0.1", in A's colour when the tie margin is 0.
+  The bars are centred on 0, 0.1, 0.2 and so on now, alike on both sides, and a tie has the
+  neutral bar in the middle.
+- `--workers -1` ended `rank`, `batch` and the other commands in a traceback from the thread
+  pool, and `--workers 0` ran with the default number without saying so. The option takes a
+  whole number from 1 up, like `--max-calls`, and anything else is a usage error.
+- `--no-checkpoint` together with `--resume`, or with `--checkpoint`, was taken without a word:
+  the run kept no checkpoint and judged every row again. Both pairs are a usage error now,
+  before any row is read.
+- `validate --pass-threshold` with `--limit` or `--sample` could choose rows of which none has a
+  human label. It judged them and then asked for a `human_score` column that the file already
+  has. It stops before the first call now and says that the chosen rows have no label.
+- A checkpoint with a line of another shape (a number, a list, an object without `id`,
+  `fingerprint` or `ok`) ended `--resume` in a traceback, a judged row without its result
+  counted as judged, and a result that no longer fits the result model ended in a validation
+  error. The first two are reported as a corrupt line with its number, like a line that is
+  not JSON, and the last one names the checkpoint and the row.
+- An empty run id was read as the prefix of every run. With one run in the store,
+  `llm-judge experiments delete ""`, for example from a script with an empty variable,
+  deleted it. An empty id now matches no run.
+- `llm-judge serve` ended in a `KeyError` from Uvicorn when `LOG_LEVEL` or `--log-level` was
+  `WARN`, `FATAL` or a name that is no level, although every other command takes them. The
+  server now gets the level as the number that logging gives the name, and INFO for a name
+  that is no level, as the other commands do. Uvicorn's own `trace` still works.
+- `llm-judge serve --host 0.0.0.0` printed no warning when `JUDGE_API_KEYS` held only blanks
+  or commas, although such a value leaves the API open. The warning now looks at the keys the
+  API reads from the setting.
+- A job, or a `batch`, `validate` or `benchmark` run, with an experiment name made of blanks
+  was judged first and failed afterwards, when the run was to be recorded: "Experiment names
+  must be non-empty". The API answers 422 and the commands end with a usage error before the
+  first call. An empty name still means that the run is not recorded.
+- The REST API answered 500 to any request with a header value that is not UTF-8, such as a
+  `User-Agent` or `Referer` that a client sent as Latin-1. The size limit read every header
+  as UTF-8 to find `Content-Length`. It reads that one header now, as bytes.
+- A request that ended in an unexpected error left no request line in the JSON log, its
+  traceback line had no `request_id`, so it could not be found by the id in the answer, and
+  the 500 answer had no CORS header, so a browser showed a network error in its place. The
+  error is now answered inside the request context: one `request` line with status 500, the
+  traceback under the same id, and the same headers as any other answer.
+- Dashboard: with `JUDGE_MAX_CRITERIA=1` the Playground and Datasets pages ended in an error,
+  because their own choice of two criteria was more than the picker takes. So did any page
+  that got more criteria from a judge profile than the server's limit. The picker now keeps
+  the first criteria up to the limit and says so when it leaves some out.
+- Review page: a row of the random sample that somebody answered again after seeing the
+  judge's answer was named in two notes under the agreement, as left out of the sample and
+  as a reviewed row outside it. Only rows that are not in the sample count as outside it
+  now (`ReviewedRows.outside`).
+- Analytics, Time and tokens: "Why rows failed" added up the failures of each run by cause,
+  but not over the runs, so the same rate limit with another waiting time was one line per
+  run. The causes are added up over all runs shown.
+- Ranking: `candidate_models` had to name a candidate by its id after trimming, as text, while
+  the candidates themselves may be given with blanks around an id or with a number. A model
+  given under ` x ` or `1`, spelled as the candidate is, was refused as an unknown candidate.
+  Both are read the same way now, and a model given twice for one candidate is refused.
+- Panel: a member that raises the same error object on every call had its name put in front
+  of the message again each time ("lab:flaky: lab:flaky: down"). It is named once.
+- RAG evaluation with a reference: when the judge left the statements of the reference out
+  of its reply, context recall was missing from the result without a word. The result now
+  carries the warning `no_reference_statements`.
+- Ranking: a candidate longer than `JUDGE_MAX_INPUT_CHARS` is cut for the judge, but the
+  warning `input_truncated` was only on the single matches or grades. The leaderboard, the
+  text of `llm-judge rank` and the top of the JSON result never said that the judge had seen
+  part of a candidate. The ranking now names each cut text once among its own warnings.
+- The REST API answered 400 with the server's file path when its store could not be opened, as
+  if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
+  server's log.
+- A blank `JUDGE_DB_PATH` opened a private SQLite database that was gone when the program
+  closed, with every run recorded in it. A blank value now means the default file, and the store
+  refuses an empty location.
 
 ## [2.7.0] - 2026-12-28
 

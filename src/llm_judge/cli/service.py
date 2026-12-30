@@ -8,7 +8,9 @@ from typing import Any
 
 from .. import __version__
 from ..criteria import CRITERIA_PRESETS, REFERENCE_CRITERIA_PRESETS
+from ..logging_config import level_number
 from ..providers import registry
+from ..providers.base import check_health
 from .common import CliError, Commands, load_settings
 
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -41,12 +43,13 @@ def _serve(args: argparse.Namespace) -> int:
         import uvicorn
 
         from ..api import create_app
+        from ..api.security import parse_keys
     except ImportError:
         raise CliError(
             "the API server needs FastAPI and Uvicorn: pip install 'llm-as-judge-platform[api]'"
         ) from None
     settings = load_settings(args)
-    if args.host not in _LOCAL_HOSTS and not settings.api_keys:
+    if args.host not in _LOCAL_HOSTS and not parse_keys(settings.api_keys):
         print(
             f"warning: serving on {args.host} without JUDGE_API_KEYS. Anyone who can reach "
             "this server can use (and exhaust) your provider quota.",
@@ -57,7 +60,9 @@ def _serve(args: argparse.Namespace) -> int:
     if settings.log_format == "json":
         # Uvicorn's own set-up would undo ours, and the API logs each request itself.
         options = {"log_config": None, "access_log": False}
-    level = (args.log_level or settings.log_level).lower()
+    name = (args.log_level or settings.log_level).strip().lower()
+    # Uvicorn has names of its own ("trace") and fails on any other, such as "warn".
+    level = name if name in uvicorn.config.LOG_LEVELS else level_number(name)
     uvicorn.run(create_app(settings), host=args.host, port=args.port, log_level=level, **options)
     return 0
 
@@ -94,11 +99,10 @@ def add_health(commands: Commands) -> None:
 
 def _health(args: argparse.Namespace) -> int:
     settings = load_settings(args)
-    check = getattr(registry.build_provider(settings), "health", None)
-    if check is None:
+    health = check_health(registry.build_provider(settings))
+    if health is None:
         print(f"{settings.provider}: no health check available")
         return 0
-    health = check()
     status = "OK" if health.ok else "FAILED"
     print(f"{health.provider} ({health.model}): {status} - {health.detail}")
     return 0 if health.ok else 1

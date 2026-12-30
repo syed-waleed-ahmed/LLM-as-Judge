@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 from ..agents import AgentTrace
 from ..datasets import DatasetKind, DatasetSummary
@@ -13,10 +20,17 @@ from ..jobs import JobInfo as JobInfo
 from ..jobs import JobStatus as JobStatus
 from ..models import Criterion, JudgeResult, PointwiseResult
 from ..observe import Activity
+from ..parsing import whole_text
 
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _whole_text(cls, data: Any) -> Any:
+        # A client that cuts a text inside an emoji sends half a surrogate pair.
+        return whole_text(data)
 
 
 class CriterionInput(_Strict):
@@ -131,8 +145,22 @@ class BatchRequest(_Strict):
     instructions: InstructionsField = None
 
 
+def _a_name_or_none(value: str | None) -> str | None:
+    # The store refuses such a name, but only when the rows are judged and the run is recorded.
+    if value and not value.strip():
+        raise ValueError("An experiment name can't be blank. Leave it out to record no run.")
+    return value
+
+
+ExperimentField = Annotated[
+    str | None,
+    AfterValidator(_a_name_or_none),
+    Field(default=None, description="Record the run in this experiment."),
+]
+
+
 class JobRequest(BatchRequest):
-    experiment: str | None = Field(default=None, description="Record the run in this experiment.")
+    experiment: ExperimentField = None
     run_name: str | None = None
 
 
@@ -140,7 +168,7 @@ class BenchmarkJobRequest(_Strict):
     criteria: CriteriaField | None = Field(default=None, description="Defaults to the sample's.")
     mitigate_position_bias: bool | None = None
     instructions: InstructionsField = None
-    experiment: str | None = None
+    experiment: ExperimentField = None
     run_name: str | None = None
 
 

@@ -49,6 +49,9 @@ def cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
         raise ValueError(f"Embedding sizes differ ({len(a)} vs {len(b)}).")
     dot = sum(x * y for x, y in zip(a, b, strict=True))
     norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
+    if not math.isfinite(dot) or not math.isfinite(norm):
+        # Else a NaN would pass every comparison that keeps the result between -1 and 1.
+        raise ValueError("An embedding holds a value that is not a number.")
     return dot / norm if norm else 0.0
 
 
@@ -93,7 +96,7 @@ class _HttpEmbeddings:
             )
         try:
             return response.json()
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             raise ProviderError(f"Malformed embedding response from {self.base_url}.") from exc
 
     @staticmethod
@@ -179,12 +182,30 @@ def build_embedder(settings: Settings) -> EmbeddingProvider | None:
             "Set JUDGE_EMBEDDINGS_BASE_URL (or JUDGE_OPENAI_BASE_URL) for openai_compatible "
             "embeddings."
         )
+    api_key = settings.embeddings_api_key
+    if not api_key and _same_server(base_url, settings.openai_base_url):
+        api_key = settings.openai_api_key  # the chat server's key goes to no other server
     return OpenAICompatibleEmbeddings(
         base_url,
         settings.embeddings_model,
-        api_key=settings.embeddings_api_key or settings.openai_api_key,
+        api_key=api_key,
         timeout=settings.request_timeout,
     )
+
+
+def _same_server(url: str, other: str | None) -> bool:
+    """Whether two URLs name the same scheme, host and port."""
+    if not other:
+        return False
+    try:
+        first, second = httpx.URL(url), httpx.URL(other)
+    except httpx.InvalidURL:
+        return False
+
+    def port(address: httpx.URL) -> int | None:
+        return address.port or {"http": 80, "https": 443}.get(address.scheme)
+
+    return (first.scheme, first.host, port(first)) == (second.scheme, second.host, port(second))
 
 
 __all__ = [

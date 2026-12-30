@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
+import llm_judge.cli.datasets as cli_datasets
 import llm_judge.providers.mock_provider as mock_module
 from llm_judge.cli import main
 from llm_judge.datasets import DatasetRunner
@@ -274,12 +276,104 @@ def test_max_calls_must_be_positive(tmp_path, capsys):
     assert "at least 1" in capsys.readouterr().err
 
 
-def test_results_that_cannot_be_written_exit_with_an_error(tmp_path, capsys):
+@pytest.mark.parametrize("command", ["batch", "validate"])
+def test_a_blank_experiment_name_is_refused_before_judging(command, tmp_path, capsys):
+    """The rows were judged first, and then the run could not be recorded."""
+    data = _pairs(tmp_path, "one", "two")
+    out = tmp_path / "out.csv"
+    argv = [command, "--input", str(data), "--output", str(out), "--experiment", "  "]
+    assert main([*argv, "--db", str(tmp_path / "runs.db")]) == 2
+    assert "--experiment" in capsys.readouterr().err
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "two"])
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["batch", "--input", "x.csv", "--output", "y.csv"],
+        ["rank", "--task", "t", "--candidates-file", "c.json"],
+    ],
+    ids=["batch", "rank"],
+)
+def test_workers_must_be_a_number_from_one_up(command, value, capsys):
+    """-1 ended in a traceback from the thread pool, and 0 was read as the default."""
+    with pytest.raises(SystemExit) as stopped:
+        main([*command, "--workers", value])
+    assert stopped.value.code == 2
+    assert "--workers: must be a whole number, at least 1" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "options",
+    [["--no-checkpoint", "--resume"], ["--checkpoint", "run.ck", "--no-checkpoint"]],
+    ids=["resume", "checkpoint"],
+)
+@pytest.mark.parametrize("command", ["batch", "validate", "stress"])
+def test_checkpoint_options_that_rule_each_other_out_are_refused(
+    command, options, tmp_path, capsys
+):
+    """Both were taken before, and every row was judged again without a word."""
+    data = _pairs(tmp_path, "one", "two")
+    out = tmp_path / "out.csv"
+    assert main([command, "--input", str(data), "--output", str(out), *options]) == 2
+    assert f"use either {options[0]} or {options[-1]}" in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_results_that_cannot_be_written_are_refused_before_any_evaluation(
+    tmp_path, capsys, monkeypatch
+):
+    """The file was first tried when every row was judged."""
+
+    def never(*args, **kwargs):
+        raise AssertionError("no evaluation should run")
+
+    monkeypatch.setattr(mock_module.MockProvider, "complete_json", never)
     folder = tmp_path / "results.csv"
     folder.mkdir()
     assert main(["benchmark", "summarization", "--output", str(folder)]) == 2
     last_line = capsys.readouterr().err.splitlines()[-1]
-    assert last_line.startswith("error: ") and "results.csv" in last_line
+    assert last_line.startswith("error: can't write") and "results.csv" in last_line
+    # The check leaves no file behind, and an existing one as it is.
+    new, old = tmp_path / "new" / "r.csv", tmp_path / "old.csv"
+    old.write_text("kept", encoding="utf-8")
+    for out in (new, old):
+        assert main(["batch", "--input", str(tmp_path / "none.csv"), "--output", str(out)]) == 2
+    assert not new.exists() and old.read_text(encoding="utf-8") == "kept"
+
+
+@pytest.mark.parametrize("command", ["benchmark", "batch", "validate"])
+def test_results_go_to_a_file_beside_theirs_when_it_is_taken_meanwhile(
+    command, tmp_path, capsys, monkeypatch
+):
+    """Somebody opens the results in a spreadsheet while the rows are judged. Without a
+    checkpoint, every judged row was lost then."""
+    real = cli_datasets.write_outcomes
+
+    def taken(outcomes, path):
+        if Path(path).name == "out.csv":
+            raise PermissionError(13, "Permission denied", str(path))
+        real(outcomes, path)
+
+    monkeypatch.setattr(cli_datasets, "write_outcomes", taken)
+    out = tmp_path / "out.csv"
+    data = tmp_path / "pairs.jsonl"
+    rows = [
+        {"task_description": "t", "output_a": f"a{i}", "output_b": "b", "human_winner": "A"}
+        for i in range(3)
+    ]
+    data.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    argv = {
+        "benchmark": ["benchmark", str(data), "--output", str(out)],
+        "batch": ["batch", "--input", str(data), "--output", str(out), "--no-checkpoint"],
+        "validate": ["validate", "--input", str(data), "--output", str(out), "--no-checkpoint"],
+    }[command]
+    assert main(argv) == 1  # judged, but not where it was asked for
+    spare = tmp_path / "out.rescued.csv"
+    assert len(spare.read_text(encoding="utf-8").splitlines()) == 4
+    err = capsys.readouterr().err
+    assert "Permission denied" in err and str(spare) in err
 
 
 def test_unsupported_output_is_rejected_before_any_evaluation(tmp_path, capsys, monkeypatch):

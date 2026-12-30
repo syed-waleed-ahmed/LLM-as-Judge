@@ -5,7 +5,7 @@ import pytest
 from llm_judge.config import Settings
 from llm_judge.exceptions import ProviderError, ValidationError
 from llm_judge.judge import Judge
-from llm_judge.models import Winner
+from llm_judge.models import Criterion, Winner
 
 from .conftest import (
     FakeProvider,
@@ -193,3 +193,35 @@ def test_a_winner_between_identical_outputs_is_flagged(
     result = Judge(provider, hermetic_settings).evaluate("t", "Same text.", output_b, "Helpfulness")
     warnings = [w for w in result.warnings if w.code == "identical_outputs"]
     assert bool(warnings) is flagged
+
+
+@pytest.mark.parametrize(
+    "criterion, flagged",
+    [
+        ("correctness", True),  # the preset for grading against a reference
+        (Criterion(name="Correctness", description="Is every claim true?"), False),
+        ("Helpfulness", False),
+    ],
+)
+def test_a_criterion_that_compares_with_a_reference_is_flagged_without_one(
+    hermetic_settings, criterion, flagged
+):
+    """ "Correctness" told the judge to compare with a reference that no pair has."""
+    name = criterion if isinstance(criterion, str) else criterion.name
+    provider = FakeProvider(make_payload(make_entry(name.title(), 8, 3)))
+    result = Judge(provider, hermetic_settings).evaluate("t", "a", "b", criterion)
+    warnings = [w for w in result.warnings if w.code == "criterion_needs_reference"]
+    assert bool(warnings) is flagged
+    assert not flagged or "Correctness" in warnings[0].message
+
+
+def test_half_an_emoji_in_a_text_is_sent_as_a_broken_character(hermetic_settings):
+    """The request to the provider could not be encoded, so the call ended in a
+    UnicodeEncodeError."""
+    provider = FakeProvider(make_payload(make_entry("Helpfulness", 8, 4)))
+    judge = _judge(provider, hermetic_settings)
+    result = judge.evaluate("Explain \ud83d", "A \udc00", "B", "Helpfulness", instructions="\ud83d")
+    sent = "".join(message["content"] for message in provider.messages[-1])
+    assert "A \ufffd" in sent and "Explain \ufffd" in sent
+    sent.encode("utf-8")
+    result.model_dump_json().encode("utf-8")

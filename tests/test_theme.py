@@ -253,10 +253,34 @@ def test_output_a_stands_on_the_left_of_every_margin():
     assert fig.layout.xaxis.ticktext == ("1", "0.5", "0", "0.5", "1")
 
     histogram = charts.margin_histogram([0.42, 0.44, -0.85], theme=charts.LIGHT, x_title="")
-    assert histogram.layout.xaxis.range == (1, -1)
+    assert histogram.layout.xaxis.range == (1.05, -1.05)
     [bars] = histogram.data
     counted = {label: n for label, n in zip(bars.customdata, bars.y, strict=True) if n}
-    assert counted == {"A ahead by 0.4 to 0.5": 2, "B ahead by 0.8 to 0.9": 1}
+    assert counted == {"A ahead by 0.35 to 0.45": 2, "B ahead by 0.85 to 0.95": 1}
+
+
+def test_the_margin_histogram_treats_both_outputs_alike():
+    """The same lead is drawn at the same distance from the middle, whoever has it."""
+    pytest.importorskip("plotly")
+    from dashboard import charts
+
+    theme = charts.LIGHT
+
+    def drawn(values, tie_margin=0.06):
+        figure = charts.margin_histogram(values, theme=theme, x_title="", tie_margin=tie_margin)
+        [bars] = figure.data
+        found = zip(bars.x, bars.customdata, bars.marker.color, bars.y, strict=True)
+        return [(x, label, colour) for x, label, colour, rows in found if rows]
+
+    for margin in (0.1, 0.25, 0.3, 0.5, 0.55 - 0.5, 1.0):
+        [(at_a, label_a, colour_a)], [(at_b, label_b, colour_b)] = drawn([margin]), drawn([-margin])
+        assert at_a == -at_b > 0, margin
+        assert label_a.replace("A ahead", "B ahead") == label_b, margin
+        assert (colour_a, colour_b) == (theme.series_a, theme.series_b), margin
+    # A tie is nobody's lead, whatever the tie margin of the run.
+    for tie_margin in (0.0, 0.06):
+        [(at, label, colour)] = drawn([0.0, 0.0], tie_margin)
+        assert (at, colour) == (0, theme.neutral) and label.startswith("Tied")
 
 
 @pytest.mark.parametrize(

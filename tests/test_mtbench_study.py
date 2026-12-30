@@ -12,6 +12,7 @@ import pytest
 
 from llm_judge import Judge, Settings
 from llm_judge.datasets import PairwiseRecord, load_rows
+from llm_judge.datasets import runner as dataset_runner
 from llm_judge.providers import CallBudget, QuotaProvider, RequestProvider
 from llm_judge.providers.base import JudgeReply, JudgeRequest
 
@@ -261,3 +262,37 @@ def test_a_comparison_that_ran_out_of_calls_goes_on(tmp_path):
     )
     assert stopped is None and len(both) == 20
     assert len(provider.requests) == 40  # none was judged twice
+
+
+def _ctrl_c_while_waiting(patch: pytest.MonkeyPatch, wait_number: int) -> None:
+    """Ctrl+C reaches the main thread, which is waiting for a row at that moment."""
+    real, waits = dataset_runner.wait, []
+
+    def wait(*args, **kwargs):
+        waits.append(args)
+        if len(waits) == wait_number:
+            raise KeyboardInterrupt
+        return real(*args, **kwargs)
+
+    patch.setattr(dataset_runner, "wait", wait)
+
+
+def test_an_interrupted_comparison_stops_both_ways(tmp_path, monkeypatch):
+    """The way that was interrupted stopped, the other one went on through every pair, and
+    the command ended as if nothing had happened."""
+    settings = Settings(_env_file=None)
+    provider = _Orderly()
+    with monkeypatch.context() as patch:
+        _ctrl_c_while_waiting(patch, 3)
+        both, stopped = study.compare_orders(
+            Judge(provider=provider, settings=settings), _labelled(40), tmp_path
+        )
+    assert stopped and both == []
+    before = len(provider.requests)
+    assert 0 < before < 10  # some of the first ten pairs one way, not the forty of the other
+    again = _Orderly()
+    both, stopped = study.compare_orders(
+        Judge(provider=again, settings=settings), _labelled(40), tmp_path
+    )
+    assert stopped is None and len(both) == 40
+    assert len(again.requests) == 80 - before  # the pairs judged before are not judged again

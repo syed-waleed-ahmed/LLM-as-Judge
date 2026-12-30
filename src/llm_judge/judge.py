@@ -43,7 +43,12 @@ from .agents import AgentResult, AgentTrace, run_agent_evaluation
 from .cache import ResultCache, cache_key, shared_cache
 from .calls import in_context, record_reply, track_calls, usage_entry
 from .config import Settings, get_settings
-from .criteria import DEFAULT_REFERENCE_CRITERIA, CriteriaInput, resolve_criterion
+from .criteria import (
+    DEFAULT_REFERENCE_CRITERIA,
+    CriteriaInput,
+    reference_criteria_warning,
+    resolve_criterion,
+)
 from .diagnostics import (
     identical_outputs_warning,
     injection_warnings,
@@ -68,7 +73,7 @@ from .models import (
 )
 from .observe import Activity, ActivityCounter, observed
 from .panel import Orders, ask_members, merge_pairwise, named_warnings, verdict_summary
-from .parsing import parse_judge_result
+from .parsing import parse_judge_result, whole_text
 from .pointwise import run_pointwise
 from .prompts import (
     PROMPT_VERSION,
@@ -119,6 +124,9 @@ _JUDGING_SETTINGS = frozenset(
 
 _T = TypeVar("_T")
 _Result = TypeVar("_Result", JudgeResult, PointwiseResult)
+
+#: Warnings about a failure that the next call may not meet, so their results aren't cached.
+_NOT_REPEATED = frozenset({"semantic_similarity_unavailable"})
 _Observed = TypeVar("_Observed", JudgeResult, PointwiseResult, RagResult)
 _P = ParamSpec("_P")
 _R = TypeVar("_R")
@@ -334,6 +342,8 @@ class Judge:
         output_b = self.validate_text("output_b", output_b, warnings)
         warnings.extend(injection_warnings({"A": output_a, "B": output_b}))
         instructions = self.validate_instructions(instructions, warnings)
+        if flag := reference_criteria_warning(resolved):
+            warnings.append(flag)
 
         started = time.perf_counter()
         asked = (task_description, output_a, output_b, resolved, instructions)
@@ -594,7 +604,10 @@ class Judge:
             copied.metadata["usage"] = usage_entry(Usage())  # this time, nothing was called
             return copied
         result = self._observe(mode, compute)
-        if not result.metadata.get("fallback"):
+        # Not what another judge answered, and not a result that lacks a part because a
+        # server failed once: the next call may get all of it.
+        partial = any(warning.code in _NOT_REPEATED for warning in result.warnings)
+        if not result.metadata.get("fallback") and not partial:
             self.cache.put(key, result.model_copy(deep=True))
         return result
 
@@ -626,7 +639,7 @@ class Judge:
         """Reject empty text and truncate oversized text (recording a warning)."""
         if not isinstance(value, str) or not value.strip():
             raise ValidationError(f"'{field}' must be a non-empty string.")
-        return _truncate(field, value, self.settings.max_input_chars, warnings)
+        return _truncate(field, whole_text(value), self.settings.max_input_chars, warnings)
 
     def validate_instructions(
         self, instructions: str | None, warnings: list[EvaluationWarning]
@@ -636,7 +649,7 @@ class Judge:
             return None
         if not isinstance(instructions, str):
             raise ValidationError("'instructions' must be a string.")
-        instructions = instructions.strip()
+        instructions = whole_text(instructions.strip())
         if not instructions:
             return None
         limit = self.settings.max_instructions_chars

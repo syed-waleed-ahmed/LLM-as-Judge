@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -12,7 +13,7 @@ from llm_judge.batch import (
 )
 from llm_judge.judge import Judge
 
-from .conftest import FakeProvider
+from .conftest import FakeProvider, FnProvider
 
 
 def _judge(settings, payload):
@@ -39,6 +40,25 @@ def test_read_records_from_jsonl(tmp_path):
     )
     records = read_records(path)
     assert records[0].id == "0"  # falls back to row index
+
+
+def _pairs_file(tmp_path, ids: list[object]):
+    path = tmp_path / "in.jsonl"
+    row = {"task_description": "t", "output_a": "a", "output_b": "b"}
+    lines = [json.dumps(row if i is None else {"id": i, **row}) for i in ids]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def test_the_id_zero_is_an_id(tmp_path):
+    """It was taken for a missing one and replaced by the row number, which another row had."""
+    assert [r.id for r in read_records(_pairs_file(tmp_path, [2, 0, 1]))] == ["2", "0", "1"]
+
+
+def test_a_row_without_an_id_never_takes_the_id_of_another_row(tmp_path):
+    assert [r.id for r in read_records(_pairs_file(tmp_path, ["x", None, ""]))] == ["x", "1", "2"]
+    with pytest.raises(ValueError, match="Row 2 has no id"):
+        read_records(_pairs_file(tmp_path, ["1", "2", None]))
 
 
 def test_read_records_from_jsonl_with_a_byte_order_mark(tmp_path):
@@ -89,6 +109,30 @@ def test_batch_evaluator_runs_all_records(hermetic_settings, single_criterion_pa
     assert all(r.ok for r in results)
     assert [r.id for r in results] == ["0", "1", "2", "3", "4"]  # input order preserved
     assert seen[-1] == (5, 5)
+
+
+def test_an_interrupted_batch_judges_no_row_that_still_waits(
+    hermetic_settings, single_criterion_payload
+):
+    """Ctrl+C reaches the caller after the rows in progress, not after every row."""
+
+    def slow(messages):
+        time.sleep(0.02)
+        return single_criterion_payload
+
+    def interrupt(done, total):
+        if done == 2:
+            raise KeyboardInterrupt
+
+    provider = FnProvider(slow)
+    evaluator = BatchEvaluator(Judge(provider=provider, settings=hermetic_settings), max_workers=2)
+    records = [
+        BatchRecord(id=str(i), task_description="t", output_a=f"a{i}", output_b="b")
+        for i in range(60)
+    ]
+    with pytest.raises(KeyboardInterrupt):
+        evaluator.run(records, ["Helpfulness"], progress=interrupt)
+    assert provider.calls < 12
 
 
 def test_batch_isolates_per_row_failures(hermetic_settings):

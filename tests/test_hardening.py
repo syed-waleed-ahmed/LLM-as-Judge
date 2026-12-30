@@ -49,7 +49,25 @@ def test_formula_like_text_is_neutralised(value):
     assert safe_cell(value) == "'" + value
 
 
-@pytest.mark.parametrize("value", ["plain text", "", -0.5, 3, None, True])
+@pytest.mark.parametrize(
+    ("value", "safe"),
+    [
+        ("gpt;=1+1;x", "gpt;'=1+1;x"),
+        ("a;+cmd|' /C calc'!A0", "a;'+cmd|' /C calc'!A0"),
+        ("a\t@SUM(A1)", "a\t'@SUM(A1)"),
+        ("a;-2+3;=1", "a;'-2+3;'=1"),
+        ("=1;=2", "'=1;'=2"),
+    ],
+)
+def test_a_formula_behind_another_separator_is_neutralised(value, safe):
+    """A spreadsheet that takes ";" or a tab for the separator starts a cell there."""
+    assert safe_cell(value) == safe
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["plain text", "", -0.5, 3, None, True, "a; =1", "x;y", "a = b; c - d", "1,=2", "low-risk"],
+)
 def test_other_values_are_untouched(value):
     assert safe_cell(value) == value
 

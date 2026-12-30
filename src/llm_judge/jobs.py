@@ -128,6 +128,9 @@ class Job:
     stop: threading.Event = field(default_factory=threading.Event)
     #: Somebody asked to cancel it, so a restarted server must not continue it.
     cancel_requested: bool = False
+    #: A job that this server could not continue: its file still says that it goes on, so
+    #: the next server tries again unless the job is cancelled first.
+    waits_for_next_start: bool = False
     #: What is left of a job that ended before this process started, in place of a report.
     summary: DatasetSummary | None = None
     stored_rows: Callable[[], Sequence[JobRow]] | None = field(default=None, repr=False)
@@ -290,7 +293,13 @@ class JobManager:
                 todo = work(job.id, stored.payload)
             except Exception as exc:
                 logger.exception("Job %s can't be continued", job.id)
-                job.finish("failed", str(exc))
+                job.waits_for_next_start = True
+                job.stored_rows = partial(self.folder.results, stored) if self.folder else None
+                job.finish(
+                    "failed",
+                    f"{exc} The job is tried again when the server starts next, unless it is "
+                    "cancelled before.",
+                )
                 continue
             logger.info("Continuing job %s after a restart.", job.id)
             self._executor.submit(self._execute, job, todo.records, todo.run, todo.record)
@@ -366,9 +375,18 @@ class JobManager:
     def cancel(self, job_id: str) -> Job | None:
         """Drop a waiting job, or ask a running one to stop after the rows in flight."""
         job = self.get(job_id)
-        if job is not None and job.active:
+        if job is None:
+            return None
+        if job.active:
             job.cancel_requested = True
             job.cancel()
+            self._keep(job)
+        elif job.waits_for_next_start:
+            # Its file must say so too. Else the next server would judge and record a job
+            # whose client was told that it is gone.
+            job.waits_for_next_start = False
+            job.cancel_requested = True
+            job.finish("cancelled")
             self._keep(job)
         return job
 

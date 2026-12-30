@@ -199,7 +199,7 @@ def measure_score_agreement(
         rank_correlation=correlation,
         mean_error=error,
         baseline_error=baseline,
-        bias=mean([i.score - i.target for i in items], seed=seed),
+        bias=_difference([i.score - i.target for i in items], seed),
         weighted_kappa=_weighted_kappa(items, levels, resamples, seed) if levels else None,
         levels=levels,
         human_ceiling=_ceiling(items, seed),
@@ -258,9 +258,13 @@ def _judge_name(result: dict[str, Any]) -> str:
 
 
 def _distance(values: list[float]) -> Estimate:
-    """The mean of distances, whose interval can't go below zero."""
-    found = mean(values)
-    return found.model_copy(update={"ci_low": max(0.0, found.ci_low)})
+    """The mean of distances between scores from 0 to 1, with an interval inside that scale."""
+    return mean(values, least=0.0, most=1.0)
+
+
+def _difference(values: list[float], seed: int) -> Estimate:
+    """The mean of differences between scores or distances, which lie between -1 and 1."""
+    return mean(values, seed=seed, least=-1.0, most=1.0)
 
 
 def _ceiling(items: Sequence[_Item], seed: int) -> ScoreCeiling | None:
@@ -273,7 +277,7 @@ def _ceiling(items: Sequence[_Item], seed: int) -> ScoreCeiling | None:
         items=len(shared),
         human=_distance(human),
         judge=_distance(judge),
-        gap=mean([j - h for j, h in zip(judge, human, strict=True)], seed=seed),
+        gap=_difference([j - h for j, h in zip(judge, human, strict=True)], seed),
     )
 
 
@@ -287,7 +291,7 @@ def _members(
         errors = [abs((a.get("overall_score") or 0.0) - i.target) for i, a in pairs]
         gains = [e - abs(i.score - i.target) for e, i in zip(errors, items, strict=True)]
         members.append(
-            PanelMember(judge=judge, result=_distance(errors), panel_gain=mean(gains, seed=seed))
+            PanelMember(judge=judge, result=_distance(errors), panel_gain=_difference(gains, seed))
         )
     return sorted(members, key=lambda member: member.result.value)
 

@@ -103,6 +103,21 @@ def test_reader_errors(tmp_path, name, content, message):
         list(iter_rows(_write(tmp_path / name, content)))
 
 
+def test_half_an_emoji_in_a_row_is_read_as_a_broken_character(tmp_path):
+    """In the task it was "not a valid string"; in the model name, a traceback."""
+    half = "\ud83d"
+    row = {"id": f"r{half}", "task_description": f"t {half}", "output": "o", "model": half}
+    path = _jsonl(tmp_path / "d.jsonl", [row])
+    assert half not in path.read_text(encoding="utf-8")  # it is an escape in the file
+    records, report = load_dataset(path, settings=_settings())
+    assert report.ok
+    record = records[0]
+    assert (record.id, record.task_description, record.model) == ("r\ufffd", "t \ufffd", "\ufffd")
+    assert PairwiseRecord(id="1", task_description="t", output_a=half, output_b="b").output_a == (
+        "\ufffd"
+    )
+
+
 def test_reader_limits(tmp_path):
     path = _jsonl(tmp_path / "d.jsonl", [PAIR] * 5)
     with pytest.raises(DatasetError, match="JUDGE_MAX_DATASET_BYTES"):
@@ -177,6 +192,25 @@ def test_kind_inference_and_aliases():
     }
     # An alias never shadows a canonical column that is already present.
     assert canonical_columns(["task_description", "prompt"])["prompt"] == "prompt"
+
+
+def test_a_field_name_is_recognised_in_any_case(tmp_path):
+    """``ID`` and ``Reference`` were ignored columns, while ``Question`` beside them was
+    read: the file was judged without its reference and without its ids."""
+    assert canonical_columns(["ID", "Question", "Response", "Reference", "Human_Score"]) == {
+        "ID": "id",
+        "Question": "task_description",
+        "Response": "output",
+        "Reference": "reference",
+        "Human_Score": "human_score",
+    }
+    # The exact name wins, and so does the first of two other spellings.
+    assert canonical_columns(["Output", "output"]) == {"Output": "Output", "output": "output"}
+    assert canonical_columns(["ID", "Id"]) == {"ID": "id", "Id": "Id"}
+    path = _write(tmp_path / "d.csv", "ID,Question,Response,Reference\nq7,What is 2+2?,4,Four\n")
+    records, report = load_dataset(path, settings=_settings())
+    assert report.kind == "reference" and report.unknown_columns == []
+    assert (records[0].id, records[0].reference) == ("q7", "Four")
 
 
 def test_a_padded_column_is_reported_when_another_has_the_exact_name():
@@ -555,6 +589,45 @@ def test_checkpoint_robustness(tmp_path, hermetic_settings, single_criterion_pay
         read_checkpoint(checkpoint, "pointwise")
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "123",
+        "[]",
+        '{"kind": "pairwise"}',
+        '{"kind": "pairwise", "id": "r0", "fingerprint": "f", "ok": true, "result": null}',
+        '{"kind": "pairwise", "id": "r0", "fingerprint": "f", "ok": true, "result": [1]}',
+    ],
+    ids=["a number", "a list", "no id", "judged without a result", "a result that is a list"],
+)
+def test_a_checkpoint_line_of_another_shape_is_corrupt(
+    line, tmp_path, hermetic_settings, single_criterion_payload
+):
+    """Each ended in an AttributeError or a KeyError, or counted as a judged row."""
+    checkpoint = tmp_path / "c.jsonl"
+    judge = Judge(provider=FakeProvider(single_criterion_payload), settings=hermetic_settings)
+    DatasetRunner(judge, checkpoint=checkpoint).run(pairwise_records(2))
+    good = checkpoint.read_text(encoding="utf-8")
+
+    checkpoint.write_text(good + line + "\n", encoding="utf-8")
+    with pytest.raises(DatasetError, match="corrupt at line 3"):
+        DatasetRunner(judge, checkpoint=checkpoint, resume=True).run(pairwise_records(3))
+
+
+def test_a_stored_result_that_cannot_be_read_is_refused_with_its_row(
+    tmp_path, hermetic_settings, single_criterion_payload
+):
+    checkpoint = tmp_path / "c.jsonl"
+    judge = Judge(provider=FakeProvider(single_criterion_payload), settings=hermetic_settings)
+    DatasetRunner(judge, checkpoint=checkpoint).run(pairwise_records(2))
+    rows = [json.loads(x) for x in checkpoint.read_text(encoding="utf-8").splitlines()]
+    rows[1]["result"]["overall_score_a"] = 7  # the scale ends at 1
+
+    checkpoint.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    with pytest.raises(DatasetError, match="a result for record 'r1' that this version"):
+        DatasetRunner(judge, checkpoint=checkpoint, resume=True).run(pairwise_records(3))
+
+
 def test_stop_event_interrupts_and_resume_finishes(
     tmp_path, hermetic_settings, single_criterion_payload
 ):
@@ -661,6 +734,23 @@ def test_write_outcomes_formats(tmp_path):
 
     with pytest.raises(DatasetError, match="Unsupported output format"):
         write_outcomes(report.outcomes, tmp_path / "out.xlsx")
+
+
+def test_a_criterion_named_like_a_column_keeps_its_own(tmp_path):
+    """A criterion may be called "id" or "error". The row's id and its error stay what they are."""
+    judge = Judge(
+        provider=FnProvider(
+            lambda _m: make_pointwise_payload(("id", 5), ("Error", 6), ("Helpfulness", 7))
+        ),
+        settings=_settings(),
+    )
+    records = [PointwiseRecord(id="g0", task_description="t", output="o", model="sys-x")]
+    report = DatasetRunner(judge, ["id", "Error", "Helpfulness"]).run(records)
+    write_outcomes(report.outcomes, tmp_path / "out.csv")
+    with (tmp_path / "out.csv").open(encoding="utf-8", newline="") as fh:
+        (row,) = csv.DictReader(fh)
+    assert (row["id"], row["model"], row["error"]) == ("g0", "sys-x", "")
+    assert (row["id (score)"], row["Error (score)"], row["Helpfulness"]) == ("5.0", "6.0", "7.0")
 
 
 def test_summary_pairwise_and_graded():

@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
 from .calls import in_context, track_calls
-from .criteria import CriteriaInput
+from .criteria import CriteriaInput, reference_criteria_warning
 from .exceptions import LLMJudgeError, ValidationError
 from .models import (
     Criterion,
@@ -48,6 +48,11 @@ Strategy = Literal["round_robin", "pointwise"]
 # Scores are compared to this precision when deciding whether two candidates
 # share a rank.
 _RANK_PRECISION = 6
+# The score of a match carries four decimals, so the mean of a candidate's scores is known
+# to half a unit of the last one. Two means that are closer than a whole unit may be one
+# number that was rounded in two ways: 0.7778 and 0.3333 average 0.55555, twice 0.5556
+# average 0.5556, and both are 5/9.
+_SCORE_UNIT = 1e-4 - 1e-9
 
 
 @dataclass
@@ -95,15 +100,18 @@ def _assign_ranks(rows: list[tuple[str, float, float | None]]) -> dict[str, int]
     """Competition ranking ("1224") over (candidate, score, tie-break) rows."""
 
     def key(row: tuple[str, float, float | None]) -> tuple[float, float]:
-        return (round(row[1], _RANK_PRECISION), round(row[2] or 0.0, _RANK_PRECISION))
+        return (round(row[1], _RANK_PRECISION), row[2] or 0.0)
 
     ordered = sorted(rows, key=key, reverse=True)
     ranks: dict[str, int] = {}
+    first: tuple[float, float] | None = None  # of the candidates that share the current rank
     for position, row in enumerate(ordered, start=1):
-        if position > 1 and key(row) == key(ordered[position - 2]):
+        score, mean = key(row)
+        if first is not None and score == first[0] and first[1] - mean < _SCORE_UNIT:
             ranks[row[0]] = ranks[ordered[position - 2][0]]
         else:
             ranks[row[0]] = position
+            first = (score, mean)
     return ranks
 
 
@@ -123,18 +131,24 @@ def run_ranking(
     limit = judge.settings.max_candidates
     if not 2 <= len(texts) <= limit:
         raise ValidationError(f"Ranking needs between 2 and {limit} candidates, got {len(texts)}.")
-    models = dict(candidate_models or {})
+    # By the id as normalise_candidates() reads it: trimmed, and text for a number.
+    models = {str(cid).strip(): model for cid, model in (candidate_models or {}).items()}
+    if len(models) != len(candidate_models or {}):
+        raise ValidationError("candidate_models names a candidate twice after trimming whitespace.")
     unknown = sorted(set(models) - set(texts))
     if unknown:
         raise ValidationError(f"candidate_models names unknown candidates: {unknown}")
     resolved = judge.resolve_criteria(criteria)
-    # Validate every text up front so a bad candidate fails fast, not mid-tournament.
-    judge.validate_text("task_description", task_description, [])
+    # Validate every text up front so a bad candidate fails fast, not mid-tournament. A text
+    # that is cut for the judge is named here once: the leaderboard is read without its matches.
+    input_warnings: list[EvaluationWarning] = []
+    judge.validate_text("task_description", task_description, input_warnings)
     for cid, text in texts.items():
-        judge.validate_text(f"candidate '{cid}'", text, [])
+        judge.validate_text(f"candidate '{cid}'", text, input_warnings)
     workers = max_workers or judge.settings.batch_max_workers
-    guidance_warnings: list[EvaluationWarning] = []
-    instructions = judge.validate_instructions(instructions, guidance_warnings)
+    instructions = judge.validate_instructions(instructions, input_warnings)
+    if flag := reference_criteria_warning(resolved):
+        input_warnings.append(flag)
 
     if strategy not in ("round_robin", "pointwise"):
         raise ValidationError(f"Unknown ranking strategy '{strategy}'.")
@@ -154,7 +168,7 @@ def run_ranking(
     }
     if instructions:
         result.metadata["instructions"] = instructions
-    result.warnings = guidance_warnings + calls.warnings() + result.warnings
+    result.warnings = input_warnings + calls.warnings() + result.warnings
     return result
 
 

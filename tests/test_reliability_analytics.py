@@ -7,14 +7,20 @@ import threading
 import pytest
 
 from llm_judge.config import Settings
-from llm_judge.datasets import DatasetRunner, load_sample
+from llm_judge.datasets import DatasetRunner, PointwiseRecord, load_sample
 from llm_judge.exceptions import ProviderError, ValidationError
 from llm_judge.experiments import ExperimentError, ExperimentStore, record_dataset_run
 from llm_judge.judge import Judge
 from llm_judge.providers import MockProvider
 from llm_judge.reliability import cohen_kappa, judge_agreement, measure_consistency, spearman
 
-from .conftest import FnProvider, make_entry, make_payload, make_pointwise_payload
+from .conftest import (
+    FnProvider,
+    make_entry,
+    make_payload,
+    make_pointwise_payload,
+    single_output,
+)
 
 
 def _settings(**overrides) -> Settings:
@@ -139,6 +145,33 @@ def test_judge_agreement_between_stored_runs():
 
     with pytest.raises(ExperimentError, match="Can't compare"):
         judge_agreement(store, a, g1)
+
+
+def test_judge_agreement_is_about_the_same_texts():
+    """Two runs over other outputs share ids and tasks. What they differ in is the outputs."""
+    judge = Judge(
+        provider=FnProvider(
+            lambda m: make_pointwise_payload(("Helpfulness", len(single_output(m).split())))
+        ),
+        settings=_settings(max_retries=0),
+    )
+    store = ExperimentStore(":memory:")
+
+    def record(lengths):
+        rows = [
+            PointwiseRecord(id=str(i), task_description=f"Explain {i}", output="word " * n)
+            for i, n in enumerate(lengths)
+        ]
+        return record_dataset_run(store, DatasetRunner(judge, ["Helpfulness"]).run(rows), judge).id
+
+    first, other, again = record([1, 2, 3, 4, 5]), record([5, 4, 3, 2, 1]), record([1, 2, 3, 4, 5])
+    same = judge_agreement(store, first, again)
+    assert (same.matched_rows, same.spearman) == (5, 1.0)
+    assert not any("left out" in note for note in same.notes)
+
+    differing = judge_agreement(store, first, other)  # the third row is the same in both
+    assert differing.matched_rows == 1 and differing.spearman is None
+    assert any("4 row(s)" in note and "left out" in note for note in differing.notes)
 
 
 def test_the_interval_of_a_score_stays_on_the_scale():

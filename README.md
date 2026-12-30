@@ -504,10 +504,12 @@ Results also carry **warnings** (they never change scores):
 | `ungrounded_claims` | RAG: the retrieved passages don't support some of the answer's claims. |
 | `claim_without_evidence` | RAG: the judge called a claim supported without naming a passage. |
 | `no_claims` | RAG: the judge found no factual claims in the answer to check. |
+| `no_reference_statements` | RAG: the judge listed no statement of the reference, so context recall is missing. |
 | `unsupported_claims` | Reference grading: the output claims things that the reference contradicts or doesn't support. |
 | `semantic_similarity_unavailable` | Reference grading: the embedding backend failed, so that metric is missing. |
 | `comparison_failed` | Ranking: a match failed and was left out. |
 | `candidate_unranked` | Ranking: nothing could be judged for this candidate, so it has no rank. |
+| `criterion_needs_reference` | A criterion made for reference grading (`Correctness`, `Completeness`, `Factual Consistency`) was used by name without a reference. Its description compares with a reference answer. |
 | `score_out_of_range` | The judge scored outside the scale; the score was clamped. |
 | `input_truncated` | An input exceeded `JUDGE_MAX_INPUT_CHARS` and was truncated. |
 | `panel_split` | The members of a panel gave different verdicts, or scores more than a quarter of the scale apart. |
@@ -683,6 +685,8 @@ for the method, the comparison with GPT-4 and the limits.
 - `judge_agreement(store, run_a, run_b)` compares two recorded runs over the
   same rows, typically by two different judges. It uses Cohen's kappa for
   winners, and Spearman correlation plus mean absolute difference for scores.
+  A row counts when both runs judged the same texts under the same id; rows
+  with other outputs are left out and counted in a note.
   CLI: `llm-judge experiments agreement <run-a> <run-b>`.
 
 #### Stress test
@@ -741,8 +745,9 @@ from the columns:
 | `reference` | `task_description`, `output`, `reference` | `id`, `model`, `human_score` |
 
 Common column names such as `prompt`, `question`, `response` and
-`ground_truth` are mapped automatically. An `id` column is optional; the row
-index is used if it's missing.
+`ground_truth` are mapped automatically, and a name counts in any case:
+`Reference` is `reference`. An `id` column is optional; the row index is used
+if it's missing.
 
 ```csv
 id,task_description,output_a,output_b,model_a,model_b
@@ -903,7 +908,7 @@ All settings are read from the environment (or `.env`). See
 | `JUDGE_PRICES` | *(empty)* | Your prices per million tokens as `model=input/output`, comma-separated and in one currency. Results then carry a `cost`. |
 | `JUDGE_EMBEDDINGS_PROVIDER` | *(empty)* | `ollama` or `openai_compatible`: adds embedding-based `semantic_similarity` to reference grading. |
 | `JUDGE_EMBEDDINGS_MODEL` | *(empty)* | Embedding model, e.g. `nomic-embed-text` on Ollama. |
-| `JUDGE_EMBEDDINGS_BASE_URL` / `JUDGE_EMBEDDINGS_API_KEY` | *(provider defaults)* | Override the embeddings endpoint and key (default: the Ollama or OpenAI-compatible settings). |
+| `JUDGE_EMBEDDINGS_BASE_URL` / `JUDGE_EMBEDDINGS_API_KEY` | *(provider defaults)* | Override the embeddings endpoint and key (default: the Ollama or OpenAI-compatible settings). `JUDGE_OPENAI_API_KEY` is the default key only on its own server: an endpoint on another host or port gets the key you name here, or none. |
 | `JUDGE_API_KEYS` | — | Comma-separated keys required by `/api/v1` (open if unset). |
 | `JUDGE_API_ADMIN_KEY` | — | Enables admin routes (they're disabled if unset). |
 | `JUDGE_API_RATE_LIMIT` | `60` | Requests per minute per client (0 disables). |
@@ -916,7 +921,7 @@ All settings are read from the environment (or `.env`). See
 | `JUDGE_DEMO_MODE` | `false` | Public-demo safeguards in the dashboard (quotas, caps, session-only storage). |
 | `JUDGE_DEMO_SESSION_CALLS` / `JUDGE_DEMO_DAILY_CALLS` | `25` / `90` | Live judge calls per visitor session / per day. |
 | `JUDGE_DEMO_MAX_INPUT_CHARS` / `_MAX_ROWS` / `_MAX_CANDIDATES` | `4000` / `25` / `5` | Demo input caps. |
-| `JUDGE_DB_PATH` | `.llm_judge/experiments.db` | Experiment-tracking database: a SQLite file, or a `postgresql://` URL such as Supabase (needs the `postgres` extra). Passwords are redacted wherever it's shown. |
+| `JUDGE_DB_PATH` | `.llm_judge/experiments.db` | Experiment-tracking database: a SQLite file, or a `postgresql://` URL such as Supabase (needs the `postgres` extra). Passwords are redacted wherever it's shown. A connection in another form, such as `host=… password=…` or the URL of another database, is refused. |
 | `JUDGE_STORE_INPUTS` | `false` | Also store the judged texts with each run. Off, only their hashes are kept. |
 | `JUDGE_MAX_DATASET_BYTES` | `50000000` | Larger dataset files are rejected before parsing. |
 | `JUDGE_MAX_DATASET_ROWS` | `100000` | Maximum rows per dataset. |

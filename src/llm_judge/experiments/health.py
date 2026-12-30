@@ -68,9 +68,18 @@ def run_health(run: RunInfo, rows: Sequence[StoredRow]) -> RunHealth:
     )
 
 
+def failure_cause(error: str) -> str:
+    """What ``error`` shares with the other failures of its cause: the text without details.
+
+    For adding up the ``failures`` of several runs. Each run names a cause by a message of its
+    own, and two such messages differ in a waiting time or an id.
+    """
+    return _DETAILS.sub("#", error)
+
+
 def _causes(errors: Sequence[str]) -> dict[str, int]:
-    counts = Counter(_DETAILS.sub("#", error) for error in errors)
-    examples = {_DETAILS.sub("#", error): error for error in reversed(errors)}
+    counts = Counter(failure_cause(error) for error in errors)
+    examples = {failure_cause(error): error for error in reversed(errors)}
     return {examples[cause]: count for cause, count in counts.most_common()}
 
 

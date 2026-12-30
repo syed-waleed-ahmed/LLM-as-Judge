@@ -102,9 +102,12 @@ class BodySizeLimitMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        headers = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
-        declared = headers.get("content-length")
-        if declared and declared.isdigit() and int(declared) > self.max_bytes:
+        # As bytes: a header may hold bytes that are not UTF-8, and only ASCII digits count.
+        declared = b""
+        for name, value in scope.get("headers", []):
+            if name.lower() == b"content-length":
+                declared = value
+        if declared.isdigit() and int(declared) > self.max_bytes:
             await self._reject(scope, send)
             return
 

@@ -106,6 +106,21 @@ def test_an_answer_can_be_undone(start, store):
     assert not at.metric
 
 
+def test_a_row_of_the_sample_is_not_reported_as_outside_it(start, store):
+    """A second answer, given after the judge's was seen, counted the row in both notes."""
+    run = _record(store, _pairs(4), _verdict())
+    first, second = (row.row_id for row in random_order(run, store.get_rows(run.id))[:2])
+    at = start()
+    at.button(key=f"rv:A:{run.id}:{first}").click().run()
+    at.button(key="rv:undo").click().run()
+    at.button(key=f"rv:A:{run.id}:{first}").click().run()
+    at.button(key="rv:next").click().run()
+    at.button(key=f"rv:A:{run.id}:{second}").click().run()
+    notes = " ".join(c.value for c in at.caption)
+    assert "1 row(s) of the sample were skipped, or answered by somebody who knew" in notes
+    assert "outside the random sample" not in notes
+
+
 def test_a_skipped_row_is_left_out_and_can_come_back(start, store):
     run = _record(store, _pairs(4), _verdict())
     first, second = (row.row_id for row in random_order(run, store.get_rows(run.id))[:2])

@@ -56,6 +56,8 @@ class ReviewedRows:
     #: How far the random sample goes, and how many of its rows have no review that counts.
     sample: int
     left_out: int
+    #: Reviewed rows that are not in the sample, such as doubtful rows behind its end.
+    outside: int = 0
 
     @property
     def reviewed(self) -> int:
@@ -99,4 +101,5 @@ def with_review_labels(
         ],
         sample=len(sample),
         left_out=len(sample) - len(labels),
+        outside=len(reviewed.difference(sample)),
     )

@@ -41,9 +41,11 @@ from .backends import (
     ExperimentError,
     PostgresBackend,
     SqliteBackend,
-    is_postgres_url,
+    check_sqlite_location,
+    postgres_url,
     redact_url,
 )
+from .backends import is_postgres_url as is_postgres_url  # imported from here by older code
 
 logger = logging.getLogger(__name__)
 
@@ -237,12 +239,14 @@ class ExperimentStore:
     def __init__(self, path: str | Path = ".llm_judge/experiments.db") -> None:
         self._lock = threading.Lock()
         self._backend: SqliteBackend | PostgresBackend
-        if is_postgres_url(path):
+        url = postgres_url(path)
+        if url is not None:
             #: Where the data lives, safe to display (passwords are redacted).
-            self.location = redact_url(str(path))
+            self.location = redact_url(url)
             self.backend = "postgresql"
-            self._backend = PostgresBackend(str(path))
+            self._backend = PostgresBackend(url)
         else:
+            check_sqlite_location(path)
             self.location = str(path)
             self.backend = "sqlite"
             self._backend = SqliteBackend(path)
@@ -271,10 +275,13 @@ class ExperimentStore:
         """Create the tables, or bring those of an older version up to date step by step."""
         with self._tx() as db:
             db.create_schema()
-            db.execute(
-                "INSERT INTO meta (key, value) VALUES ('schema_version', '1') "
-                "ON CONFLICT (key) DO NOTHING"
-            )
+            # Only for a new store: a statement that writes nothing still asks for the right
+            # to write, and a file that can only be read would not open.
+            if not db.execute("SELECT 1 AS n FROM meta WHERE key = 'schema_version'"):
+                db.execute(
+                    "INSERT INTO meta (key, value) VALUES ('schema_version', '1') "
+                    "ON CONFLICT (key) DO NOTHING"
+                )
             version = self._schema_version(db)
             has_data = any(
                 db.execute(f"SELECT 1 AS n FROM {table} LIMIT 1")  # nosec B608 - fixed names
@@ -431,7 +438,9 @@ class ExperimentStore:
     )
 
     def get_run(self, run_id: str) -> RunInfo | None:
-        """Look up a run by id, or by a unique id prefix."""
+        """Look up a run by id, or by a unique id prefix. An empty id is the prefix of none."""
+        if not run_id.strip():
+            return None
         with self._tx() as db:
             rows = db.execute(
                 f"{self._RUN_SELECT} WHERE r.id = ? OR r.id LIKE ? ESCAPE '\\' "

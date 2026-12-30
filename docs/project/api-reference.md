@@ -80,7 +80,7 @@ instructions.
 | `llm_judge.jobs` | `JobManager` (a bounded background queue for dataset runs, with `submit`, `get`, `list`, `cancel`, `restore` and `shutdown`) and `Job` (`info`, `rows`, `wait`, `cancel`) |
 | `llm_judge.job_files` | `JobFolder(path)`, for a `JobManager(folder=...)` whose jobs survive a restart |
 | `llm_judge.datasets` | `load_dataset`, `load_rows` (in-memory rows only, for untrusted input), `validate_dataset`, `DatasetRunner` (its `fingerprint(records)` names the rows and how they are judged, for example for a checkpoint), `write_outcomes`, `summarize`, `load_sample`, `sample_records`, `split_records` |
-| `llm_judge.experiments` | `ExperimentStore(location)` (a SQLite path, `:memory:` or a `postgresql://` URL; `.backend`, and `.location` with the password redacted; `save_review`, `list_reviews`, `save_profile`, `list_profiles`; `list_runs` and `count_runs` filter and search), `record_dataset_run`, `compare_runs`, `row_deltas`, `row_flags` (why a row deserves a look), `run_health` (flagged rows, failures by cause, time per verdict and agreement with labels, from a run's stored rows), `doubtful_rows`, `random_order` and `with_review_labels` (which rows a person should review, and the reviews of the random sample as labels), `run_report`, `confidence_interval` |
+| `llm_judge.experiments` | `ExperimentStore(location)` (a SQLite path, `:memory:` or a `postgresql://` URL; `.backend`, and `.location` with the password redacted; `save_review`, `list_reviews`, `save_profile`, `list_profiles`; `list_runs` and `count_runs` filter and search), `record_dataset_run`, `compare_runs`, `row_deltas`, `row_flags` (why a row deserves a look), `run_health` (flagged rows, failures by cause, time per verdict and agreement with labels, from a run's stored rows), `failure_cause` (what the failures of one cause share, to add them up over several runs), `doubtful_rows`, `random_order` and `with_review_labels` (which rows a person should review, and the reviews of the random sample as labels), `run_report`, `confidence_interval` |
 | `llm_judge.calibration` | `measure_score_agreement(outcomes_or_stored_rows, pass_threshold=None)`, `agreement_with_scores(rows)` for a recorded run, `corrected_rate(passed, sensitivity=, specificity=)`, `score_agreement_markdown`, `score_agreement_rows`, `ScoreAgreementReport` |
 | `llm_judge.human_agreement` | `measure_human_agreement(outcomes)`, `agreement_with_labels(rows)` for a recorded run, `human_agreement_markdown`, `human_agreement_rows`, `HumanAgreementReport` |
 | `llm_judge.reliability` | `measure_consistency`, `judge_agreement`, `cohen_kappa`, `spearman` |
@@ -129,7 +129,8 @@ Global options: `--provider {groq,ollama,openai_compatible,panel,mock}` and
 Exit codes:
 
 - `0`: success.
-- `1`: some rows failed, a health check failed, or `compare --fail-on-regression` found a regression.
+- `1`: some rows failed, a health check failed, `compare --fail-on-regression` found a regression,
+  or the results had to be written beside the output file because another program held it.
 - `2`: configuration or validation error.
 - `130`: the run was interrupted, or a call budget or provider quota ran out (resume it with `--resume`; `benchmark` keeps no checkpoint and starts again).
 
@@ -180,7 +181,9 @@ With `JUDGE_API_JOBS_DIR`, jobs survive a restart of the server, also one that
 was killed: jobs that ended are still listed with their results, and the others
 go on with the rows that are left. If the server comes back with another judge
 or other settings, a job that has judged rows fails instead, because its rows
-wouldn't compare. An experiment gets a run once, except when the server dies
+wouldn't compare. If it comes back unable to judge at all, say without its
+provider key, a job is shown as failed and is tried again at the next start;
+`DELETE /api/v1/jobs/{id}` cancels it for good. An experiment gets a run once, except when the server dies
 between recording it and noting that the job ended.
 
 The pairwise, pointwise, reference, rank, batch, job and benchmark-job bodies

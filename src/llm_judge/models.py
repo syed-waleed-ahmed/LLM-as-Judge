@@ -111,17 +111,45 @@ _WORD_BEFORE_RE = re.compile(r"([^\W\d_]+)\s+$")
 # Words that make sense before a letter only when it names an output. "vitamin" (B) and
 # "plan" (A) are not among them.
 _BEFORE_LABEL = frozenset(
-    "about against although and as because beats between both but by choose chose either exceeds "
-    "favor favors favour favours for from given gives if in into like makes matches more neither "
-    "of on or outperforms over prefer preferred prefers puts ranks rates scores since so than that "
-    "though to unlike versus vs when where whereas while with".split()
+    "about above against although and as beat beating because beats behind below between beyond "
+    "both but by choose chose defeats edges either exceeds favor favors favour favours for from "
+    "given gives if in into like makes matches more neither of on or out outperforms outscores "
+    "over pick picked picks prefer preferred prefers puts ranks rates scores since so surpasses "
+    "than that though to tops trails unlike versus vs when where whereas while with".split()
 )
-# At the start of a sentence "A" may be the article, so a verb or the end has to follow.
-_AFTER_LABEL_RE = re.compile(
-    r"['’]s\b|[,:]|[.!]?\s*$|\s+(?:is|was|has|does|had|did|and|or|vs|also|alone|only|can|could|"
-    r"may|might|must|should|will|would|gave|won|lost)\b"
+# Between one of these and a verb a letter is an output, also as the only letter of the text:
+# "Both are wrong, but B offers more". "if" and "when" are left out: a variable follows them
+# as often.
+_OPENS_A_CLAUSE = frozenset("although because but so though whereas while".split())
+# Words that open a statement about an output only when a verb follows: "Hence B wins",
+# but "an overall B grade".
+_LEAD_IN = frozenset(
+    "accordingly additionally again arguably certainly clearly consequently conversely evidently "
+    "finally furthermore hence here however indeed instead likewise meanwhile moreover "
+    "nevertheless nonetheless obviously otherwise overall similarly still then therefore thus "
+    "ultimately yet".split()
+)
+# "the winner is B", "the better one is A". Not "the answer is B", which may be an option of
+# the task.
+_VERDICT_BEFORE_RE = re.compile(
+    r"\b(?:winner|(?:better|best|stronger|strongest|weaker|weakest|worse|worst|superior|preferred)"
+    r"(?:\s+(?:one|output|response|candidate))?)\s+(?:is|was|remains)\s+$",
+    re.IGNORECASE,
+)
+# What follows a letter that is the subject of a statement. A past tense counts when a word
+# follows that no noun follows: "A provided less detail", but "A detailed answer".
+_VERB_AFTER = (
+    r"['’]s\b"
+    r"|\s+(?:is|was|has|does|had|did|could|might|must|should|would)(?:n['’]t)?\b"
+    r"|\s+(?:also|alone|only|can|cannot|may|will|gave|won|lost|made|got|took|wrote|said|kept|chose"
+    r"|came|went|fell)\b"
+    r"|\s+[a-z]+ed\s+(?:the|an?|to|it|its|this|that|these|those|more|less|fewer|no|not|all|both"
+    r"|each|every|some|any|only|in|on|at|with|by|for|from|of|out|up|\d+)(?![\w-])"
     r"|\s+(?!(?:series|lens|news|means)\b)[a-z]+(?<![sui])s\b"
 )
+_VERB_AFTER_RE = re.compile(_VERB_AFTER)
+# At the start of a sentence "A" may be the article, so a verb or the end has to follow.
+_AFTER_LABEL_RE = re.compile(r"[,:]|[.!]?\s*$|\s+(?:and|or|vs)\b|" + _VERB_AFTER)
 _SWAP = {"A": "B", "B": "A"}
 
 
@@ -130,10 +158,21 @@ def _stands_alone_for_output(text: str, start: int, end: int) -> bool:
     before = text[max(0, start - 60) : start]
     if _SENTENCE_START_RE.search(before):
         return bool(_AFTER_LABEL_RE.match(text, end))
+    if _VERDICT_BEFORE_RE.search(before):
+        return True
     word = _WORD_BEFORE_RE.search(before)
+    if word and word.group(1).lower() in _LEAD_IN:
+        return bool(_VERB_AFTER_RE.match(text, end))
     if word:
         return word.group(1).lower() in _BEFORE_LABEL
     return bool(_CLAUSE_START_RE.search(before))
+
+
+def _opens_its_own_clause(text: str, start: int, end: int) -> bool:
+    word = _WORD_BEFORE_RE.search(text, max(0, start - 60), start)
+    if not word or word.group(1).lower() not in _OPENS_A_CLAUSE:
+        return False
+    return bool(_VERB_AFTER_RE.match(text, end))
 
 
 def swap_labels(text: str) -> str:
@@ -149,23 +188,25 @@ def swap_labels(text: str) -> str:
     applying the function twice returns the original text.
     """
     labels: list[int] = []
-    any_named = False
+    certain = False
     last_end, last_is_label = 0, False
     for letter in _LETTER_RE.finditer(text):
         start, end = letter.span()
         joined = _JOINED_RE.fullmatch(text, last_end, start) if last_end else None
         if _NAMED_RE.search(text, max(0, start - 60), start):
-            is_label = any_named = True
+            is_label = certain = True
         elif joined:
-            own_clause = joined.group(1) == "," and _AFTER_LABEL_RE.match(text, end)
+            # "plan A fails, B is safer" has its own verb; "options A, B and C" is a list.
+            own_clause = joined.group(1) == "," and _VERB_AFTER_RE.match(text, end)
             is_label = last_is_label or bool(own_clause)
         else:
             is_label = _stands_alone_for_output(text, start, end)
+            certain = certain or (is_label and _opens_its_own_clause(text, start, end))
         if is_label:
             labels.append(start)
         last_end, last_is_label = end, is_label
-    if not any_named and len({text[position] for position in labels}) < 2:
-        return text  # a single letter without "Output" may be anything
+    if not certain and len({text[position] for position in labels}) < 2:
+        return text  # one letter that nothing marks as an output may be anything
     chars = list(text)
     for position in labels:
         chars[position] = _SWAP[chars[position]]

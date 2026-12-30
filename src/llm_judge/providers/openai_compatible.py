@@ -22,6 +22,7 @@ from .base import (
     ProviderHealth,
     SchemaProvider,
     UsageTracker,
+    listed,
     read_reply,
     response_format,
     retry_after_seconds,
@@ -95,6 +96,11 @@ class OpenAICompatibleProvider(SchemaProvider):
             raise ProviderError(f"Request to {self.base_url} timed out.", retryable=True) from exc
         except httpx.TransportError as exc:
             raise ProviderError(f"Could not reach {self.base_url}: {exc}", retryable=True) from exc
+        except httpx.HTTPError as exc:  # a body that can't be decoded, a loop of redirects
+            again = isinstance(exc, httpx.DecodingError)
+            raise ProviderError(
+                f"The request to {self.base_url} failed: {exc}", retryable=again
+            ) from exc
 
         if response.status_code >= 400:
             retryable = response.status_code in RETRYABLE_STATUS
@@ -116,9 +122,10 @@ class OpenAICompatibleProvider(SchemaProvider):
             data = response.json()
             choice = data["choices"][0]
             content = choice["message"]["content"]
-        except (ValueError, KeyError, IndexError, TypeError) as exc:
+        except (ValueError, KeyError, IndexError, TypeError, RecursionError) as exc:
             raise ProviderError(f"Malformed response from {self.base_url}: {exc}") from exc
-        usage = data.get("usage") or {}
+        usage = data.get("usage")
+        usage = usage if isinstance(usage, dict) else {}
         prompt_tokens = usage.get("prompt_tokens")
         completion_tokens = usage.get("completion_tokens")
         self.usage.record(prompt_tokens, completion_tokens)
@@ -144,8 +151,8 @@ class OpenAICompatibleProvider(SchemaProvider):
                 False, self.name, self.model, f"HTTP {response.status_code} from /models"
             )
         try:
-            ids = [m.get("id") for m in response.json().get("data", [])]
-        except (ValueError, AttributeError):
+            ids = listed(response.json(), "data", "id")
+        except (ValueError, RecursionError):
             ids = []
         if ids and self.model not in ids:
             return ProviderHealth(

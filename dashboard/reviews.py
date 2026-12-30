@@ -92,9 +92,8 @@ def render_review_agreement(
             "knew the judge's answer. If those were the hard ones, the agreement looks better "
             "than it is."
         )
-    extra = len({review.row_id for review in reviews}) - found.reviewed
-    if extra:
-        notes.append(f"{extra} reviewed row(s) outside the random sample are not counted.")
+    if found.outside:
+        notes.append(f"{found.outside} reviewed row(s) outside the random sample are not counted.")
     if notes:
         st.caption(" ".join(notes))
     return found

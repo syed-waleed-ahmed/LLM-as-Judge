@@ -79,10 +79,12 @@ jobs:
           python-version: "3.12"
           cache: pip
 
+      # With every extra that the Docker image installs, so FastAPI, PyYAML and psycopg are
+      # audited too, not only what the dashboard needs.
       - name: Install project and pip-audit
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[ui]" pip-audit
+          pip install -e ".[all]" pip-audit
 
       # One accepted advisory, reviewed in SECURITY.md (Accepted advisories): Pillow's
       # ImageMath, unfixed and never called here. Every other advisory fails CI.

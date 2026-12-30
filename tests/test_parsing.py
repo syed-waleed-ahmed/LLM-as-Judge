@@ -5,7 +5,7 @@ import json
 import pytest
 
 from llm_judge.exceptions import ResponseParsingError
-from llm_judge.parsing import extract_json_object, parse_judge_result
+from llm_judge.parsing import extract_json_object, parse_judge_result, whole_text
 
 from .conftest import make_entry, make_payload
 
@@ -135,7 +135,61 @@ def test_a_later_object_without_scores_does_not_replace_the_answer():
     assert parse_judge_result(raw).criteria[0].output_b_score == 8
 
 
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        "<think>B is better.</think>\n{final}",
+        "Here is my judgment:\n{final}",
+        "```json\n{final}\n```\nLet me know if you need more.",
+        "{draft}\n\nCorrection:\n{final}",
+        "<think>I first thought {draft}</think>{final} I hope this helps.",
+        "I first thought {draft} but no.</think>\n{final}",
+    ],
+)
+@pytest.mark.parametrize("tag", ["<think>", "</think>", "<THINKING>", "</thinking>"])
+def test_a_tag_that_an_explanation_quotes_marks_nothing(wrap, tag):
+    """The reply was cut at such a tag unless it was one bare JSON object. It was then
+    refused, or the draft before it was taken for the answer."""
+    final = json.loads(_reply(2, 8))
+    final["criteria"][0]["output_a_explanation"] = f"Output A leaks its {tag} tag."
+    raw = wrap.replace("{draft}", _reply(9, 1)).replace("{final}", json.dumps(final))
+    result = parse_judge_result(raw)
+    assert (result.criteria[0].output_a_score, result.criteria[0].output_b_score) == (2, 8)
+    assert tag in result.criteria[0].output_a_explanation
+
+
 def test_an_explanation_may_mention_the_tag():
     payload = json.loads(_reply(2, 8))
     payload["overall_comment"] = "Output A leaks its </think> tag."
     assert extract_json_object(json.dumps(payload))["overall_comment"].endswith("</think> tag.")
+
+
+def test_half_a_surrogate_pair_in_a_reply_is_replaced():
+    """A model can end a reply inside an emoji, or escape one half of it. The string that
+    came of it is taken by no file, database or JSON response, so a judged run could not
+    be recorded."""
+    raw = (
+        r'{"criteria": [{"criterion": "Helpfulness", "explanation": "good \ud83d"}], '
+        r'"list": ["\udc00x", {"deep": ["\ud83d\ude00 ok", 7, null]}], "comment": "plain"}'
+    )
+    for text in (raw, f"Here is my judgment:\n{raw}\nThat is all."):
+        data = extract_json_object(text)
+        assert data["criteria"][0]["explanation"] == "good \ufffd"
+        assert data["list"] == ["\ufffdx", {"deep": ["\U0001f600 ok", 7, None]}]
+        json.dumps(data, ensure_ascii=False).encode("utf-8")
+
+
+def test_whole_text_copies_only_what_it_changes_and_goes_to_any_depth():
+    clean = {"a": ["x", {"b": 1.5, "c": None}], "d": "\U0001f600"}
+    assert whole_text(clean) is clean
+    broken = {"k\ud83d": ["x", {"b": "\udc00", "c": 7}], "z": "last"}
+    assert whole_text(broken) == {"k\ufffd": ["x", {"b": "\ufffd", "c": 7}], "z": "last"}
+    assert list(whole_text(broken)) == ["k\ufffd", "z"]  # the keys keep their order
+    assert broken["k\ud83d"][1]["b"] == "\udc00"  # and the caller's data is as it was
+    deep: list = ["\ud83d"]
+    for _ in range(50_000):  # far deeper than Python recurses
+        deep = [deep]
+    cleaned = whole_text(deep)
+    for _ in range(50_000):
+        cleaned = cleaned[0]
+    assert cleaned == ["\ufffd"]

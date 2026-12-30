@@ -25,6 +25,7 @@ from llm_judge.providers import (
     provider_names,
     register_provider,
 )
+from llm_judge.providers.base import JudgeRequest
 from llm_judge.providers.mock_provider import MOCK_NOTICE
 
 from .conftest import make_pointwise_payload
@@ -350,6 +351,77 @@ def test_a_reply_cut_off_at_the_length_limit_is_named(kind):
     # JSON that is whole at the limit is as good as any other, and so is a normal end.
     assert _provider_replying(kind, '{"ok": 1}', "length").complete_json(MESSAGES) == '{"ok": 1}'
     assert _provider_replying(kind, CUT_OFF, "stop").complete_json(MESSAGES) == CUT_OFF
+
+
+@pytest.mark.parametrize("kind", ["ollama", "openai_compatible"])
+def test_a_reply_cut_off_inside_deep_nesting_is_named_too(kind):
+    """A small model can repeat a bracket until its window is full. ``json.loads`` gives up
+    on that with a RecursionError, which left the provider as it was."""
+    runaway = '{"criteria": ' + "[" * 100_000
+    with pytest.raises(ReplyCutOffError, match="length limit"):
+        _provider_replying(kind, runaway, "length").complete_json(MESSAGES)
+
+
+def _failing_transport(kind: str, error: Exception):
+    def handler(request):
+        raise error
+
+    return _ollama(handler) if kind == "ollama" else _openai(handler)
+
+
+@pytest.mark.parametrize("kind", ["ollama", "openai_compatible"])
+@pytest.mark.parametrize(
+    "error",
+    [httpx.DecodingError("bad gzip"), httpx.TooManyRedirects("a loop")],
+    ids=["decoding", "redirects"],
+)
+def test_a_request_that_fails_in_any_way_is_a_provider_error(kind, error):
+    """These two are no transport errors for httpx, so they reached the caller as they were."""
+    with pytest.raises(ProviderError) as exc:
+        _failing_transport(kind, error).complete_json(MESSAGES)
+    assert exc.value.retryable is isinstance(error, httpx.DecodingError)
+
+
+@pytest.mark.parametrize("usage", [["x"], "many", {"prompt_tokens": True}, 7])
+def test_openai_compatible_ignores_a_usage_it_cannot_read(usage):
+    provider = _openai(lambda r: _chat_reply(usage=usage))
+    reply = provider.complete_request(JudgeRequest(MESSAGES))
+    assert reply.text == '{"ok": true}' and reply.prompt_tokens is None
+    assert provider.usage.snapshot() == {
+        "requests": 1,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+    }
+
+
+def test_token_counts_are_whole_numbers_only():
+    """``True`` is an int for Python, and it was added to the totals as one token."""
+    body = {"message": {"content": "{}"}, "prompt_eval_count": True, "eval_count": -3}
+    provider = _ollama(lambda r: httpx.Response(200, json=body))
+    reply = provider.complete_request(JudgeRequest(MESSAGES))
+    assert (reply.prompt_tokens, reply.completion_tokens) == (None, None)
+    assert provider.usage.snapshot()["prompt_tokens"] == 0
+    assert provider.usage.snapshot()["completion_tokens"] == 0
+
+
+@pytest.mark.parametrize(
+    "listing",
+    [
+        {"models": None, "data": None},
+        {"models": 7, "data": "all"},
+        {"models": [None, "llama3.2", {"name": None}], "data": [None, "free-model", {}]},
+        [],
+        "ok",
+        None,
+    ],
+)
+def test_a_health_check_answers_whatever_the_server_lists(listing):
+    """A server that lists its models as null made the check raise a TypeError."""
+    for provider in (
+        _ollama(lambda r: httpx.Response(200, json=listing)),
+        _openai(lambda r: httpx.Response(200, json=listing)),
+    ):
+        assert isinstance(provider.health().ok, bool)
 
 
 def test_groq_json_mode_reports_a_cut_off_reply_as_an_error():

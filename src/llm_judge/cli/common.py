@@ -29,6 +29,17 @@ class CliError(Exception):
 # --- options ------------------------------------------------------------------------------
 
 
+def at_least_one(value: str) -> int:
+    """The type of an option that takes a whole number from 1 up."""
+    try:
+        number = int(value)
+    except ValueError:
+        number = 0
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be a whole number, at least 1")
+    return number
+
+
 def add_instructions_options(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--instructions",

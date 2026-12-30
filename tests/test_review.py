@@ -109,10 +109,23 @@ def test_the_sample_counts_every_review_up_to_its_last_row():
         _review(order[5], "B", "flagged"),  # beyond it, because order[4] is next
     ]
     found = with_review_labels(_run(), rows, reviews)
-    assert (found.sample, found.left_out, found.reviewed) == (4, 1, 3)
+    assert (found.sample, found.left_out, found.reviewed, found.outside) == (4, 1, 3, 1)
     agreement = agreement_with_labels(found.rows)
     assert (agreement.rows, agreement.votes) == (3, 4)
     assert agreement.agreement.value == 0.5
+
+
+def test_a_row_of_the_sample_is_never_counted_as_outside_it():
+    """A row answered by somebody who had seen the judge's answer is left out, not outside."""
+    rows = [_row(str(i)) for i in range(20)]
+    order = [row.row_id for row in random_order(_run(), rows)]
+    reviews = [
+        _review(order[0], "A", "seen"),
+        _review(order[1], "A"),
+        _review(order[7], "B", "flagged"),
+    ]
+    found = with_review_labels(_run(), rows, reviews)
+    assert (found.sample, found.left_out, found.outside) == (2, 1, 1)
 
 
 def test_reviewing_the_doubtful_rows_first_does_not_skew_the_agreement():

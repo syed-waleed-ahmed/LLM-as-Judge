@@ -33,7 +33,7 @@ from ..experiments import ExperimentStore
 from ..judge import Judge
 from ..logging_config import log_context, log_event
 from . import routes
-from .errors import add_error_handlers, error_response
+from .errors import add_error_handlers, error_response, unexpected_error
 from .routes.jobs import resume_jobs
 from .schemas import ErrorResponse
 from .security import (
@@ -100,7 +100,12 @@ def _add_middleware(app: FastAPI, state: AppState) -> None:
         request.state.request_id = request_id
         started = time.perf_counter()
         with log_context(request_id=request_id):  # also for what the route logs
-            response: Response = _refuse(request, state) or await call_next(request)
+            try:
+                response: Response = _refuse(request, state) or await call_next(request)
+            except Exception:
+                # Answered here. The app's own handler runs outside this block: its traceback
+                # had no request id, and its answer no request line below and no CORS header.
+                response = unexpected_error(request)
         response.headers["X-Request-ID"] = request_id
         log_event(
             access_log,
@@ -122,6 +127,21 @@ def _add_middleware(app: FastAPI, state: AppState) -> None:
         )
 
 
+def _route_path(request: Request) -> str:
+    """The path below the prefix the app is served at: a mount, or a proxy's root path.
+
+    The path of a request holds that prefix, so a test on the full path would take every
+    route of an app served at ``/judge`` for a public one.
+    """
+    path: str = request.scope["path"]
+    root: str = request.scope.get("root_path", "")
+    if root and path.startswith(root):
+        rest = path[len(root) :]
+        if not rest or rest.startswith("/"):
+            return rest
+    return path
+
+
 def _refuse(request: Request, state: AppState) -> JSONResponse | None:
     """Authentication and rate limiting for /api/v1, applied before body parsing.
 
@@ -129,7 +149,7 @@ def _refuse(request: Request, state: AppState) -> JSONResponse | None:
     an unverified header is never trusted as an identity. Failed
     authentication attempts are rate-limited by address too.
     """
-    if not request.url.path.startswith("/api/v1"):
+    if not _route_path(request).startswith("/api/v1"):
         return None
     host = request.client.host if request.client else None
     key = presented_key(request.headers, "x-api-key")

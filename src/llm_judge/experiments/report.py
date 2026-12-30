@@ -12,6 +12,8 @@ own, and they label mock-judge runs as heuristic.
 from __future__ import annotations
 
 import json
+import re
+import string
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -33,15 +35,65 @@ _VERDICT_TEXT = {
 _MAX_BUILDS = 3
 
 
+class _Markdown(str):
+    """Text that is Markdown already, and is put into the report as it is."""
+
+
+_ENTITY = re.compile(r"&#?[0-9A-Za-z]+;")
+
+
+def _text(value: object) -> str:
+    """One line of plain text: what a viewer shows is ``value``, whatever it holds.
+
+    A row id, a model name or the error page of a server is no part of the report's
+    layout. Only what would be read as markup is changed, so most names stay as they are.
+    """
+    text = " ".join(str(value).split())
+    struck = text.count("~") > 1  # one alone strikes nothing through
+    parts = []
+    for index, char in enumerate(text):
+        before, after = text[index - 1 : index], text[index + 1 : index + 2]
+        if char == "\\":  # an escape only before punctuation, as in C:\_new
+            parts.append(char * 2 if not after or after in string.punctuation else char)
+        elif char in "`*[]" or (char == "~" and struck):
+            parts.append("\\" + char)
+        elif char == "_":  # inside a word it marks nothing: row_1
+            parts.append(char if before.isalnum() and after.isalnum() else "\\_")
+        elif char == "<":
+            parts.append("&lt;")
+        elif char == "&" and _ENTITY.match(text, index):
+            parts.append("&amp;")
+        else:
+            parts.append(char)
+    return "".join(parts)
+
+
+def _code(value: object) -> _Markdown:
+    """``value`` as a code span that a backtick inside it doesn't end."""
+    text = " ".join(str(value).split())
+    if not text:
+        return _Markdown("-")
+    fence = "`" * (max((len(run) for run in re.findall("`+", text)), default=0) + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return _Markdown(f"{fence}{pad}{text}{pad}{fence}")
+
+
+def _quote(text: object) -> list[str]:
+    """The operator's own words, as written: Markdown in them stays inside the quote."""
+    return ["> " + line if line.strip() else ">" for line in str(text).strip().splitlines()]
+
+
 def _cell(value: object) -> str:
     """Render a table cell: no newlines or pipes, and a dash for missing values."""
     if value is None or value == "":
         return "-"
-    if isinstance(value, float):
+    if isinstance(value, _Markdown):
+        text = " ".join(value.split())
+    elif isinstance(value, float):
         text = f"{value:.3f}"
     else:
-        text = str(value)
-    return " ".join(text.split()).replace("|", "\\|")
+        text = _text(value)
+    return text.replace("|", "\\|")
 
 
 def _table(headers: Sequence[str], rows: Iterable[Sequence[object]]) -> list[str]:
@@ -65,25 +117,25 @@ def _run_section(run: RunInfo) -> list[str]:
     fallbacks: dict[str, int] = run.summary.get("fallback_rows") or {}
     usage = run.summary.get("usage")
     fingerprints: dict[str, int] = run.summary.get("fingerprints") or {}
-    builds = ", ".join(f"`{build}`: {rows} row(s)" for build, rows in fingerprints.items())
+    builds = ", ".join(f"{_code(build)}: {rows} row(s)" for build, rows in fingerprints.items())
     if len(fingerprints) > _MAX_BUILDS:  # Groq gives another one on nearly every call
         builds = f"{len(fingerprints)} different ones, no single build judged this run"
     lines += _table(
         ["Field", "Value"],
         [
-            ("Run id", f"`{run.id}`"),
+            ("Run id", _code(run.id)),
             ("Experiment", run.experiment),
             ("Recorded", run.created_at),
             ("Kind", run.kind),
             ("Status", run.status),
             ("Dataset", run.dataset_source),
-            ("Dataset fingerprint", f"`{fingerprint}`" if fingerprint else None),
+            ("Dataset fingerprint", _code(fingerprint) if fingerprint else None),
             ("Judge", f"{run.judge_provider} · {run.judge_model}"),
             *(
                 ("Judged by a fallback", f"{judge}: {_pct(rows, run.succeeded)} row(s)")
                 for judge, rows in fallbacks.items()
             ),
-            *([("Model builds (server fingerprints)", builds)] if builds else []),
+            *([("Model builds (server fingerprints)", _Markdown(builds))] if builds else []),
             ("Prompt version", run.prompt_version),
             ("Duration", f"{run.duration_seconds:.1f} s"),
             *([("Judge calls", Usage.model_validate(usage).describe())] if usage else []),
@@ -97,8 +149,11 @@ def _run_section(run: RunInfo) -> list[str]:
             "LLM, and it ignores judge instructions. They show how the pipeline works, not "
             "real quality judgments.",
         ]
-    if run.notes:
-        lines += ["", f"Notes: {run.notes}"]
+    notes = run.notes.strip()
+    if "\n" in notes:  # so that a heading or a table in them is seen to be theirs
+        lines += ["", "Notes:", "", *_quote(notes)]
+    elif notes:
+        lines += ["", f"Notes: {notes}"]
     return lines
 
 
@@ -120,15 +175,17 @@ def _config_section(run: RunInfo) -> list[str]:
     )
     for c in criteria:
         if levels := c.get("levels"):
-            meanings = "; ".join(f"{level['score']}: {level['description']}" for level in levels)
-            lines += ["", f"Scores of {c.get('name')}: {meanings}"]
+            meanings = "; ".join(
+                f"{level['score']}: {_text(level['description'])}" for level in levels
+            )
+            lines += ["", f"Scores of {_text(c.get('name'))}: {meanings}"]
     instructions = config.get("instructions")
     if instructions:
-        lines += ["", "Judge instructions:", ""]
-        lines += ["> " + line if line else ">" for line in str(instructions).splitlines()]
+        lines += ["", "Judge instructions:", "", *_quote(instructions)]
     settings = config.get("settings") or {}
     if settings:
-        lines += ["", "Settings: " + ", ".join(f"`{k}={v}`" for k, v in sorted(settings.items()))]
+        listed = ", ".join(_code(f"{k}={v}") for k, v in sorted(settings.items()))
+        lines += ["", f"Settings: {listed}"]
     return lines
 
 
@@ -216,7 +273,7 @@ def _comparison_section(comparison: RunComparison, max_rows: int) -> list[str]:
     lines = [
         "## Comparison with the baseline",
         "",
-        f"**{_VERDICT_TEXT.get(c.verdict, c.verdict)}** (baseline `{c.baseline_id}`, "
+        f"**{_VERDICT_TEXT.get(c.verdict, c.verdict)}** (baseline {_code(c.baseline_id)}, "
         f"metric: {c.metric}).",
         "",
     ]
@@ -259,7 +316,7 @@ def _comparison_section(comparison: RunComparison, max_rows: int) -> list[str]:
         )
     if c.warnings:
         lines += ["", "### Caveats", ""]
-        lines += [f"- {w}" for w in c.warnings]
+        lines += [f"- {_text(w)}" for w in c.warnings]
     return lines
 
 
@@ -293,7 +350,7 @@ def run_report(
     run = store.require_run(run_id)
     when = (generated_at or datetime.now(UTC)).strftime("%Y-%m-%d %H:%M UTC")
     lines = [
-        f"# Evaluation report: {run.name or run.id}",
+        f"# Evaluation report: {_text(run.name or run.id)}",
         "",
         f"Generated by LLM-as-Judge {__version__} on {when}.",
         "",

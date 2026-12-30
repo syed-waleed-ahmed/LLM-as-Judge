@@ -5,24 +5,34 @@ candidate outputs. A cell that starts with ``=``, ``+``, ``-``, ``@`` (or a tab
 or carriage return) can be executed as a formula by Excel, LibreOffice or Google
 Sheets ("CSV injection"). Following OWASP's guidance, such text cells are
 prefixed with a single quote. Numbers are left untouched.
+
+A spreadsheet set to another separator starts a cell at every ``;`` or tab of
+the file, also inside a cell of ours, so one of these characters after a ``;``
+or a tab gets the quote too. A line break inside a cell is left as it is: the
+lines of a judge's feedback often start with ``-``. Such a cell is safe only
+where the file is read as the comma-separated one it is.
 """
 
 from __future__ import annotations
 
 import csv
 import io
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 _TRIGGERS = ("=", "+", "-", "@", "\t", "\r")
+#: The place between ";" or a tab and a character that starts a formula.
+_BEHIND_A_SEPARATOR = re.compile(r"(?<=[;\t])(?=[=+\-@])")
 
 
 def safe_cell(value: Any) -> Any:
     """Neutralise a text value that a spreadsheet could interpret as a formula."""
-    if isinstance(value, str) and value.startswith(_TRIGGERS):
-        return "'" + value
-    return value
+    if not isinstance(value, str):
+        return value
+    value = _BEHIND_A_SEPARATOR.sub("'", value)
+    return "'" + value if value.startswith(_TRIGGERS) else value
 
 
 def safe_rows(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:

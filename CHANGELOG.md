@@ -48,6 +48,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   into the report. Such text is now escaped and shown as it is, and a backtick in a server's
   fingerprint no longer ends its code span. Notes of several lines are quoted like the judge
   instructions; both remain the operator's own Markdown.
+- A formula inside a cell of an exported CSV was left as it was when it followed a `;` or a
+  tab, as in a model called `gpt;=1+1`. A spreadsheet that takes one of these for the
+  separator, as Excel does in many countries, starts a cell there and works the formula out.
+  It gets the leading `'` now, like a formula at the start of a cell.
 - An input made of blank lines kept the injection check busy for up to a minute at the default
   input limit, and every other request of the server or the dashboard waited meanwhile. The
   check now takes a few milliseconds for any input.

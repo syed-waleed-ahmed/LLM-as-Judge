@@ -64,6 +64,12 @@ def error_response(
     return response
 
 
+def unexpected_error(request: Request) -> JSONResponse:
+    """Log the error that is being handled, and answer without a word about it."""
+    logger.exception("Unhandled error")
+    return error_response(request, 500, "internal_error", "An unexpected error occurred.")
+
+
 def _map_library_error(exc: LLMJudgeError) -> tuple[int, str, dict[str, str] | None]:
     """The status, error code and headers for an error raised by the library."""
     if isinstance(exc, DatasetError):
@@ -118,5 +124,4 @@ def add_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def _unexpected(request: Request, exc: Exception) -> JSONResponse:
-        logger.exception("Unhandled error")
-        return error_response(request, 500, "internal_error", "An unexpected error occurred.")
+        return unexpected_error(request)  # an error outside the request context of the app

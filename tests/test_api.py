@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 import time
@@ -195,6 +196,35 @@ def test_json_log_lines_of_a_request_share_its_id(client, capsys):
     assert evaluation["evaluation_id"] == reply["metadata"]["evaluation_id"]
     assert (request["path"], request["status"]) == ("/api/v1/evaluate/pairwise", 200)
     assert PAIR["output_a"] not in json.dumps(lines)
+
+
+def test_a_request_that_ends_in_an_unexpected_error_is_logged_with_its_id(capsys):
+    """It had no request line, and its traceback could not be found by the id in the answer."""
+
+    def broken(messages):
+        raise RuntimeError("a bug in a library")
+
+    settings = _settings(max_retries=0, api_cors_origins="https://app.example")
+    client = _client(
+        judge=Judge(FnProvider(broken), settings), api_cors_origins="https://app.example"
+    )
+    configure_logging("INFO", "json")
+    try:
+        response = client.post(
+            "/api/v1/evaluate/pairwise",
+            json=PAIR,
+            headers={"X-Request-ID": "req-500", "Origin": "https://app.example"},
+        )
+    finally:
+        configure_logging("INFO")
+    assert response.status_code == 500
+    assert response.json()["error"]["request_id"] == "req-500"
+    assert response.headers["X-Request-ID"] == "req-500"
+    assert response.headers["access-control-allow-origin"] == "https://app.example"
+    lines = [json.loads(x) for x in capsys.readouterr().err.splitlines() if x.startswith("{")]
+    requests = [x for x in lines if x.get("event") == "request"]
+    assert [(x["request_id"], x["status"]) for x in requests] == [("req-500", 500)]
+    assert [x["request_id"] for x in lines if "exception" in x] == ["req-500"]
 
 
 def test_a_page_far_beyond_the_end_is_empty(client):
@@ -461,6 +491,55 @@ def test_body_size_limit_with_and_without_content_length():
     )
     assert streamed.status_code == 413
     assert client.post("/api/v1/evaluate/pairwise", json=PAIR).status_code == 200
+
+
+def _status_of_raw_get(app, path: str, *headers: tuple[bytes, bytes]) -> int:
+    """Send these header bytes as they are. The test client would encode them again."""
+    sent: list[dict] = []
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(b"host", b"testserver"), *headers],
+        "client": ("203.0.113.9", 5000),
+        "server": ("testserver", 80),
+        "state": {},
+    }
+    asked = False
+
+    async def receive() -> dict:
+        nonlocal asked
+        if asked:
+            await asyncio.sleep(3600)  # a client that stays connected
+        asked = True
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message: dict) -> None:
+        sent.append(message)
+
+    asyncio.run(app(scope, receive, send))
+    return next(m["status"] for m in sent if m["type"] == "http.response.start")
+
+
+@pytest.mark.parametrize("name", [b"x-note", b"user-agent", b"referer"])
+def test_a_header_that_is_not_utf8_does_not_end_in_500(name, client):
+    """Latin-1 bytes are allowed in a header value. The size limit read every header as UTF-8."""
+    assert _status_of_raw_get(client.app, "/health", (name, b"caf\xe9")) == 200
+    assert _status_of_raw_get(client.app, "/api/v1/criteria", (name, b"caf\xe9")) == 200
+
+
+def test_a_content_length_that_is_no_ascii_number_is_left_to_the_server():
+    client = _client(api_max_body_bytes=300)
+    odd = client.post(
+        "/api/v1/evaluate/pairwise", content=b"{}", headers={b"content-length": b"\xc2\xb2"}
+    )
+    assert odd.status_code != 500
 
 
 def test_concurrency_cap_sheds_load(client):

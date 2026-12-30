@@ -196,6 +196,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   was judged first and failed afterwards, when the run was to be recorded: "Experiment names
   must be non-empty". The API answers 422 and the commands end with a usage error before the
   first call. An empty name still means that the run is not recorded.
+- The REST API answered 500 to any request with a header value that is not UTF-8, such as a
+  `User-Agent` or `Referer` that a client sent as Latin-1. The size limit read every header
+  as UTF-8 to find `Content-Length`. It reads that one header now, as bytes.
+- A request that ended in an unexpected error left no request line in the JSON log, its
+  traceback line had no `request_id`, so it could not be found by the id in the answer, and
+  the 500 answer had no CORS header, so a browser showed a network error in its place. The
+  error is now answered inside the request context: one `request` line with status 500, the
+  traceback under the same id, and the same headers as any other answer.
 - The REST API answered 400 with the server's file path when its store could not be opened, as
   if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
   server's log.

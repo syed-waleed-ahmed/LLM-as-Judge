@@ -185,6 +185,17 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An empty run id was read as the prefix of every run. With one run in the store,
   `llm-judge experiments delete ""`, for example from a script with an empty variable,
   deleted it. An empty id now matches no run.
+- `llm-judge serve` ended in a `KeyError` from Uvicorn when `LOG_LEVEL` or `--log-level` was
+  `WARN`, `FATAL` or a name that is no level, although every other command takes them. The
+  server now gets the level as the number that logging gives the name, and INFO for a name
+  that is no level, as the other commands do. Uvicorn's own `trace` still works.
+- `llm-judge serve --host 0.0.0.0` printed no warning when `JUDGE_API_KEYS` held only blanks
+  or commas, although such a value leaves the API open. The warning now looks at the keys the
+  API reads from the setting.
+- A job, or a `batch`, `validate` or `benchmark` run, with an experiment name made of blanks
+  was judged first and failed afterwards, when the run was to be recorded: "Experiment names
+  must be non-empty". The API answers 422 and the commands end with a usage error before the
+  first call. An empty name still means that the run is not recorded.
 - The REST API answered 400 with the server's file path when its store could not be opened, as
   if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
   server's log.

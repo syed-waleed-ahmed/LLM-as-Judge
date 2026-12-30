@@ -311,6 +311,12 @@ def _run(
     return report, judge
 
 
+def _check_experiment(args: argparse.Namespace) -> None:
+    """Fail before any evaluation if the run could not be recorded under the name given."""
+    if args.experiment and not args.experiment.strip():
+        raise CliError("--experiment needs a name; leave it out for a run that isn't recorded")
+
+
 def _record_if_asked(
     args: argparse.Namespace, report: RunReport, judge: Judge, source: str
 ) -> None:
@@ -379,6 +385,7 @@ def add_batch(commands: Commands) -> None:
 
 
 def _batch(args: argparse.Namespace) -> int:
+    _check_experiment(args)
     checkpoint = _checkpoint_path(args)
     _check_output_path(args.output)
     records = _select(args, _load_records(args, args.input, args.kind))
@@ -433,6 +440,7 @@ def add_validate(commands: Commands) -> None:
 
 
 def _validate(args: argparse.Namespace) -> int:
+    _check_experiment(args)
     checkpoint = _checkpoint_path(args)
     _check_output_path(args.output)
     records = _select(args, _to_validate(args, _load_records(args, args.input, None)))
@@ -560,6 +568,7 @@ def add_benchmark(commands: Commands) -> None:
 
 
 def _benchmark(args: argparse.Namespace) -> int:
+    _check_experiment(args)
     if args.output:
         _check_output_path(args.output)
     settings = load_settings(args)

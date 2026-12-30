@@ -276,6 +276,17 @@ def test_max_calls_must_be_positive(tmp_path, capsys):
     assert "at least 1" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("command", ["batch", "validate"])
+def test_a_blank_experiment_name_is_refused_before_judging(command, tmp_path, capsys):
+    """The rows were judged first, and then the run could not be recorded."""
+    data = _pairs(tmp_path, "one", "two")
+    out = tmp_path / "out.csv"
+    argv = [command, "--input", str(data), "--output", str(out), "--experiment", "  "]
+    assert main([*argv, "--db", str(tmp_path / "runs.db")]) == 2
+    assert "--experiment" in capsys.readouterr().err
+    assert not out.exists()
+
+
 @pytest.mark.parametrize("value", ["0", "-1", "two"])
 @pytest.mark.parametrize(
     "command",

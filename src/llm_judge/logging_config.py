@@ -59,6 +59,11 @@ _TEXT = logging.Formatter("%(asctime)s %(levelname)-8s %(name)s: %(message)s")
 _HANDLER = _StderrHandler()
 
 
+def level_number(level: str) -> int:
+    """The number of a level name in any case, and that of INFO for a name that is no level."""
+    return logging.getLevelNamesMapping().get(level.strip().upper(), logging.INFO)
+
+
 def configure_logging(level: str = "INFO", log_format: str = "text") -> None:
     """Log to the console, as text or as ``"json"`` with one object per line.
 
@@ -75,7 +80,7 @@ def configure_logging(level: str = "INFO", log_format: str = "text") -> None:
             continue
         if _HANDLER not in logger.handlers:
             logger.addHandler(_HANDLER)
-        logger.setLevel(getattr(logging, level.upper(), logging.INFO))
+        logger.setLevel(level_number(level))
         logger.propagate = False
     logging.getLogger("llm_judge.evaluations").setLevel(
         logging.NOTSET if as_json else logging.WARNING

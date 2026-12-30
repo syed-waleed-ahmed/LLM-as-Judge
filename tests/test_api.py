@@ -822,6 +822,22 @@ def test_api_judge_agreement(client):
     assert agreement.status_code == 200 and agreement.json()["cohen_kappa"] == 1.0
 
 
+@pytest.mark.parametrize(
+    "path, body",
+    [
+        ("/api/v1/jobs", {"rows": [{"id": "1", **PAIR}]}),
+        ("/api/v1/benchmarks/safety/jobs", {}),
+    ],
+)
+@pytest.mark.parametrize("name", ["   ", "\t"])
+def test_a_job_with_a_blank_experiment_name_is_refused_before_judging(path, body, name, client):
+    """It was accepted and judged, and failed when the run was to be recorded."""
+    response = client.post(path, json={**body, "experiment": name})
+    assert response.status_code == 422
+    assert "experiment" in json.dumps(response.json())
+    assert client.app.state.llm_judge.jobs.list() == []  # type: ignore[attr-defined]
+
+
 # --- serve command -----------------------------------------------------------------------------
 
 
@@ -834,6 +850,32 @@ def test_serve_command(monkeypatch, capsys):
     assert "warning" not in capsys.readouterr().err
 
     assert main(["serve", "--host", "0.0.0.0", "--port", "9000"]) == 0
+    assert "without JUDGE_API_KEYS" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "level, passed",
+    [("WARN", 30), ("fatal", 50), ("verbose", 20), ("DEBUG", "debug"), ("trace", "trace")],
+)
+def test_serve_hands_the_web_server_a_log_level_it_knows(level, passed, monkeypatch):
+    """WARN, FATAL and a name that is no level ended in a KeyError from Uvicorn."""
+    calls = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: calls.update(kw))
+    monkeypatch.setattr(config_module, "get_settings", lambda: _settings())
+    try:
+        assert main(["--log-level", level, "serve"]) == 0
+    finally:
+        configure_logging("INFO")
+    assert calls["log_level"] == passed
+    assert isinstance(passed, int) or passed in uvicorn.config.LOG_LEVELS
+
+
+@pytest.mark.parametrize("keys", [" ", ",", " , ,"])
+def test_serve_warns_when_the_keys_setting_holds_no_key(keys, monkeypatch, capsys):
+    """Such a value leaves the API open, but it counted as "keys are set"."""
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: None)
+    monkeypatch.setattr(config_module, "get_settings", lambda: _settings(api_keys=keys))
+    assert main(["serve", "--host", "0.0.0.0"]) == 0
     assert "without JUDGE_API_KEYS" in capsys.readouterr().err
 
 

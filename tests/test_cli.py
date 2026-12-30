@@ -389,6 +389,20 @@ def test_health_command(keyless_settings, capsys, monkeypatch):
     assert "no health check" in capsys.readouterr().out
 
 
+def test_a_health_check_that_raises_is_a_failed_check(keyless_settings, capsys, monkeypatch):
+    """It ended the command with a traceback."""
+
+    class Broken:
+        name, model = "plugin", "m"
+
+        def health(self):
+            raise TypeError("'NoneType' object is not iterable")
+
+    monkeypatch.setattr(registry, "build_provider", lambda s: Broken())
+    assert main(["health"]) == 1
+    assert "plugin (m): FAILED" in capsys.readouterr().out
+
+
 def test_unknown_provider_exits_with_an_error(keyless_settings, capsys):
     assert main(["--provider", "nope", "health"]) == 2
     assert "Unknown provider" in capsys.readouterr().err

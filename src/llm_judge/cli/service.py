@@ -9,6 +9,7 @@ from typing import Any
 from .. import __version__
 from ..criteria import CRITERIA_PRESETS, REFERENCE_CRITERIA_PRESETS
 from ..providers import registry
+from ..providers.base import check_health
 from .common import CliError, Commands, load_settings
 
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -94,11 +95,10 @@ def add_health(commands: Commands) -> None:
 
 def _health(args: argparse.Namespace) -> int:
     settings = load_settings(args)
-    check = getattr(registry.build_provider(settings), "health", None)
-    if check is None:
+    health = check_health(registry.build_provider(settings))
+    if health is None:
         print(f"{settings.provider}: no health check available")
         return 0
-    health = check()
     status = "OK" if health.ok else "FAILED"
     print(f"{health.provider} ({health.model}): {status} - {health.detail}")
     return 0 if health.ok else 1

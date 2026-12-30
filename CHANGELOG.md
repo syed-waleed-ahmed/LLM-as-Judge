@@ -56,6 +56,15 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   remaining row instead of interrupting the run for `--resume`. The error of the last provider
   alone decided. A chain is now tried again if any of its providers can be, after the shortest
   wait one of them asked for.
+- A reply that was cut off inside deep nesting, as when a small model repeats a bracket until
+  its window is full, ended the evaluation with a `RecursionError` from the Ollama and
+  OpenAI-compatible providers. It is now the cut-off reply it is, and the judge asks again.
+- A response that could not be decoded, a loop of redirects or a `usage` field that is no object
+  ended the evaluation with an error of httpx or of Python instead of a `ProviderError`. Token
+  counts that a server reports as `true`, `false` or below zero are no longer added up.
+- `llm-judge health` ended in a traceback, and `/api/v1/system/status` answered 500, when a
+  server listed its models as `null` or the health check of a plugin raised. A check that fails
+  is now a failed check.
 - The REST API answered 400 with the server's file path when its store could not be opened, as
   if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
   server's log.

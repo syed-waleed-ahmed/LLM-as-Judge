@@ -100,6 +100,19 @@ def test_status_providers_criteria_and_benchmarks(client):
     assert "general_qa" in names
 
 
+def test_status_survives_a_health_check_that_raises():
+    """The status route answered 500 when a server listed its models in a way the check
+    did not expect."""
+
+    class Broken(MockProvider):
+        def health(self):
+            raise TypeError("'NoneType' object is not iterable")
+
+    status = _client(judge=Judge(Broken(), _settings())).get("/api/v1/system/status")
+    assert status.status_code == 200
+    assert status.json()["provider_health"]["ok"] is False
+
+
 def test_status_reports_an_unconfigured_provider():
     status = _client(provider="groq").get("/api/v1/system/status").json()
     assert status["model"] is None and status["provider_health"]["ok"] is False

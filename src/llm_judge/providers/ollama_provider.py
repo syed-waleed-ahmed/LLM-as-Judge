@@ -26,9 +26,11 @@ from .base import (
     ProviderHealth,
     SchemaProvider,
     UsageTracker,
+    listed,
     read_reply,
     retry_after_seconds,
     shorten,
+    token_count,
 )
 
 _TOO_LONG = re.compile(r"context (length|size|window)", re.I)
@@ -107,6 +109,9 @@ class OllamaProvider(SchemaProvider):
             raise ProviderError("Ollama request timed out.", retryable=True) from exc
         except httpx.TransportError as exc:
             raise ProviderError(f"Ollama transport error: {exc}", retryable=True) from exc
+        except httpx.HTTPError as exc:  # a body that can't be decoded, a loop of redirects
+            again = isinstance(exc, httpx.DecodingError)
+            raise ProviderError(f"The request to Ollama failed: {exc}", retryable=again) from exc
 
         if response.status_code == 404:
             raise ProviderError(
@@ -130,11 +135,11 @@ class OllamaProvider(SchemaProvider):
         try:
             data = response.json()
             content = data["message"]["content"]
-        except (ValueError, KeyError, TypeError) as exc:
+        except (ValueError, KeyError, TypeError, RecursionError) as exc:
             raise ProviderError(f"Malformed Ollama response: {exc}") from exc
         prompt_tokens, completion_tokens = data.get("prompt_eval_count"), data.get("eval_count")
         self.usage.record(prompt_tokens, completion_tokens)
-        if self._num_ctx and isinstance(prompt_tokens, int) and prompt_tokens >= self._num_ctx:
+        if self._num_ctx and (token_count(prompt_tokens) or 0) >= self._num_ctx:
             raise self._prompt_too_long()  # an older server that cut the prompt all the same
         return read_reply(
             self,
@@ -158,8 +163,8 @@ class OllamaProvider(SchemaProvider):
         try:
             response = self._client.get("/api/tags")
             response.raise_for_status()
-            names = [m.get("name", "") for m in response.json().get("models", [])]
-        except (httpx.HTTPError, ValueError, AttributeError) as exc:
+            names = [n for n in listed(response.json(), "models", "name") if isinstance(n, str)]
+        except (httpx.HTTPError, ValueError, RecursionError) as exc:
             return ProviderHealth(
                 False, self.name, self.model, f"Ollama not reachable at {self.base_url}: {exc}"
             )

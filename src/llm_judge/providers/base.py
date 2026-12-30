@@ -213,6 +213,28 @@ def endpoint(provider: LLMProvider) -> str | None:
     return url if isinstance(url, str) else None
 
 
+def token_count(value: object) -> int | None:
+    """A token count as a server reported it, or None for anything that is no count.
+
+    ``True`` is an int for Python, so it is named here.
+    """
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return None
+
+
+def listed(body: object, key: str, name: str) -> list[object]:
+    """The ``name`` of each entry that a server lists under ``key``, for a health check.
+
+    Whatever the body is, this is a list: a check must answer, not fail on a listing it
+    did not expect.
+    """
+    entries = body.get(key) if isinstance(body, dict) else None
+    if not isinstance(entries, list):
+        return []
+    return [entry.get(name) for entry in entries if isinstance(entry, dict)]
+
+
 def read_reply(
     provider: LLMProvider,
     content: object,
@@ -236,15 +258,15 @@ def read_reply(
         text=text,
         provider=provider_name(provider),
         model=provider.model,
-        prompt_tokens=prompt_tokens if isinstance(prompt_tokens, int) else None,
-        completion_tokens=completion_tokens if isinstance(completion_tokens, int) else None,
+        prompt_tokens=token_count(prompt_tokens),
+        completion_tokens=token_count(completion_tokens),
         finish_reason=finish_reason if isinstance(finish_reason, str) else None,
         fingerprint=fingerprint if isinstance(fingerprint, str) else None,
     )
     if reply.finish_reason == "length":
         try:
             json.loads(text)
-        except ValueError:
+        except (ValueError, RecursionError):  # the latter: brackets repeated up to the limit
             raise ReplyCutOffError(
                 "The judge's reply reached the model's length limit before its JSON was "
                 "complete. " + (hint or "Shorten the texts or judge fewer criteria at once."),
@@ -282,10 +304,8 @@ class UsageTracker:
     def record(self, prompt_tokens: object = None, completion_tokens: object = None) -> None:
         with self._lock:
             self._requests += 1
-            if isinstance(prompt_tokens, int):
-                self._prompt_tokens += prompt_tokens
-            if isinstance(completion_tokens, int):
-                self._completion_tokens += completion_tokens
+            self._prompt_tokens += token_count(prompt_tokens) or 0
+            self._completion_tokens += token_count(completion_tokens) or 0
 
     def snapshot(self) -> dict[str, int]:
         with self._lock:

@@ -93,7 +93,7 @@ class _HttpEmbeddings:
             )
         try:
             return response.json()
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             raise ProviderError(f"Malformed embedding response from {self.base_url}.") from exc
 
     @staticmethod

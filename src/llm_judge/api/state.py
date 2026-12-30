@@ -16,6 +16,7 @@ from ..exceptions import LLMJudgeError
 from ..experiments import ExperimentError, ExperimentStore, StoreUnavailableError
 from ..jobs import JobManager
 from ..judge import Judge
+from ..providers.base import check_health
 from .errors import ApiError
 from .schemas import ProviderHealthOut
 from .security import RateLimiter, key_matches, parse_keys, presented_key
@@ -73,12 +74,10 @@ class AppState:
         if self._health and now - self._health[0] < _HEALTH_TTL_SECONDS:
             return self._health[1]
         try:
-            provider = self.judge().provider
-            check = getattr(provider, "health", None)
-            if check is None:
+            result = check_health(self.judge().provider)
+            if result is None:
                 health = ProviderHealthOut(ok=True, detail="no health check available")
             else:
-                result = check()
                 health = ProviderHealthOut(ok=result.ok, detail=result.detail)
         except LLMJudgeError as exc:
             health = ProviderHealthOut(ok=False, detail=str(exc))

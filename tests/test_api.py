@@ -1024,6 +1024,24 @@ def test_serve_leaves_uvicorns_own_setting_in_force_when_ours_is_empty(monkeypat
     assert (calls["proxy_headers"], calls["forwarded_allow_ips"]) == (True, "10.0.0.1,::1")
 
 
+@pytest.mark.parametrize("proxies, believed", [("", False), ("10.0.0.9", True)])
+def test_serve_with_json_logs_still_says_whom_to_believe(proxies, believed, monkeypatch):
+    """Its two sets of options for Uvicorn go together. Without the first, Uvicorn would
+    believe the server's own machine again."""
+    calls = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: calls.update(kw))
+    monkeypatch.delenv("FORWARDED_ALLOW_IPS", raising=False)
+    settings = _settings(log_format="json", api_trusted_proxies=proxies)
+    monkeypatch.setattr(config_module, "get_settings", lambda: settings)
+    try:
+        assert main(["serve"]) == 0
+    finally:
+        configure_logging("INFO")
+    assert (calls["log_config"], calls["access_log"]) == (None, False)
+    assert calls["proxy_headers"] is believed
+    assert calls.get("forwarded_allow_ips") == (proxies or None)
+
+
 @pytest.mark.parametrize(
     "value", ["127.0.0.l", "proxy.internal", "10.0.0.5/8", "*", "10.0.0.1 10.0.0.2", "10.0.0.1,x"]
 )

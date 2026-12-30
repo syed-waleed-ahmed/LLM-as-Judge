@@ -224,6 +224,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - RAG evaluation with a reference: when the judge left the statements of the reference out
   of its reply, context recall was missing from the result without a word. The result now
   carries the warning `no_reference_statements`.
+- Ranking: a candidate longer than `JUDGE_MAX_INPUT_CHARS` is cut for the judge, but the
+  warning `input_truncated` was only on the single matches or grades. The leaderboard, the
+  text of `llm-judge rank` and the top of the JSON result never said that the judge had seen
+  part of a candidate. The ranking now names each cut text once among its own warnings.
 - The REST API answered 400 with the server's file path when its store could not be opened, as
   if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
   server's log.

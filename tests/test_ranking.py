@@ -184,6 +184,19 @@ def test_a_model_is_given_under_the_id_as_the_candidates_spell_it(
     assert result.metadata["candidates"][named] == {"model": "gpt-4o"}
 
 
+@pytest.mark.parametrize("strategy", ["round_robin", "pointwise"])
+def test_a_candidate_that_was_cut_is_named_with_the_ranking(strategy, hermetic_settings):
+    """The warning was only on the matches, so a leaderboard never said what the judge saw."""
+    settings = hermetic_settings.model_copy(update={"max_input_chars": 1000})
+    reply = make_payload(make_entry("Helpfulness", 8, 3))
+    if strategy == "pointwise":
+        reply = make_pointwise_payload(("Helpfulness", 8))
+    judge = Judge(provider=FnProvider(lambda _messages: reply), settings=settings)
+    result = judge.rank("t", {"long": "best " * 500, "short": "weak"}, strategy=strategy)
+    [warning] = [w for w in result.warnings if w.code == "input_truncated"]
+    assert "candidate 'long'" in warning.message and "2500 to 1000" in warning.message
+
+
 def test_a_model_given_twice_for_one_candidate_is_refused(hermetic_settings):
     judge = Judge(provider=SlotAwareProvider(by_quality), settings=hermetic_settings)
     with pytest.raises(ValidationError, match="twice"):

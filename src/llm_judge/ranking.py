@@ -139,13 +139,14 @@ def run_ranking(
     if unknown:
         raise ValidationError(f"candidate_models names unknown candidates: {unknown}")
     resolved = judge.resolve_criteria(criteria)
-    # Validate every text up front so a bad candidate fails fast, not mid-tournament.
-    judge.validate_text("task_description", task_description, [])
+    # Validate every text up front so a bad candidate fails fast, not mid-tournament. A text
+    # that is cut for the judge is named here once: the leaderboard is read without its matches.
+    input_warnings: list[EvaluationWarning] = []
+    judge.validate_text("task_description", task_description, input_warnings)
     for cid, text in texts.items():
-        judge.validate_text(f"candidate '{cid}'", text, [])
+        judge.validate_text(f"candidate '{cid}'", text, input_warnings)
     workers = max_workers or judge.settings.batch_max_workers
-    guidance_warnings: list[EvaluationWarning] = []
-    instructions = judge.validate_instructions(instructions, guidance_warnings)
+    instructions = judge.validate_instructions(instructions, input_warnings)
 
     if strategy not in ("round_robin", "pointwise"):
         raise ValidationError(f"Unknown ranking strategy '{strategy}'.")
@@ -165,7 +166,7 @@ def run_ranking(
     }
     if instructions:
         result.metadata["instructions"] = instructions
-    result.warnings = guidance_warnings + calls.warnings() + result.warnings
+    result.warnings = input_warnings + calls.warnings() + result.warnings
     return result
 
 

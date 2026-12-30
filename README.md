@@ -741,8 +741,9 @@ from the columns:
 | `reference` | `task_description`, `output`, `reference` | `id`, `model`, `human_score` |
 
 Common column names such as `prompt`, `question`, `response` and
-`ground_truth` are mapped automatically. An `id` column is optional; the row
-index is used if it's missing.
+`ground_truth` are mapped automatically, and a name counts in any case:
+`Reference` is `reference`. An `id` column is optional; the row index is used
+if it's missing.
 
 ```csv
 id,task_description,output_a,output_b,model_a,model_b

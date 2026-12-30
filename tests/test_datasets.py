@@ -194,6 +194,25 @@ def test_kind_inference_and_aliases():
     assert canonical_columns(["task_description", "prompt"])["prompt"] == "prompt"
 
 
+def test_a_field_name_is_recognised_in_any_case(tmp_path):
+    """``ID`` and ``Reference`` were ignored columns, while ``Question`` beside them was
+    read: the file was judged without its reference and without its ids."""
+    assert canonical_columns(["ID", "Question", "Response", "Reference", "Human_Score"]) == {
+        "ID": "id",
+        "Question": "task_description",
+        "Response": "output",
+        "Reference": "reference",
+        "Human_Score": "human_score",
+    }
+    # The exact name wins, and so does the first of two other spellings.
+    assert canonical_columns(["Output", "output"]) == {"Output": "Output", "output": "output"}
+    assert canonical_columns(["ID", "Id"]) == {"ID": "id", "Id": "Id"}
+    path = _write(tmp_path / "d.csv", "ID,Question,Response,Reference\nq7,What is 2+2?,4,Four\n")
+    records, report = load_dataset(path, settings=_settings())
+    assert report.kind == "reference" and report.unknown_columns == []
+    assert (records[0].id, records[0].reference) == ("q7", "Four")
+
+
 def test_a_padded_column_is_reported_when_another_has_the_exact_name():
     for columns in (("output", " output "), (" output ", "output")):
         row = {"task_description": "t"} | {c: f"from {c!r}" for c in columns}

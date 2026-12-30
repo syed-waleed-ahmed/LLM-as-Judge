@@ -16,6 +16,7 @@ import types
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -489,6 +490,7 @@ def test_passwords_are_redacted(url, expected):
 def test_backend_detection():
     assert is_postgres_url("postgresql://h/db") and is_postgres_url("postgres://h/db")
     assert not is_postgres_url(".llm_judge/experiments.db") and not is_postgres_url(":memory:")
+    assert not is_postgres_url(Path("postgresql://h/db"))  # a path object is a path
 
 
 def test_an_unusable_sqlite_location_is_a_library_error(tmp_path):
@@ -538,13 +540,14 @@ def fake_psycopg(monkeypatch):
             self.dropped = True
 
     def connect(url, **options):
+        server.urls.append(url)
         server.options = options
         if server.down:
             raise OperationalError("connection refused")
         server.connections.append(Connection())
         return server.connections[-1]
 
-    server = SimpleNamespace(connections=[], statements=[], options={}, down=False)
+    server = SimpleNamespace(connections=[], statements=[], options={}, down=False, urls=[])
     module = types.ModuleType("psycopg")
     module.Error = module.OperationalError = OperationalError
     module.InterfaceError = type("InterfaceError", (Exception,), {})
@@ -585,6 +588,69 @@ def test_a_database_that_is_down_is_unavailable_and_keeps_its_password(fake_psyc
     assert "secret" not in str(exc.value)
     fake_psycopg.down = False
     assert store.count_runs() == 7
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "postgresql+psycopg://user:topsecret@db.example.org:5432/app",
+        "postgres+psycopg2://user:topsecret@db.example.org:5432/app",
+        '"postgresql://user:topsecret@db.example.org:5432/app"',
+        "'postgres://user:topsecret@db.example.org:5432/app'",
+        "POSTGRESQL://user:topsecret@db.example.org:5432/app",
+        "  postgresql://user:topsecret@db.example.org:5432/app\n",
+    ],
+)
+def test_every_spelling_of_a_postgres_url_reaches_postgres(fake_psycopg, location):
+    """Each of these was opened as a SQLite path, with the password in the error."""
+    store = ExperimentStore(location)
+    assert store.backend == "postgresql" and is_postgres_url(location)
+    assert fake_psycopg.urls == ["postgresql://user:topsecret@db.example.org:5432/app"]
+    assert store.location == "postgresql://user:***@db.example.org:5432/app"
+    assert "topsecret" not in redact_url(location)
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "mysql://user:topsecret@db.example.org/app",
+        "sqlite:///runs.db?key=topsecret",
+        "postgres:user:topsecret@db.example.org/app",
+        "postgresql+psycopg:user:topsecret@db.example.org/app",
+        "host=db.example.org port=5432 dbname=app user=judge password=topsecret",
+        "dbname=app password=topsecret",
+        "sslmode=require host=db.example.org password='top secret topsecret'",
+        "password=topsecret",
+        "user:topsecret@db.example.org:5432/app",
+    ],
+)
+def test_a_connection_in_another_form_is_refused_without_its_password(
+    tmp_path, monkeypatch, location
+):
+    """One of them made a database file that had the password in its name."""
+    monkeypatch.chdir(tmp_path)
+    assert not is_postgres_url(location)
+    with pytest.raises(ExperimentError, match="postgresql://") as info:
+        ExperimentStore(location)
+    assert "topsecret" not in str(info.value)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("location", ["", "  ", '""', "\n"])
+def test_a_blank_location_is_refused(tmp_path, monkeypatch, location):
+    """SQLite takes an empty name for a private database that is gone when it closes."""
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ExperimentError, match="needs a location"):
+        ExperimentStore(location)
+
+
+def test_a_path_is_still_a_path(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    folder = tmp_path / "name@work" / "host=local"
+    for location in (folder / "runs.db", str(folder / "other.db"), "runs.db", Path("more.db")):
+        with ExperimentStore(location) as store:
+            assert store.backend == "sqlite" and store.location == str(location)
+    assert (folder / "runs.db").is_file() and (tmp_path / "runs.db").is_file()
 
 
 def test_a_locked_sqlite_file_is_unavailable(tmp_path):

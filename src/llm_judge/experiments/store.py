@@ -41,9 +41,11 @@ from .backends import (
     ExperimentError,
     PostgresBackend,
     SqliteBackend,
-    is_postgres_url,
+    check_sqlite_location,
+    postgres_url,
     redact_url,
 )
+from .backends import is_postgres_url as is_postgres_url  # imported from here by older code
 
 logger = logging.getLogger(__name__)
 
@@ -237,12 +239,14 @@ class ExperimentStore:
     def __init__(self, path: str | Path = ".llm_judge/experiments.db") -> None:
         self._lock = threading.Lock()
         self._backend: SqliteBackend | PostgresBackend
-        if is_postgres_url(path):
+        url = postgres_url(path)
+        if url is not None:
             #: Where the data lives, safe to display (passwords are redacted).
-            self.location = redact_url(str(path))
+            self.location = redact_url(url)
             self.backend = "postgresql"
-            self._backend = PostgresBackend(str(path))
+            self._backend = PostgresBackend(url)
         else:
+            check_sqlite_location(path)
             self.location = str(path)
             self.backend = "sqlite"
             self._backend = SqliteBackend(path)

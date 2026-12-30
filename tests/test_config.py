@@ -63,3 +63,13 @@ def test_an_env_file_is_read_by_the_same_names(tmp_path):
 
     assert settings.openai_api_key == "judge-token"
     assert settings.temperature == 0.0
+
+
+def test_a_blank_database_location_is_the_default(monkeypatch):
+    """SQLite opened the empty name as a private database: every run was gone on closing."""
+    default = Settings.model_fields["db_path"].default
+    assert Settings(_env_file=None, JUDGE_DB_PATH="").db_path == default
+    monkeypatch.setenv("JUDGE_DB_PATH", "   ")
+    assert Settings(_env_file=None).db_path == default
+    monkeypatch.setenv("JUDGE_DB_PATH", "runs.db")
+    assert Settings(_env_file=None).db_path == "runs.db"

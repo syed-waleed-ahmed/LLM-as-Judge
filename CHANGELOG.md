@@ -26,6 +26,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   named another server and no `JUDGE_EMBEDDINGS_API_KEY` was set. The key now goes only to
   the scheme, host and port of `JUDGE_OPENAI_BASE_URL`. An embeddings endpoint elsewhere that
   needs the same key must be given it in `JUDGE_EMBEDDINGS_API_KEY`.
+- A database URL that the store did not take for PostgreSQL was opened as a SQLite path, and
+  the error repeated it with its password, also in the REST API's answer. That happened for
+  `postgresql+psycopg://`, an upper-case scheme and a URL inside quotes or after a space.
+  All of them are PostgreSQL URLs now. A connection in another form (`host=… password=…`,
+  the URL of another database, `user:password@host` without a scheme) is refused with a
+  message that repeats none of it; the first of these used to create a database file with
+  the password in its name.
 - An input made of blank lines kept the injection check busy for up to a minute at the default
   input limit, and every other request of the server or the dashboard waited meanwhile. The
   check now takes a few milliseconds for any input.
@@ -44,6 +51,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Compare runs, Analytics and Judge agreement could show the figures of the other run. The newer
   one now carries the end of its id. Judge agreement could already do this in 2.6.4, for any two
   runs of the same name and judge.
+- A blank `JUDGE_DB_PATH` opened a private SQLite database that was gone when the program
+  closed, with every run recorded in it. A blank value now means the default file, and the store
+  refuses an empty location.
 
 ## [2.7.0] - 2026-12-28
 

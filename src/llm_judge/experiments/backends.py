@@ -165,15 +165,80 @@ class StoreUnavailableError(ExperimentError):
     """The store's database can't be used right now; the same request may work later."""
 
 
+# A scheme of two letters or more, so that the drive of ``C://data/runs.db`` is none. An
+# optional driver follows it the way SQLAlchemy writes one: ``postgresql+psycopg://``.
+_SCHEME = re.compile(r"([a-z][a-z0-9.\-]+)(?:\+[a-z0-9+.\-]*)?:(//)?", re.IGNORECASE)
+_POSTGRES_SCHEMES = ("postgresql", "postgres")
+# libpq's other form, ``host=db.example.org dbname=app password=...``: the text starts with
+# a keyword and names where or as whom to connect.
+_KEYWORDS = re.compile(
+    r"(?=\w+\s*=)(?:.*?\s)?(?:host|hostaddr|dbname|user|password|service)\s*=", re.DOTALL
+)
+# ``user:password@host`` with nothing in front of it.
+_BARE_LOGIN = re.compile(r"[^/\\:@]{2,}:[^/\\@]*@")
+_NOT_A_URL = (
+    "a PostgreSQL store is named by a URL, postgresql://user:password@host:port/database, "
+    "and a SQLite store by the path of its file."
+)
+
+
+def _unquoted(location: str) -> str:
+    """The text without the spaces and the pair of quotes that a setting can pick up."""
+    text = location.strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+        text = text[1:-1].strip()
+    return text
+
+
+def postgres_url(location: str | Path) -> str | None:
+    """The URL for psycopg when the location names a PostgreSQL database, else None.
+
+    libpq takes ``postgresql://`` and ``postgres://`` in lower case only, so every other
+    spelling of the same URL is brought to that one.
+    """
+    if not isinstance(location, str):
+        return None  # a path object is a path
+    text = _unquoted(location)
+    match = _SCHEME.match(text)
+    if match is None or match[1].lower() not in _POSTGRES_SCHEMES or not match[2]:
+        return None
+    return "postgresql://" + text[match.end() :]
+
+
 def is_postgres_url(location: str | Path) -> bool:
     """True for ``postgresql://`` / ``postgres://`` connection URLs (e.g. Supabase)."""
-    return str(location).startswith(("postgresql://", "postgres://"))
+    return postgres_url(location) is not None
+
+
+def check_sqlite_location(location: str | Path) -> None:
+    """Refuse what was meant as a connection and is not a URL the store can use.
+
+    Opened as a file, it would fail with its password in the error text, or succeed and
+    leave a database whose name holds the password. The messages repeat none of it.
+    """
+    if not isinstance(location, str):
+        return
+    text = _unquoted(location)
+    if not text:
+        raise ExperimentError(
+            "The experiment store needs a location: the path of a SQLite file, or a "
+            "postgresql:// URL."
+        )
+    match = _SCHEME.match(text)
+    if match and match[1].lower() in _POSTGRES_SCHEMES:
+        raise ExperimentError(f'"{match[1]}:" without "//" is not a database URL: {_NOT_A_URL}')
+    if match and match[2]:
+        raise ExperimentError(
+            f"The experiment store can't use a {match[1].lower()}:// URL: {_NOT_A_URL}"
+        )
+    if _KEYWORDS.match(text) or _BARE_LOGIN.match(text):
+        raise ExperimentError(f"The experiment store can't use this connection text: {_NOT_A_URL}")
 
 
 _QUERY_PASSWORD = re.compile(r"([?&](?:ssl)?password=)[^&]*")
 # Up to the last "@", because a password may hold characters that should have been
 # percent-encoded. A URL parser would cut it off there and report no password at all.
-_USER_PASSWORD = re.compile(r"^(\w+://[^:@/]*:).*@")
+_USER_PASSWORD = re.compile(r"^(\W*[\w+.\-]+://[^:@/]*:).*@", re.DOTALL)
 
 
 def redact_url(url: str) -> str:

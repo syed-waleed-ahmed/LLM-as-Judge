@@ -916,7 +916,7 @@ All settings are read from the environment (or `.env`). See
 | `JUDGE_DEMO_MODE` | `false` | Public-demo safeguards in the dashboard (quotas, caps, session-only storage). |
 | `JUDGE_DEMO_SESSION_CALLS` / `JUDGE_DEMO_DAILY_CALLS` | `25` / `90` | Live judge calls per visitor session / per day. |
 | `JUDGE_DEMO_MAX_INPUT_CHARS` / `_MAX_ROWS` / `_MAX_CANDIDATES` | `4000` / `25` / `5` | Demo input caps. |
-| `JUDGE_DB_PATH` | `.llm_judge/experiments.db` | Experiment-tracking database: a SQLite file, or a `postgresql://` URL such as Supabase (needs the `postgres` extra). Passwords are redacted wherever it's shown. |
+| `JUDGE_DB_PATH` | `.llm_judge/experiments.db` | Experiment-tracking database: a SQLite file, or a `postgresql://` URL such as Supabase (needs the `postgres` extra). Passwords are redacted wherever it's shown. A connection in another form, such as `host=… password=…` or the URL of another database, is refused. |
 | `JUDGE_STORE_INPUTS` | `false` | Also store the judged texts with each run. Off, only their hashes are kept. |
 | `JUDGE_MAX_DATASET_BYTES` | `50000000` | Larger dataset files are rejected before parsing. |
 | `JUDGE_MAX_DATASET_ROWS` | `100000` | Maximum rows per dataset. |

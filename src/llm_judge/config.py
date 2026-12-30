@@ -195,6 +195,15 @@ class Settings(BaseSettings):
         parse_prices(value)
         return value
 
+    @field_validator("db_path", mode="before")
+    @classmethod
+    def _blank_db_path(cls, value: object) -> object:
+        # Blank means unset. SQLite would open an empty name as a private database that is
+        # gone when it closes, and every recorded run with it.
+        if isinstance(value, str) and not value.strip():
+            return cls.model_fields["db_path"].default
+        return value
+
     @field_validator("seed", mode="before")
     @classmethod
     def _blank_seed(cls, value: object) -> object:

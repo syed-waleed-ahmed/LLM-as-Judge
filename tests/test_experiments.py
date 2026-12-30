@@ -258,6 +258,23 @@ def test_criterion_deltas_use_the_same_rows_as_the_headline(store):
     assert c.criteria_deltas == {"Helpfulness": 0}
 
 
+def test_the_change_of_a_criterion_named_like_a_column_is_its_own(store):
+    """A criterion called "overall_score" is not the row's overall score."""
+
+    def run(given: int):
+        judge = Judge(
+            provider=FnProvider(
+                lambda _m: make_pointwise_payload(("overall_score", given), ("Clarity", 10))
+            ),
+            settings=Settings(_env_file=None),
+        )
+        records = [PointwiseRecord(id=str(i), task_description="t", output="o") for i in range(3)]
+        return _record(store, records, judge=judge, criteria=["overall_score", "Clarity"])
+
+    c = compare_runs(store, run(4).id, run(7).id)
+    assert c.criteria_deltas == {"overall_score": 3, "Clarity": 0}
+
+
 def test_identical_runs_show_no_change(store):
     a = _record(store, load_sample("rag"))
     b = _record(store, load_sample("rag"))

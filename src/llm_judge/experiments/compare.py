@@ -31,6 +31,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from ..datasets.runner import criterion_column
 from ..estimates import confidence_interval
 from ..providers.fallback import fallback_judges
 from .store import ExperimentError, ExperimentStore, RunInfo, StoredRow
@@ -96,7 +97,9 @@ def _metric(row: StoredRow, kind: str) -> float | None:
 def _criteria_means(rows: list[StoredRow], names: list[str]) -> dict[str, float]:
     out: dict[str, float] = {}
     for name in names:
-        values = [r.flat[name] for r in rows if r.ok and isinstance(r.flat.get(name), (int, float))]
+        # Rows recorded by an earlier version hold every criterion under its own name.
+        found = (r.flat.get(criterion_column(name), r.flat.get(name)) for r in rows if r.ok)
+        values = [v for v in found if isinstance(v, (int, float)) and not isinstance(v, bool)]
         if values:
             out[name] = fmean(values)
     return out

@@ -491,6 +491,22 @@ class DatasetRunner:
 # --- result files -------------------------------------------------------------------------
 
 
+#: The columns of a graded row, and of an export of several runs, that are no criteria.
+_GRADED_COLUMNS = frozenset(
+    "id model ok overall_score feedback warnings error token_f1 semantic_similarity exact_match "
+    "missing_information unsupported_claims human_score result run run_id".split()
+)
+
+
+def criterion_column(name: str) -> str:
+    """The column of a graded row that holds the scores of the criterion ``name``.
+
+    Its name, unless the row has a column of that name: the scores of a criterion called
+    "id" or "error" would be written over the row's id or its error.
+    """
+    return f"{name} (score)" if name.strip().lower() in _GRADED_COLUMNS else name
+
+
 def flat_row(outcome: RowOutcome) -> dict[str, object]:
     """One CSV-friendly row per outcome. Pairwise columns match :mod:`llm_judge.batch`."""
     if isinstance(outcome.record, PairwiseRecord):
@@ -532,7 +548,7 @@ def _flat_graded_row(outcome: RowOutcome, record: PointwiseRecord) -> dict[str, 
         "error": outcome.error or "",
     }
     for score in result.criteria if result else []:
-        row[score.criterion] = score.score
+        row[criterion_column(score.criterion)] = score.score
     if isinstance(record, ReferenceRecord):
         metrics = result.reference_metrics if result else None
         similarity = metrics.semantic_similarity if metrics else None

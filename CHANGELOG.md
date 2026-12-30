@@ -148,6 +148,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   outputs, such as two versions of a model, were reported as the agreement of two judges, or
   as "run-to-run stability" of one. Only rows that both runs judged word for word are paired
   now, and a note counts the rows that were left out.
+- A criterion of a graded run that is named like a column of the results (`id`, `model`,
+  `error`, `feedback`, `overall_score` and the others) was written over that column: in the
+  CSV and in the rows of a recorded run every id read `5.0`. Its scores now go to a column of
+  their own, `id (score)`.
 - The REST API answered 400 with the server's file path when its store could not be opened, as
   if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
   server's log.

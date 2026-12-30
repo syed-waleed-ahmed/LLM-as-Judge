@@ -697,6 +697,23 @@ def test_write_outcomes_formats(tmp_path):
         write_outcomes(report.outcomes, tmp_path / "out.xlsx")
 
 
+def test_a_criterion_named_like_a_column_keeps_its_own(tmp_path):
+    """A criterion may be called "id" or "error". The row's id and its error stay what they are."""
+    judge = Judge(
+        provider=FnProvider(
+            lambda _m: make_pointwise_payload(("id", 5), ("Error", 6), ("Helpfulness", 7))
+        ),
+        settings=_settings(),
+    )
+    records = [PointwiseRecord(id="g0", task_description="t", output="o", model="sys-x")]
+    report = DatasetRunner(judge, ["id", "Error", "Helpfulness"]).run(records)
+    write_outcomes(report.outcomes, tmp_path / "out.csv")
+    with (tmp_path / "out.csv").open(encoding="utf-8", newline="") as fh:
+        (row,) = csv.DictReader(fh)
+    assert (row["id"], row["model"], row["error"]) == ("g0", "sys-x", "")
+    assert (row["id (score)"], row["Error (score)"], row["Helpfulness"]) == ("5.0", "6.0", "7.0")
+
+
 def test_summary_pairwise_and_graded():
     pairwise = summarize(_mock_run(load_sample("summarization")))
     assert pairwise.kind == "pairwise" and pairwise.succeeded == 5

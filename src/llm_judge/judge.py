@@ -43,7 +43,12 @@ from .agents import AgentResult, AgentTrace, run_agent_evaluation
 from .cache import ResultCache, cache_key, shared_cache
 from .calls import in_context, record_reply, track_calls, usage_entry
 from .config import Settings, get_settings
-from .criteria import DEFAULT_REFERENCE_CRITERIA, CriteriaInput, resolve_criterion
+from .criteria import (
+    DEFAULT_REFERENCE_CRITERIA,
+    CriteriaInput,
+    reference_criteria_warning,
+    resolve_criterion,
+)
 from .diagnostics import (
     identical_outputs_warning,
     injection_warnings,
@@ -337,6 +342,8 @@ class Judge:
         output_b = self.validate_text("output_b", output_b, warnings)
         warnings.extend(injection_warnings({"A": output_a, "B": output_b}))
         instructions = self.validate_instructions(instructions, warnings)
+        if flag := reference_criteria_warning(resolved):
+            warnings.append(flag)
 
         started = time.perf_counter()
         asked = (task_description, output_a, output_b, resolved, instructions)

@@ -11,6 +11,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `JUDGE_OPENAI_MAX_TOKENS` sets the longest reply of an OpenAI-compatible server. Without it some
   servers stop at 256 tokens, which is too short for most verdicts. The error for a reply that was
   cut off now names the setting.
+- The warning `criterion_needs_reference`. `Correctness`, `Completeness` and `Factual
+  Consistency` are criteria for grading against a reference, and their descriptions tell the
+  judge to compare with the reference answer. Used by name in a comparison, a grade without a
+  reference or a ranking, they asked for a comparison that the judge can't make, without a
+  word. The result now says so, once for a ranking. Scores and prompts are unchanged, and a
+  criterion with a description of your own is not flagged. The warning is about the criteria
+  of a run, so it does not mark single rows as doubtful.
 
 ### Changed
 

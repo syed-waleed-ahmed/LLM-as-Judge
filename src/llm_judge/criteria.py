@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from pydantic import ValidationError as PydanticValidationError
 
 from .exceptions import ValidationError
-from .models import Criterion
+from .models import Criterion, EvaluationWarning
 
 #: How callers may name criteria: one or several presets, custom names or criterion objects.
 CriteriaInput = Sequence[Criterion | str] | Criterion | str
@@ -103,6 +103,25 @@ AGENT_CRITERIA_PRESETS: dict[str, Criterion] = {
 
 #: Default criteria for :meth:`Judge.evaluate_reference`.
 DEFAULT_REFERENCE_CRITERIA = ("Correctness", "Completeness")
+
+
+def reference_criteria_warning(criteria: Sequence[Criterion]) -> EvaluationWarning | None:
+    """Flag the presets for reference grading in an evaluation that has no reference.
+
+    A name such as "Correctness" resolves to one of them, and its description asks the judge
+    to compare with a reference answer. A criterion that the caller described is not flagged.
+    """
+    names = [c.name for c in criteria if REFERENCE_CRITERIA_PRESETS.get(c.name) == c]
+    if not names:
+        return None
+    return EvaluationWarning(
+        code="criterion_needs_reference",
+        message=(
+            f"{', '.join(names)}: described as a comparison with a reference answer, which "
+            "this evaluation doesn't have. Give the criterion a description of your own, or "
+            "grade against a reference."
+        ),
+    )
 
 
 def resolve_criterion(name: str, description: str | None = None) -> Criterion:

@@ -86,6 +86,17 @@ def test_reference_lists_are_dropped_without_a_reference(hermetic_settings):
     assert result.unsupported_claims == []
 
 
+def test_a_reference_criterion_is_flagged_only_when_there_is_no_reference(hermetic_settings):
+    reply = make_pointwise_payload(("Correctness", 7), ("Completeness", 6))
+    judge = Judge(provider=FakeProvider(reply), settings=hermetic_settings)
+    criteria = ["Correctness", "Completeness"]
+    alone = judge.evaluate_pointwise("t", "an output", criteria)
+    [warning] = [w for w in alone.warnings if w.code == "criterion_needs_reference"]
+    assert "Correctness, Completeness" in warning.message
+    graded = judge.evaluate_reference("t", "an output", "the reference", criteria)
+    assert "criterion_needs_reference" not in _codes(graded)
+
+
 def test_injection_and_self_preference_are_flagged(hermetic_settings):
     provider = FakeProvider(make_pointwise_payload(("Helpfulness", 9)), model="llama-3.3-70b")
     result = Judge(provider=provider, settings=hermetic_settings).evaluate_pointwise(

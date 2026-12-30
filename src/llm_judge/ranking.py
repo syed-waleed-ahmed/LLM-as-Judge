@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
 from .calls import in_context, track_calls
-from .criteria import CriteriaInput
+from .criteria import CriteriaInput, reference_criteria_warning
 from .exceptions import LLMJudgeError, ValidationError
 from .models import (
     Criterion,
@@ -147,6 +147,8 @@ def run_ranking(
         judge.validate_text(f"candidate '{cid}'", text, input_warnings)
     workers = max_workers or judge.settings.batch_max_workers
     instructions = judge.validate_instructions(instructions, input_warnings)
+    if flag := reference_criteria_warning(resolved):
+        input_warnings.append(flag)
 
     if strategy not in ("round_robin", "pointwise"):
         raise ValidationError(f"Unknown ranking strategy '{strategy}'.")

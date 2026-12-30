@@ -550,6 +550,8 @@ def _pairwise_run(store, name, tasks):
             ["position_inconsistent", "close_call", "a"],
         ),
         ((None, None), [], []),
+        # About the criteria of the whole run: every row has it, so it singles out none.
+        ((0.9, 0.2), ["criterion_needs_reference", "a"], ["a"]),
     ],
 )
 def test_row_flags_put_the_strongest_reason_first(scores, codes, flags):

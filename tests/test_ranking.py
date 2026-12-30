@@ -197,6 +197,17 @@ def test_a_candidate_that_was_cut_is_named_with_the_ranking(strategy, hermetic_s
     assert "candidate 'long'" in warning.message and "2500 to 1000" in warning.message
 
 
+@pytest.mark.parametrize("strategy", ["round_robin", "pointwise"])
+def test_a_reference_criterion_is_flagged_once_for_a_ranking(strategy, hermetic_settings):
+    reply = make_payload(make_entry("Correctness", 8, 3))
+    if strategy == "pointwise":
+        reply = make_pointwise_payload(("Correctness", 8))
+    judge = Judge(provider=FnProvider(lambda _messages: reply), settings=hermetic_settings)
+    candidates = {"x": "one", "y": "two", "z": "three"}
+    result = judge.rank("t", candidates, "Correctness", strategy=strategy)
+    assert [w.code for w in result.warnings].count("criterion_needs_reference") == 1
+
+
 def test_a_model_given_twice_for_one_candidate_is_refused(hermetic_settings):
     judge = Judge(provider=SlotAwareProvider(by_quality), settings=hermetic_settings)
     with pytest.raises(ValidationError, match="twice"):

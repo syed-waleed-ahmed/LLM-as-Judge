@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 from pydantic import ValidationError as PydanticValidationError
 
 from .calls import track_calls
-from .criteria import CriteriaInput
+from .criteria import CriteriaInput, reference_criteria_warning
 from .diagnostics import injection_warnings, self_preference_warnings
 from .exceptions import ResponseParsingError, describe_problems
 from .metrics import reference_metrics
@@ -227,6 +227,8 @@ def run_pointwise(
         reference = judge.validate_text("reference", reference, warnings)
     warnings.extend(injection_warnings({"output": output}))
     instructions = judge.validate_instructions(instructions, warnings)
+    if reference is None and (flag := reference_criteria_warning(resolved)):
+        warnings.append(flag)
 
     boundary = new_boundary(task_description, output, reference or "")
     messages: list[ChatMessage] = [

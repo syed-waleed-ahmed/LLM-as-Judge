@@ -509,6 +509,7 @@ Results also carry **warnings** (they never change scores):
 | `semantic_similarity_unavailable` | Reference grading: the embedding backend failed, so that metric is missing. |
 | `comparison_failed` | Ranking: a match failed and was left out. |
 | `candidate_unranked` | Ranking: nothing could be judged for this candidate, so it has no rank. |
+| `criterion_needs_reference` | A criterion made for reference grading (`Correctness`, `Completeness`, `Factual Consistency`) was used by name without a reference. Its description compares with a reference answer. |
 | `score_out_of_range` | The judge scored outside the scale; the score was clamped. |
 | `input_truncated` | An input exceeded `JUDGE_MAX_INPUT_CHARS` and was truncated. |
 | `panel_split` | The members of a panel gave different verdicts, or scores more than a quarter of the scale apart. |

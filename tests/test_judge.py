@@ -5,7 +5,7 @@ import pytest
 from llm_judge.config import Settings
 from llm_judge.exceptions import ProviderError, ValidationError
 from llm_judge.judge import Judge
-from llm_judge.models import Winner
+from llm_judge.models import Criterion, Winner
 
 from .conftest import (
     FakeProvider,
@@ -193,6 +193,26 @@ def test_a_winner_between_identical_outputs_is_flagged(
     result = Judge(provider, hermetic_settings).evaluate("t", "Same text.", output_b, "Helpfulness")
     warnings = [w for w in result.warnings if w.code == "identical_outputs"]
     assert bool(warnings) is flagged
+
+
+@pytest.mark.parametrize(
+    "criterion, flagged",
+    [
+        ("correctness", True),  # the preset for grading against a reference
+        (Criterion(name="Correctness", description="Is every claim true?"), False),
+        ("Helpfulness", False),
+    ],
+)
+def test_a_criterion_that_compares_with_a_reference_is_flagged_without_one(
+    hermetic_settings, criterion, flagged
+):
+    """ "Correctness" told the judge to compare with a reference that no pair has."""
+    name = criterion if isinstance(criterion, str) else criterion.name
+    provider = FakeProvider(make_payload(make_entry(name.title(), 8, 3)))
+    result = Judge(provider, hermetic_settings).evaluate("t", "a", "b", criterion)
+    warnings = [w for w in result.warnings if w.code == "criterion_needs_reference"]
+    assert bool(warnings) is flagged
+    assert not flagged or "Correctness" in warnings[0].message
 
 
 def test_half_an_emoji_in_a_text_is_sent_as_a_broken_character(hermetic_settings):

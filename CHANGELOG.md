@@ -215,6 +215,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Analytics, Time and tokens: "Why rows failed" added up the failures of each run by cause,
   but not over the runs, so the same rate limit with another waiting time was one line per
   run. The causes are added up over all runs shown.
+- Ranking: `candidate_models` had to name a candidate by its id after trimming, as text, while
+  the candidates themselves may be given with blanks around an id or with a number. A model
+  given under ` x ` or `1`, spelled as the candidate is, was refused as an unknown candidate.
+  Both are read the same way now, and a model given twice for one candidate is refused.
+- Panel: a member that raises the same error object on every call had its name put in front
+  of the message again each time ("lab:flaky: lab:flaky: down"). It is named once.
 - The REST API answered 400 with the server's file path when its store could not be opened, as
   if the request were wrong. It answers 503 `store_unavailable` now, and the reason goes to the
   server's log.

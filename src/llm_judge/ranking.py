@@ -131,7 +131,10 @@ def run_ranking(
     limit = judge.settings.max_candidates
     if not 2 <= len(texts) <= limit:
         raise ValidationError(f"Ranking needs between 2 and {limit} candidates, got {len(texts)}.")
-    models = dict(candidate_models or {})
+    # By the id as normalise_candidates() reads it: trimmed, and text for a number.
+    models = {str(cid).strip(): model for cid, model in (candidate_models or {}).items()}
+    if len(models) != len(candidate_models or {}):
+        raise ValidationError("candidate_models names a candidate twice after trimming whitespace.")
     unknown = sorted(set(models) - set(texts))
     if unknown:
         raise ValidationError(f"candidate_models names unknown candidates: {unknown}")

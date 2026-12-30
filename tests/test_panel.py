@@ -174,6 +174,20 @@ def test_a_member_that_fails_fails_the_evaluation_and_is_named():
         judge.evaluate("Explain DNS", "a", "b", "Helpfulness")
 
 
+def test_a_member_is_named_once_when_it_raises_the_same_error_again():
+    """A provider that keeps its error object got the name in front of it on every call."""
+    down = ProviderError("down for maintenance", retryable=False)
+
+    def always(_messages):
+        raise down
+
+    judge = _panel(_grader("calm", 7), _named(FnProvider(always), "flaky"), max_retries=0)
+    for _ in range(3):
+        with pytest.raises(ProviderError) as failed:
+            judge.evaluate_pointwise("t", "o")
+        assert str(failed.value) == "lab:flaky: down for maintenance"
+
+
 def test_a_repair_is_asked_of_the_member_that_needs_it():
     broken = _named(FnProvider(lambda m: {"nope": 1} if len(m) == 2 else good), "broken")
     good = make_payload(make_entry("Helpfulness", 8, 4))

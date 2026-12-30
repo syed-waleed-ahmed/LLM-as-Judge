@@ -82,8 +82,10 @@ def ask_members(members: Sequence[Judge], ask: Callable[[Judge], _T]) -> list[Vo
         # A spent quota stops a whole run, so it goes before an error of one row.
         failed.sort(key=lambda pair: not isinstance(pair[1], QuotaExceededError))
         member, error = failed[0]
-        if isinstance(error, LLMJudgeError):
-            error.args = (f"{member_label(member.provider)}: {error}",)
+        label = member_label(member.provider)
+        # Not twice: a provider may raise the error object that it raised the last time.
+        if isinstance(error, LLMJudgeError) and not str(error).startswith(f"{label}: "):
+            error.args = (f"{label}: {error}",)
         raise error
     return [future.result() for future in futures]
 

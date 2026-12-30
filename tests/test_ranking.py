@@ -167,6 +167,30 @@ def test_candidate_models_are_recorded_and_validated(hermetic_settings):
 
 
 @pytest.mark.parametrize(
+    "candidates, models, named",
+    [
+        ({" x ": "weak", "y": "best"}, {" x ": "gpt-4o"}, "x"),
+        ({1: "weak", 2: "best"}, {1: "gpt-4o"}, "1"),
+        (["weak", "best"], {1: "gpt-4o"}, "1"),
+    ],
+    ids=["blanks around the id", "a number as the id", "the number of a list item"],
+)
+def test_a_model_is_given_under_the_id_as_the_candidates_spell_it(
+    candidates, models, named, hermetic_settings
+):
+    """The ids were trimmed and turned into text, the keys of the models were not."""
+    judge = Judge(provider=SlotAwareProvider(by_quality), settings=hermetic_settings)
+    result = judge.rank("t", candidates, candidate_models=models)
+    assert result.metadata["candidates"][named] == {"model": "gpt-4o"}
+
+
+def test_a_model_given_twice_for_one_candidate_is_refused(hermetic_settings):
+    judge = Judge(provider=SlotAwareProvider(by_quality), settings=hermetic_settings)
+    with pytest.raises(ValidationError, match="twice"):
+        judge.rank("t", {"x": "weak", "y": "best"}, candidate_models={"x": "a", " x ": "b"})
+
+
+@pytest.mark.parametrize(
     "candidates,message",
     [
         ({"only": "best"}, "between 2 and"),

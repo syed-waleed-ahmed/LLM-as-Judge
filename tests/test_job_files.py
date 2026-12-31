@@ -201,6 +201,35 @@ def test_a_crash_during_a_cancellation_keeps_the_judged_rows(folder, store, tmp_
         assert sorted(row["id"] for row in second.get(job_id, "/rows")["rows"]) == ["r0", "r1"]
 
 
+def test_a_job_killed_while_it_was_cancelled_counts_the_rows_it_has(
+    folder, store, tmp_path, monkeypatch
+):
+    copy = tmp_path / "after-the-crash"
+    notes, copied = [], threading.Event()
+    end = JobFolder.end
+
+    def end_or_die(self, job):
+        notes.append(job.id)
+        if len(notes) == 2:  # the end of the job: the server dies just before it is noted
+            shutil.copytree(folder, copy, ignore=shutil.ignore_patterns("*.lock*"))
+            copied.set()
+        end(self, job)
+
+    monkeypatch.setattr(JobFolder, "end", end_or_die)
+    with Server(folder, store, hold_after=2) as first:
+        job_id = first.submit()
+        assert first.holding.wait(20)
+        # Noted with the two rows judged so far. The third, in progress, is judged after it.
+        assert first.client.delete(f"/api/v1/jobs/{job_id}").json()["done"] == 2
+        first.release.set()
+        assert copied.wait(20)
+        first.ended(job_id)
+    with Server(copy, ExperimentStore(":memory:")) as second:
+        job = second.get(job_id)
+        assert (job["status"], job["done"]) == ("cancelled", 3)
+        assert second.get(job_id, "/rows")["total"] == 3
+
+
 def test_a_file_that_cannot_be_deleted_goes_at_the_next_start(folder, store, monkeypatch):
     """Windows refuses to delete a file that is being read."""
     with Server(folder, store) as first:

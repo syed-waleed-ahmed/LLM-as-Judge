@@ -5,6 +5,7 @@ from __future__ import annotations
 import tempfile
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -16,10 +17,14 @@ from streamlit.testing.v1 import AppTest
 
 from dashboard import background
 from dashboard.background import DatasetRun
+from llm_judge.config import Settings
+from llm_judge.datasets import DatasetRunner, read_checkpoint
 from llm_judge.exceptions import ProviderError
 from llm_judge.experiments import ExperimentStore
+from llm_judge.judge import Judge
 from llm_judge.providers import MockProvider
 
+from .conftest import FnProvider, make_entry, make_payload, pairwise_records
 from .test_app import APP, _open, uploads
 
 #: A pairwise sample with this many rows, whose only default criterion set is fixed.
@@ -433,6 +438,31 @@ def test_old_checkpoints_are_removed_and_a_read_only_folder_is_avoided(tmp_path)
     blocked = tmp_path / "file"
     blocked.write_text("", encoding="utf-8")
     assert _checkpoints_beside(str(blocked)) is None
+
+
+def test_recording_leaves_a_checkpoint_that_another_run_writes_to(tmp_path, monkeypatch):
+    path = tmp_path / "rows.jsonl"
+    checkpoint = background.Checkpoint(path)
+    tried: list[Path] = []
+    unlink = Path.unlink
+
+    def watched(self: Path, missing_ok: bool = False) -> None:
+        tried.append(self)
+        unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", watched)
+
+    def fn(messages: Any) -> dict:
+        checkpoint.delete()  # another session records the same rows at this moment
+        return make_payload(make_entry("Helpfulness", 8, 3))
+
+    judge = Judge(provider=FnProvider(fn), settings=Settings(_env_file=None))
+    report = DatasetRunner(judge, max_workers=1, checkpoint=path).run(pairwise_records(2))
+    # Not even tried: where an open file can be removed, the run would go on without one.
+    assert report.succeeded == 2 and path not in tried
+    assert set(read_checkpoint(path, "pairwise")) == {"r0", "r1"}
+    checkpoint.delete()
+    assert not path.exists()
 
 
 def test_folders_of_a_killed_server_go_when_the_next_one_starts(tmp_path, monkeypatch):

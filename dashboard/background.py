@@ -26,7 +26,7 @@ import streamlit as st
 from llm_judge import Criterion, Judge
 from llm_judge.datasets import DatasetRunner, Record, RunReport
 from llm_judge.datasets.records import kind_of
-from llm_judge.datasets.runner import clear_checkpoint, parse_checkpoint
+from llm_judge.datasets.runner import clear_checkpoint, delete_checkpoint, parse_checkpoint
 from llm_judge.exceptions import LLMJudgeError
 from llm_judge.experiments import ExperimentStore, RunInfo, record_dataset_run
 from llm_judge.jobs import Job, JobManager, QueueFullError, payload_hash
@@ -103,12 +103,13 @@ class Checkpoint:
             self.memory.pop(self.path.name, None)
 
     def delete(self) -> None:
-        """Remove what a recorded run no longer needs."""
+        """Remove what a recorded run no longer needs, unless another run is adding to it."""
         if self.memory is not None:
             self.memory.pop(self.path.name, None)
             return
-        with contextlib.suppress(OSError):  # somebody else reads it: it goes after 30 days
-            self.path.unlink(missing_ok=True)
+        # Somebody else writes to it or reads it: it goes after 30 days.
+        with contextlib.suppress(LLMJudgeError, OSError):
+            delete_checkpoint(self.path)
 
 
 @dataclass

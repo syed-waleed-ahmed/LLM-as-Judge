@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+
 import pytest
 
 from llm_judge.config import Settings
@@ -66,3 +68,22 @@ def test_only_a_rate_limited_request_is_given_back(error, used):
     with pytest.raises(ProviderError):
         provider.complete_json([{"role": "user", "content": "x"}])
     assert (session.used, daily.used) == (used, used)
+
+
+def test_a_call_given_back_after_its_window_is_not_taken_off_the_next():
+    now = [0.0]
+    budget = CallBudget(2, name="daily budget", window_seconds=60, clock=lambda: now[0])
+
+    class SlowToRefuse:
+        model = "m"
+
+        def complete_json(self, messages):
+            now[0] = 61.0  # the answer comes in the next window, in which another worker called
+            other = threading.Thread(target=budget.try_consume)
+            other.start()
+            other.join(timeout=10)
+            raise ProviderError("429", retryable=True, retry_after=1.0)
+
+    with pytest.raises(ProviderError):
+        QuotaProvider(SlowToRefuse(), [budget]).complete_json([{"role": "user", "content": "x"}])
+    assert budget.used == 1 and budget.remaining == 1  # the other worker's call still counts

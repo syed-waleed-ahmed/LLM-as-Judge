@@ -109,6 +109,11 @@ def test_self_preference_warnings():
     )
     assert [w.candidate for w in warnings] == ["A"]
     assert self_preference_warnings("123", {"A": "123"}) == []
+    # The name of the judge before 2.7.0.
+    [former] = self_preference_warnings(judge_model="gpt-4o", candidate_models={"A": "gpt-4o"})
+    assert former.candidate == "A" and "(gpt-4o)" in former.message
+    with pytest.raises(TypeError, match="needs judge_models"):
+        self_preference_warnings(candidate_models={"A": "gpt-4o"})
 
 
 @pytest.mark.parametrize(

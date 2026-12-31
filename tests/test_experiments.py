@@ -388,6 +388,10 @@ def test_pairwise_comparison_uses_the_margin_and_counts_flips(store):
 def test_confidence_interval_methods():
     low, high, method = confidence_interval([0.1, 0.2, 0.3, 0.4], seed=1)
     assert method == "t" and low < 0.25 < high
+    # The name of the values before 2.7.0.
+    assert confidence_interval(deltas=[0.1, 0.2, 0.3, 0.4], seed=1) == (low, high, method)
+    with pytest.raises(TypeError, match="needs the values"):
+        confidence_interval()
     values = [0.1, 0.2, 0.3, 0.4] * 10
     low, high, method = confidence_interval(values, seed=1)
     assert method == "bootstrap" and 0.1 <= low <= high <= 0.4

@@ -55,6 +55,21 @@ def test_a_criterion_without_levels_is_stored_as_before():
     assert "levels" not in json.loads(PLAIN[0].model_dump_json())
 
 
+def test_the_schema_of_a_written_criterion_still_names_its_fields():
+    """A client generated from the OpenAPI document gets its types from this."""
+    schema = Criterion.model_json_schema(mode="serialization")
+    assert set(schema["properties"]) == {
+        "name",
+        "description",
+        "scale_min",
+        "scale_max",
+        "weight",
+        "levels",
+    }
+    assert schema["required"] == ["name", "description"]
+    assert set(Criterion.model_json_schema()["properties"]) == set(schema["properties"])
+
+
 @pytest.mark.parametrize("prompt", _prompts(RUBRIC))
 def test_the_judge_reads_what_the_scores_mean(prompt):
     assert (

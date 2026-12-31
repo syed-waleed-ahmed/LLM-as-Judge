@@ -105,6 +105,13 @@ def test_the_queue_can_still_be_imported_from_the_api_package():
     assert schemas.JobInfo is jobs.JobInfo
 
 
+def test_the_api_package_alone_still_shows_the_queue():
+    pytest.importorskip("fastapi")
+    # In a program that imports nothing else, as code written for 2.6.4 did.
+    code = "import llm_judge.api; llm_judge.api.jobs.JobManager().shutdown()"
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
 def test_a_job_can_be_waited_for():
     manager = JobManager()
     release = threading.Event()

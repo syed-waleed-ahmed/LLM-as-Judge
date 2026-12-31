@@ -135,14 +135,25 @@ class CheckpointEntry:
 
 
 def _drop_torn_tail(path: Path) -> None:
-    """Remove a partially written last line, so appended lines start on a fresh line."""
+    """End the file with a line break, so appended lines start on a fresh line.
+
+    A crash can cut the last write anywhere. A line that is whole but for its line break is a
+    judged row that the reader restores, so it stays. A line cut inside the row is removed.
+    """
     if not path.exists() or path.stat().st_size == 0:
         return
     data = path.read_bytes()
     if data.endswith(b"\n"):
         return
-    with path.open("rb+") as fh:
-        fh.truncate(data.rfind(b"\n") + 1)
+    tail = data[data.rfind(b"\n") + 1 :]
+    try:
+        json.loads(tail)
+    except (ValueError, RecursionError):  # not JSON, or not UTF-8: cut inside the row
+        with path.open("rb+") as fh:
+            fh.truncate(len(data) - len(tail))
+        return
+    with path.open("ab") as fh:
+        fh.write(b"\n")
 
 
 @contextmanager
@@ -169,6 +180,17 @@ def clear_checkpoint(path: Path) -> None:
     if path.exists():
         with _exclusive(path):
             os.truncate(path, 0)
+
+
+def delete_checkpoint(path: Path) -> None:
+    """Remove a checkpoint, unless a run is writing to it."""
+    if not path.exists():
+        return
+    with _exclusive(path):
+        if os.name != "nt":
+            path.unlink(missing_ok=True)
+    if os.name == "nt":  # an open file can't be removed there, this lock's included
+        path.unlink(missing_ok=True)
 
 
 class _CheckpointWriter:
@@ -276,6 +298,8 @@ class DatasetRunner:
         self.progress = progress
         self.stop_event = stop_event or threading.Event()
         self._stop_reason: str | None = None
+        #: The run stopped itself: a spent budget, an ending program or Ctrl+C.
+        self._stopped_itself = False
         self._resolved: list[Criterion] = []
 
     def _criteria_for(self, kind: DatasetKind) -> list[Criterion | str]:
@@ -361,12 +385,17 @@ class DatasetRunner:
         except QuotaExceededError as exc:
             # A spent budget will fail every remaining row too: stop instead.
             self._stop_reason = str(exc)
-            self.stop_event.set()
+            self._stop_itself()
             return None
         except Exception as exc:  # isolate per-row failures so one bad row never aborts the run
             logger.error("Failed to evaluate record %s: %s", record.id, exc)
             return RowOutcome(record.id, kind, ok=False, record=record, error=str(exc))
         return RowOutcome(record.id, kind, ok=True, record=record, result=result)
+
+    def _stop_itself(self) -> None:
+        """Stop the run from inside. The next run of this runner starts afresh."""
+        self._stopped_itself = True
+        self.stop_event.set()
 
     def _read_own_checkpoint(
         self, kind: DatasetKind, configs: Collection[str]
@@ -428,6 +457,9 @@ class DatasetRunner:
                 f"Checkpoint {self.checkpoint} already exists. Resume it (--resume) "
                 "or delete it to start over."
             )
+        if self._stopped_itself:  # the run before; a stop that the caller asked for stays
+            self.stop_event.clear()
+        self._stopped_itself, self._stop_reason = False, None
         total = len(records)
         with _exclusive(self.checkpoint):
             outcomes = self._restore_outcomes(records, kind, {config, older})
@@ -489,13 +521,13 @@ class DatasetRunner:
                     try:
                         inflight[pool.submit(in_context(self._evaluate), record, kind)] = record
                     except RuntimeError:  # the program is ending; keep what is judged
-                        self.stop_event.set()
+                        self._stop_itself()
                 if not inflight:
                     break
                 done, _ = wait(inflight, return_when=FIRST_COMPLETED)
                 collect(done)
         except KeyboardInterrupt:
-            self.stop_event.set()
+            self._stop_itself()
             logger.warning("Interrupted; finishing %d in-flight row(s)...", len(inflight))
             if inflight:
                 done, _ = wait(inflight)

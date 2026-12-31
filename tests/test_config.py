@@ -22,6 +22,24 @@ def test_log_level_is_uppercased():
     assert settings.log_level == "DEBUG"
 
 
+@pytest.mark.parametrize(
+    ("value", "log_format"),
+    [
+        ("json", "json"),
+        ("JSON", "json"),
+        (" json ", "json"),
+        ("text", "text"),
+        ("", "text"),
+        # The name has no prefix, so it may be there for another program.
+        ("console", "text"),
+        ("%(asctime)s %(message)s", "text"),
+    ],
+)
+def test_a_log_format_that_is_not_json_is_the_text_format(monkeypatch, value, log_format):
+    monkeypatch.setenv("LOG_FORMAT", value)
+    assert Settings(_env_file=None).log_format == log_format
+
+
 def test_get_settings_is_cached():
     assert get_settings() is get_settings()
 

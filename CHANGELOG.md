@@ -6,6 +6,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.10.1] - 2026-12-31
+
 ### Fixed
 
 - A dataset run that was cut off exactly between a row and its line break lost that row at the
@@ -1587,7 +1589,8 @@ of scripts into an installable, tested, and documented framework.
 - Legacy flat modules (`config.py`, `judge.py`, `prompts.py`) superseded by the
   package.
 
-[Unreleased]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.10.0...HEAD
+[Unreleased]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.10.1...HEAD
+[2.10.1]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.10.0...v2.10.1
 [2.10.0]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.9.1...v2.10.0
 [2.9.1]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.9.0...v2.9.1
 [2.9.0]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.8.0...v2.9.0

@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 from pydantic import BaseModel
 
 from .datasets import DatasetKind, DatasetSummary, Record, RunReport, summarize
+from .exceptions import LLMJudgeError
 from .logging_config import log_context
 
 if TYPE_CHECKING:
@@ -93,6 +94,17 @@ class IdempotencyConflictError(Exception):
 
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _reason(exc: Exception) -> str:
+    """What a job says about the error that ended it.
+
+    The library's own errors are worded for the person who sent the job. Another error is for
+    the log: its text may name a file or a folder of the machine that it happened on.
+    """
+    if isinstance(exc, LLMJudgeError):
+        return str(exc)
+    return "An unexpected error ended the job. The log has the details."
 
 
 def new_job_id() -> str:
@@ -297,8 +309,8 @@ class JobManager:
                 self._show_judged(job)
                 job.finish(
                     "failed",
-                    f"{exc} The job is tried again when the server starts next, unless it is "
-                    "cancelled before.",
+                    f"{_reason(exc)} The job is tried again when the server starts next, unless "
+                    "it is cancelled before.",
                 )
                 continue
             logger.info("Continuing job %s after a restart.", job.id)
@@ -353,7 +365,7 @@ class JobManager:
             logger.exception("Job %s failed", job.id)
             if job.report is None:
                 self._show_judged(job, [record.id for record in records])
-            job.finish("failed", str(exc))
+            job.finish("failed", _reason(exc))
         self._keep(job)
 
     def _show_judged(self, job: Job, order: Sequence[str] = ()) -> None:

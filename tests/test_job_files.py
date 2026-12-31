@@ -19,7 +19,7 @@ from llm_judge.api import create_app
 from llm_judge.config import Settings
 from llm_judge.datasets import PairwiseRecord
 from llm_judge.exceptions import ConfigurationError
-from llm_judge.experiments import ExperimentStore
+from llm_judge.experiments import ExperimentStore, StoreUnavailableError
 from llm_judge.job_files import KEEP_DAYS, JobFolder
 from llm_judge.jobs import Job, JobManager
 from llm_judge.judge import Judge
@@ -27,6 +27,7 @@ from llm_judge.judge import Judge
 from .conftest import FnProvider, make_entry, make_payload, slots
 
 TEXT = "a text that must not stay on the disk"
+ADDRESS = "postgresql://judge:***@db.internal:5432/runs"
 ROWS = [
     {"id": f"r{n}", "task_description": f"{TEXT} {n}", "output_a": f"a{n}", "output_b": f"b{n}"}
     for n in range(4)
@@ -267,7 +268,7 @@ def test_a_job_whose_judged_rows_cannot_be_read_still_ends(folder, store):
 
 def test_a_job_that_fails_before_a_row_was_judged_has_none(folder):
     def broken(records, stop, progress):
-        raise RuntimeError("no judge today")
+        raise ConfigurationError("no judge today")
 
     queue = JobManager(folder=JobFolder(folder))
     record = PairwiseRecord(id="1", task_description="t", output_a="a", output_b="b")
@@ -380,3 +381,39 @@ def test_without_a_folder_nothing_is_written(tmp_path, store, monkeypatch):
     with Server("", store) as server:
         assert server.ended(server.submit())["status"] == "completed"
     assert list(tmp_path.iterdir()) == []
+
+
+def test_rows_that_cannot_be_read_are_a_500_without_the_servers_folder(folder, store, caplog):
+    """It was a 422, as if the request were wrong, and its message gave the folder away."""
+    with Server(folder, store) as first:
+        job_id = first.submit()
+        assert first.ended(job_id)["status"] == "completed"
+    checkpoint = folder / f"{job_id}.jsonl"
+    lines = checkpoint.read_bytes().split(b"\n")
+    lines[1] = lines[1][:20]  # no row any more, and not the last line of the file
+    checkpoint.write_bytes(b"\n".join(lines))
+    with Server(folder, store) as second, caplog.at_level("ERROR"):
+        assert second.get(job_id)["status"] == "completed"  # the job itself is still shown
+        reply = second.client.get(f"/api/v1/jobs/{job_id}/rows")
+    error = reply.json()["error"]
+    assert (reply.status_code, error["code"]) == (500, "job_rows_unreadable")
+    assert str(folder) not in error["message"] and ".jsonl" not in error["message"]
+    assert str(checkpoint) in caplog.text  # the person who runs the server reads it there
+
+
+def test_a_run_that_cannot_be_recorded_keeps_the_stores_address_to_the_log(
+    folder, store, monkeypatch, caplog
+):
+    """The job's error is read by whoever knows its id; the address names the server's database."""
+
+    def fail(*args, **kwargs):
+        raise StoreUnavailableError(f"The PostgreSQL store at {ADDRESS} can't be used.")
+
+    monkeypatch.setattr("llm_judge.api.routes.jobs.record_dataset_run", fail)
+    with Server(folder, store) as server, caplog.at_level("ERROR"):
+        job = server.ended(server.submit())
+        rows = server.get(job["id"], "/rows")
+    assert job["status"] == "failed" and "store" in job["error"]
+    assert "db.internal" not in job["error"]
+    assert rows["total"] == 4  # the verdicts are not lost with the run
+    assert "db.internal" in caplog.text

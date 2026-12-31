@@ -64,6 +64,22 @@ def error_response(
     return response
 
 
+class _ReasonInLog(StoreUnavailableError):
+    """A store that can't be used, told without the reason: the log has that."""
+
+
+def store_unavailable(exc: ExperimentError) -> StoreUnavailableError:
+    """What a client hears of a store that can't be opened or used.
+
+    The reason names the server's file or database, and no request caused it. So it goes to
+    the log, once.
+    """
+    if isinstance(exc, _ReasonInLog):
+        return exc
+    logger.error("The experiment store can't be used: %s", exc)
+    return _ReasonInLog("The experiment store can't be used right now. The server's log says why.")
+
+
 def unexpected_error(request: Request) -> JSONResponse:
     """Log the error that is being handled, and answer without a word about it."""
     logger.exception("Unhandled error")
@@ -103,6 +119,8 @@ def add_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(LLMJudgeError)
     async def _library_error(request: Request, exc: LLMJudgeError) -> JSONResponse:
         status, code, headers = _map_library_error(exc)
+        if isinstance(exc, StoreUnavailableError):
+            exc = store_unavailable(exc)
         return error_response(request, status, code, str(exc), headers=headers)
 
     @app.exception_handler(RequestValidationError)

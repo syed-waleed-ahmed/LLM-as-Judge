@@ -6,6 +6,21 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- An error of the REST API could name a file or the database of the server. `GET
+  /api/v1/jobs/{id}/rows` answered 422 with the path of the job's file when that file was
+  damaged, as if the request were wrong. It answers 500 `job_rows_unreadable` now. A PostgreSQL
+  store that could not be reached was named with its user, host and database, though never with
+  its password, in the 503 `store_unavailable` reply and in the error of a job whose run could
+  not be recorded. In all three places the reason goes to the server's log now, and the client
+  reads only what could not be done.
+- A job that an unexpected error ended showed the text of that error, which can name a file of
+  the machine, as in `[Errno 13] Permission denied: '/srv/...'`. It now says that an unexpected
+  error ended it, and the log has the text. An error of the library itself, such as a provider
+  that can't be reached or a dataset that is wrong, is shown as before. The same holds for a
+  dataset run in the dashboard.
+
 ## [2.9.0] - 2026-12-30
 
 A small release of fixes for the REST API and for `validate`. `llm-judge serve` no longer believes

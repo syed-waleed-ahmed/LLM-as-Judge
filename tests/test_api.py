@@ -739,6 +739,24 @@ def test_an_unavailable_store_is_a_503_that_says_when_to_retry(monkeypatch):
     assert response.json()["error"]["code"] == "store_unavailable"
 
 
+def test_a_store_that_cannot_be_reached_keeps_its_address_to_the_log(monkeypatch, caplog):
+    """The reason names the server's database: its user, its host and its name."""
+
+    def fail(self):
+        raise StoreUnavailableError(
+            "The PostgreSQL store at postgresql://judge:***@db.internal:5432/runs can't be used: "
+            "OperationalError"
+        )
+
+    monkeypatch.setattr(ExperimentStore, "list_experiments", fail)
+    with caplog.at_level("ERROR"):
+        response = _client().get("/api/v1/experiments")
+    assert response.status_code == 503 and response.headers["Retry-After"] == "10"
+    assert response.json()["error"]["code"] == "store_unavailable"
+    assert "db.internal" not in response.text and "judge:" not in response.text
+    assert "db.internal" in caplog.text  # the person who runs the server reads it there
+
+
 def test_a_store_that_cannot_be_opened_is_a_503_without_the_servers_path(tmp_path, caplog):
     """It was a 400, as if the request were wrong, and its message gave the path away."""
     location = tmp_path / "private-folder" / "runs.db"
@@ -832,7 +850,7 @@ def test_job_manager_queue_failure_and_eviction():
     gate.set()
 
     def failing(records, stop, progress):
-        raise RuntimeError("boom")
+        raise ProviderError("boom")
 
     failed, _ = manager.submit([record], "pairwise", failing, payload=4, idempotency_key="x")
     with pytest.raises(IdempotencyConflictError):

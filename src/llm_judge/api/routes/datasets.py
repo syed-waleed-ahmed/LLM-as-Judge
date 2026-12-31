@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import tempfile
+from contextlib import nullcontext
 from pathlib import Path
 
 from fastapi import APIRouter, Response
@@ -33,12 +34,15 @@ def validate(body: ValidateRequest, state: State) -> DatasetReport:
     suffix = _UPLOAD_SUFFIXES.get(body.format)
     if suffix is None:  # pragma: no cover - rejected by the schema first
         raise ApiError(422, "invalid_request", "Unsupported 'format'.")
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / f"upload{suffix}"
-        # As bytes: written as text, a line break inside a cell would get a second "\r"
-        # on Windows, and the dataset another fingerprint than the same file has on disk.
-        path.write_bytes((body.content or "").encode("utf-8"))
-        report = load_dataset(path, kind=body.kind, settings=state.settings)[1]
+    # Reading YAML takes seconds of processor time where the other formats take milliseconds,
+    # so it counts as an evaluation: no more than a few run at once.
+    with state.evaluation_slot() if body.format == "yaml" else nullcontext():
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / f"upload{suffix}"
+            # As bytes: written as text, a line break inside a cell would get a second "\r"
+            # on Windows, and the dataset another fingerprint than the same file has on disk.
+            path.write_bytes((body.content or "").encode("utf-8"))
+            report = load_dataset(path, kind=body.kind, settings=state.settings)[1]
     report.source = f"<upload.{body.format}>"
     return report
 

@@ -49,6 +49,7 @@ from .common import (
 from .experiments import open_store
 from .output import (
     info,
+    over_the_line,
     print_dataset_report,
     print_human_agreement,
     print_json,
@@ -282,7 +283,7 @@ def _judge_and_workers(args: argparse.Namespace) -> tuple[Judge, int | None]:
 
 
 def _show_progress(done: int, total: int) -> None:
-    print(f"\r  {done}/{total} done", end="", flush=True, file=sys.stderr)
+    over_the_line(f"  {done}/{total} done", sys.stderr)
 
 
 def _run(

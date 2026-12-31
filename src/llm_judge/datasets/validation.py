@@ -246,7 +246,8 @@ def _validate(
 
     report.duplicate_ids, found = _duplicate_ids(numbered)
     issues += found
-    records = [record for _, record in numbered if record.id not in report.duplicate_ids]
+    repeated = set(report.duplicate_ids)
+    records = [record for _, record in numbered if record.id not in repeated]
     report.duplicate_content, found = _duplicate_content(records)
     issues += found
 

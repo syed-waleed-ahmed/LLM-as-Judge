@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any, TextIO, cast
 
 from pydantic import BaseModel
 
@@ -16,6 +17,7 @@ from ..calibration import ScoreAgreementReport, score_agreement_rows
 from ..datasets import DatasetReport, DatasetSummary
 from ..experiments import RunComparison
 from ..human_agreement import HumanAgreementReport, human_agreement_rows
+from ..logging_config import CONTROL_ESCAPES
 from ..models import EvaluationWarning, JudgeResult, PointwiseResult, RankingResult, Usage
 from ..rag import RagResult
 from ..reliability import ConsistencyReport, JudgeAgreement
@@ -35,6 +37,57 @@ def make_console_safe(stream: TextIO) -> None:
             reconfigure(errors="replace")
         except (ValueError, OSError):  # pragma: no cover - exotic streams
             pass
+
+
+#: What a terminal shows in place of a control character. A line break stays one, and so does
+#: a carriage return in front of it; any other carriage return is spelled out as well.
+_ON_A_TERMINAL = {
+    code: shown for code, shown in CONTROL_ESCAPES.items() if code not in (ord("\n"), ord("\r"))
+}
+_LONE_RETURN = re.compile(r"\r(?!\n)")
+
+
+class _SpelledOut:
+    """A terminal that shows the control characters of what is printed instead of obeying them.
+
+    A report quotes text from a dataset and from a judge: ids, column names, model names,
+    explanations. An escape sequence in one could clear the screen, set the title of the
+    window or draw over lines of the report.
+    """
+
+    def __init__(self, terminal: TextIO) -> None:
+        self.terminal = terminal
+
+    def write(self, text: str) -> int:
+        self.terminal.write(_LONE_RETURN.sub(r"\\r", text.translate(_ON_A_TERMINAL)))
+        return len(text)
+
+    def writelines(self, lines: Iterable[str]) -> None:
+        for line in lines:
+            self.write(line)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.terminal, name)
+
+
+def for_a_terminal(stream: TextIO) -> TextIO:
+    """``stream``, or a stand-in that spells control characters out if it is a terminal.
+
+    What goes to a file or to another program stays as it is: that is data.
+    """
+    try:
+        terminal = stream.isatty()
+    except (AttributeError, ValueError):  # no such method, or a closed stream
+        terminal = False
+    return cast(TextIO, _SpelledOut(stream)) if terminal else stream
+
+
+def over_the_line(text: str, stream: TextIO) -> None:
+    """Draw ``text`` over the current line of ``stream``: a progress line."""
+    start = stream.terminal if isinstance(stream, _SpelledOut) else stream
+    start.write("\r")
+    stream.write(text)
+    stream.flush()
 
 
 def json_text(payload: object) -> str:

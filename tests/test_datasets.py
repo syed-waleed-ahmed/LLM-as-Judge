@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import threading
+import time
 
 import pytest
 
@@ -29,8 +30,10 @@ from llm_judge.datasets import (
     split_records,
     summarize,
     validate_dataset,
+    validation,
     write_outcomes,
 )
+from llm_judge.datasets import io as dataset_io
 from llm_judge.datasets.records import canonical_columns
 from llm_judge.datasets.runner import clear_checkpoint
 from llm_judge.datasets.samples import get_sample
@@ -907,3 +910,66 @@ def test_a_run_that_outlives_its_program_ends_as_interrupted(tmp_path, monkeypat
     report = DatasetRunner(judge, checkpoint=path).run(pairwise_records(5))
     assert report.interrupted and report.stop_reason is None
     assert set(read_checkpoint(path, "pairwise")) == {o.id for o in report.outcomes} <= {"r0", "r1"}
+
+
+@pytest.mark.parametrize(
+    "number",
+    ["0x" + "F" * 5000, "0b" + "1" * 20000, ":".join(["9"] * 3000)],
+    ids=["hex", "binary", "base 60"],
+)
+@pytest.mark.parametrize("place", ["output", "id", "human_score", "? key"])
+def test_a_yaml_number_too_long_to_print_is_a_dataset_error(tmp_path, number, place):
+    """YAML reads it without a limit on its digits; writing it as text was a bare ValueError."""
+    pytest.importorskip("yaml")
+    text = "- task_description: t\n  output: o\n"
+    text += f"  ? {number}\n  : extra\n" if place == "? key" else f"  {place}: {number}\n"
+    with pytest.raises(DatasetError, match="invalid YAML .a number has too many digits"):
+        load_dataset(_write(tmp_path / "d.yaml", text), settings=_settings())
+
+
+def test_a_yaml_dataset_has_a_limit_on_its_values(tmp_path, monkeypatch):
+    """It is read whole before its rows are counted: 1 MB of short values took 20 s and 350 MB."""
+    pytest.importorskip("yaml")
+    monkeypatch.setattr(dataset_io, "MAX_YAML_VALUES", 50)
+    row = "- {task_description: t, output: o}\n"  # five values, and one for the list of rows
+    assert len(list(iter_rows(_write(tmp_path / "kept.yaml", row * 9)))) == 9
+    for name, text in [
+        ("rows.yaml", row * 10),
+        ("cell.yaml", "- {task_description: t, output: [" + "1," * 60 + "]}\n"),
+    ]:
+        with pytest.raises(DatasetError, match=f"{name} holds more than 50 values"):
+            list(iter_rows(_write(tmp_path / name, text)))
+
+
+def test_many_columns_are_mapped_in_linear_time():
+    """Each column was looked up in a list of all columns: 60,000 took more than ten seconds."""
+    columns = [f"c{n}" for n in range(60_000)] + [" output ", "Reference", "output"]
+    start = time.perf_counter()
+    mapping = canonical_columns(columns)
+    assert time.perf_counter() - start < 2.5  # it takes a few hundredths of a second
+    assert len(mapping) == 60_003 and mapping["c7"] == "c7"
+    assert (mapping[" output "], mapping["Reference"]) == (" output ", "reference")
+
+
+def test_rows_with_a_repeated_id_are_dropped_without_a_search_per_row(monkeypatch):
+    """Each row was looked up in the list of repeated ids: 40,000 such rows took 9 seconds."""
+
+    class Counted(list):
+        searches = 0
+
+        def __contains__(self, item: object) -> bool:
+            Counted.searches += 1
+            return super().__contains__(item)
+
+    find = validation._duplicate_ids
+
+    def counted(numbered):
+        ids, issues = find(numbered)
+        return Counted(ids), issues
+
+    monkeypatch.setattr(validation, "_duplicate_ids", counted)
+    rows = [{"id": str(n // 2), "task_description": "t", "output": f"o{n}"} for n in range(200)]
+    rows.append({"id": "alone", "task_description": "t", "output": "o"})
+    records, report = load_dataset(rows, settings=_settings())
+    assert [record.id for record in records] == ["alone"] and len(report.duplicate_ids) == 100
+    assert Counted.searches == 0

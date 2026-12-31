@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import threading
 from collections.abc import Mapping
@@ -11,6 +12,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any, Protocol, TypedDict, runtime_checkable
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 from ..exceptions import ProviderError, ReplyCutOffError, ResponseParsingError
 
@@ -213,6 +215,24 @@ def endpoint(provider: LLMProvider) -> str | None:
     return url if isinstance(url, str) else None
 
 
+def split_login(url: str) -> tuple[str, tuple[str, str] | None]:
+    """A base URL without its login, and the login if it has one.
+
+    ``https://user:password@host`` is how a server behind HTTP Basic authentication is
+    reached. The HTTP client gets the login on its own, and the URL without it: error texts,
+    health lines and the errors that are stored with a row all name the URL.
+    """
+    try:
+        parts = urlsplit(url)
+        user, password = parts.username, parts.password
+    except ValueError:  # the HTTP client says what is wrong with it
+        return url, None
+    if user is None and password is None:
+        return url, None
+    host = parts.netloc.rpartition("@")[2]
+    return urlunsplit(parts._replace(netloc=host)), (unquote(user or ""), unquote(password or ""))
+
+
 def token_count(value: object) -> int | None:
     """A token count as a server reported it, or None for anything that is no count.
 
@@ -348,7 +368,7 @@ def retry_after_seconds(
         value = next((v for k, v in headers.items() if k.lower() == "retry-after"), None)
         if value:
             try:
-                return max(0.0, float(value))
+                seconds = float(value)
             except ValueError:
                 try:
                     when = parsedate_to_datetime(value)
@@ -358,6 +378,9 @@ def retry_after_seconds(
                     if when.tzinfo is None:
                         when = when.replace(tzinfo=UTC)
                     return max(0.0, (when - datetime.now(UTC)).total_seconds())
+            else:
+                if math.isfinite(seconds):  # "inf" and "nan" are numbers to float()
+                    return max(0.0, seconds)
     match = _TRY_AGAIN.search(message or "")
     if match and (match.group("hour") or match.group("min") or match.group("num")):
         seconds = float(match.group("hour") or 0) * 3600 + float(match.group("min") or 0) * 60

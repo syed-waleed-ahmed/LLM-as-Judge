@@ -21,9 +21,9 @@ import json
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from .models import RESULT_SCHEMA_VERSION, Criterion, PointwiseResult
 
@@ -37,14 +37,22 @@ _MAX_STEP_CHARS = 2_000
 _OMISSION_NOTE_CHARS = 120
 #: The headings and blank lines around the tools, the steps and the answer.
 _FRAME_CHARS = 40
+# The checks repeat the names of tools and arguments, once for each step or expected tool, so
+# the lists and the names have limits: what the checks say stays near the size of the trace.
+_MAX_TOOLS = 1_000
+_MAX_REQUIRED_ARGS = 100
+#: Missing arguments that a check names; it counts the others.
+_NAMED_ARGS = 5
+
+_Name = Annotated[str, StringConstraints(max_length=200)]
 
 
 class ToolSpec(BaseModel):
     """A tool that was available to the agent."""
 
-    name: str = Field(..., min_length=1)
+    name: str = Field(..., min_length=1, max_length=200)
     description: str = ""
-    required_args: list[str] = Field(default_factory=list)
+    required_args: list[_Name] = Field(default_factory=list, max_length=_MAX_REQUIRED_ARGS)
 
 
 class AgentStep(BaseModel):
@@ -63,8 +71,8 @@ class AgentTrace(BaseModel):
     task: str = Field(..., min_length=1)
     steps: list[AgentStep] = Field(default_factory=list, max_length=_MAX_STEPS)
     final_answer: str = ""
-    tools: list[ToolSpec] = Field(default_factory=list)
-    expected_tools: list[str] = Field(default_factory=list)
+    tools: list[ToolSpec] = Field(default_factory=list, max_length=_MAX_TOOLS)
+    expected_tools: list[_Name] = Field(default_factory=list, max_length=_MAX_TOOLS)
     reference_answer: str | None = None
     max_steps: int | None = Field(default=None, ge=1)
 
@@ -121,11 +129,15 @@ def _invalid_call(step: AgentStep, index: int, tools: dict[str, ToolSpec]) -> Tr
         )
     missing = [a for a in tools[step.tool].required_args if a not in step.arguments]
     if missing:
+        more = len(missing) - _NAMED_ARGS
+        others = f" and {more} more" if more > 0 else ""
         return TraceCheck(
             code="missing_arguments",
             severity="error",
             step=index,
-            message=f"'{step.tool}' is missing required argument(s) {missing}.",
+            message=(
+                f"'{step.tool}' is missing required argument(s) {missing[:_NAMED_ARGS]}{others}."
+            ),
         )
     return None
 

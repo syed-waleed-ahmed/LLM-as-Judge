@@ -160,7 +160,13 @@ def create_job(
     body: JobRequest, state: State, response: Response, idempotency_key: IdempotencyKey = None
 ) -> JobInfo:
     """Queue a dataset evaluation. Poll ``GET /jobs/{id}`` for progress and results."""
-    return submit_job(state, response, body.model_dump(mode="json"), idempotency_key)
+    try:
+        payload = body.model_dump(mode="json")
+    except ValueError:  # a cell nested deeper than a request can be written out again
+        raise ApiError(
+            422, "invalid_request", "A row of the request is nested too deeply."
+        ) from None
+    return submit_job(state, response, payload, idempotency_key)
 
 
 @router.get(

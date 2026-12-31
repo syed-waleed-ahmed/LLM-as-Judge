@@ -463,7 +463,8 @@ Protections, all configurable:
 
 Jobs live in memory. With `JUDGE_API_JOBS_DIR`, a restarted server still knows
 them and judges only the rows that are left. The folder holds a job's rows,
-texts included, until the job ends, and its results for up to 30 days.
+texts included, until the job ends, and its results for up to 30 days. The
+`experiment` and `run_name` of a job take up to 200 characters.
 
 Every error uses one JSON envelope with a request id. `serve` binds to localhost
 by default and warns when exposed without API keys.
@@ -737,8 +738,10 @@ self-reported confidence or a calibrated probability.
 ## Datasets, batches and benchmarks
 
 `llm-judge batch` evaluates whole datasets in CSV, JSON, JSONL or YAML
-(YAML needs the `yaml` extra, which `all` includes). The dataset kind is inferred
-from the columns:
+(YAML needs the `yaml` extra, which `all` includes). YAML is slow to read, so a
+YAML dataset holds at most 100,000 values, about 9,000 rows of five columns:
+save a larger one as CSV or JSON Lines. The dataset kind is inferred from the
+columns:
 
 | Kind | Required columns | Optional |
 |---|---|---|
@@ -881,7 +884,7 @@ All settings are read from the environment (or `.env`). See
 | `JUDGE_PROVIDER` | `groq` | `groq`, `ollama`, `openai_compatible`, `panel` (several of them together, see `JUDGE_PANEL`) or `mock`. |
 | `GROQ_API_KEY` | — | Required for the `groq` provider. |
 | `GROQ_MODEL` | `openai/gpt-oss-120b` | Groq-hosted model to use. |
-| `JUDGE_OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama server. |
+| `JUDGE_OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama server. A login in this address or in the two base URLs below, as in `https://user:password@host`, is sent as a header and shown nowhere. |
 | `JUDGE_OLLAMA_MODEL` | `llama3.2` | Local model to judge with. |
 | `JUDGE_OLLAMA_NUM_CTX` | `0` | Its context window in tokens. `0` leaves it to the server: 4,096 below 24 GiB of video memory. If the texts don't fit, the evaluation fails and says so. |
 | `JUDGE_OPENAI_BASE_URL` | — | Base URL of an OpenAI-compatible API (e.g. `.../v1`). |

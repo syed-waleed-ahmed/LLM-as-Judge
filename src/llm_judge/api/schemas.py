@@ -152,16 +152,22 @@ def _a_name_or_none(value: str | None) -> str | None:
     return value
 
 
+#: A name is kept for good and comes back in every list of runs, so it is short.
+_Name = Annotated[str, StringConstraints(max_length=200)]
+
 ExperimentField = Annotated[
-    str | None,
+    _Name | None,
     AfterValidator(_a_name_or_none),
     Field(default=None, description="Record the run in this experiment."),
+]
+RunNameField = Annotated[
+    _Name | None, Field(default=None, description="A name for the recorded run.")
 ]
 
 
 class JobRequest(BatchRequest):
     experiment: ExperimentField = None
-    run_name: str | None = None
+    run_name: RunNameField = None
 
 
 class BenchmarkJobRequest(_Strict):
@@ -169,7 +175,7 @@ class BenchmarkJobRequest(_Strict):
     mitigate_position_bias: bool | None = None
     instructions: InstructionsField = None
     experiment: ExperimentField = None
-    run_name: str | None = None
+    run_name: RunNameField = None
 
 
 class ValidateRequest(_Strict):

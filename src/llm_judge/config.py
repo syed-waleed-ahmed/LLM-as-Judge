@@ -64,20 +64,23 @@ class Settings(BaseSettings):
     # Which judge backend to use: groq | ollama | openai_compatible | mock | <plugin>.
     provider: str = Field(default="groq", alias="JUDGE_PROVIDER")
 
-    # Secrets use repr=False so they never appear in logs or tracebacks of Settings.
+    # Secrets use repr=False so they never appear in logs or tracebacks of Settings. A base
+    # URL has it too: it may carry the login of a server (https://user:password@host).
     groq_api_key: str | None = Field(default=None, alias="GROQ_API_KEY", repr=False)
     # Groq retires models over time; `llm-judge health` checks the configured one.
     groq_model: str = Field(default="openai/gpt-oss-120b", alias="GROQ_MODEL")
 
     # Local inference with Ollama (https://ollama.com).
-    ollama_base_url: str = Field(default="http://localhost:11434", alias="JUDGE_OLLAMA_BASE_URL")
+    ollama_base_url: str = Field(
+        default="http://localhost:11434", alias="JUDGE_OLLAMA_BASE_URL", repr=False
+    )
     ollama_model: str = Field(default="llama3.2", alias="JUDGE_OLLAMA_MODEL")
     # Context window in tokens; 0 leaves it to the server (4,096 below 24 GiB of VRAM).
     ollama_num_ctx: int = Field(default=0, ge=0, alias="JUDGE_OLLAMA_NUM_CTX")
 
     # Any OpenAI-compatible endpoint. Deliberately prefixed, so a paid
     # OPENAI_API_KEY in the environment is never picked up by accident.
-    openai_base_url: str | None = Field(default=None, alias="JUDGE_OPENAI_BASE_URL")
+    openai_base_url: str | None = Field(default=None, alias="JUDGE_OPENAI_BASE_URL", repr=False)
     openai_api_key: str | None = Field(default=None, alias="JUDGE_OPENAI_API_KEY", repr=False)
     openai_model: str | None = Field(default=None, alias="JUDGE_OPENAI_MODEL")
     openai_json_mode: bool = Field(default=True, alias="JUDGE_OPENAI_JSON_MODE")
@@ -87,7 +90,9 @@ class Settings(BaseSettings):
     # Optional embeddings for semantic similarity in reference grading.
     embeddings_provider: str = Field(default="", alias="JUDGE_EMBEDDINGS_PROVIDER")
     embeddings_model: str | None = Field(default=None, alias="JUDGE_EMBEDDINGS_MODEL")
-    embeddings_base_url: str | None = Field(default=None, alias="JUDGE_EMBEDDINGS_BASE_URL")
+    embeddings_base_url: str | None = Field(
+        default=None, alias="JUDGE_EMBEDDINGS_BASE_URL", repr=False
+    )
     embeddings_api_key: str | None = Field(
         default=None, alias="JUDGE_EMBEDDINGS_API_KEY", repr=False
     )

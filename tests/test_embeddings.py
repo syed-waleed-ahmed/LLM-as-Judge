@@ -262,3 +262,22 @@ def test_the_chat_servers_key_stays_on_the_chat_server():
     assert key_sent(embeddings_base_url="http://chat.example/v1") is None
     own = key_sent(embeddings_base_url="http://embeddings.example/v1", embeddings_api_key="own")
     assert own == "Bearer own"
+
+
+def test_a_login_in_the_embeddings_url_is_sent_but_never_shown():
+    sent = []
+
+    def refuse(request):
+        sent.append((request.headers.get("authorization"), str(request.url)))
+        return httpx.Response(500, text="down")
+
+    embedder = OllamaEmbeddings(
+        "nomic-embed-text",
+        base_url="https://judge:S3cretPass@embed.internal.example",
+        transport=httpx.MockTransport(refuse),
+    )
+    with pytest.raises(ProviderError) as error:
+        embedder.embed(["a text"])
+    assert [login for login, _ in sent] == ["Basic anVkZ2U6UzNjcmV0UGFzcw=="]
+    assert embedder.base_url == "https://embed.internal.example"
+    assert "S3cretPass" not in str(error.value) + sent[0][1]

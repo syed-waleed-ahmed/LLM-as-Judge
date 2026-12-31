@@ -37,7 +37,8 @@ def add_serve(commands: Commands) -> None:
     p = commands.add_parser("serve", help="Run the REST API server (needs the [api] extra).")
     p.add_argument("--host", default="127.0.0.1", help="Interface to bind (default: localhost).")
     p.add_argument("--port", type=int, default=8000)
-    p.set_defaults(handler=_serve)
+    # The web server colours its own lines on a terminal, with escape sequences.
+    p.set_defaults(handler=_serve, terminal_as_is=True)
 
 
 def _serve(args: argparse.Namespace) -> int:

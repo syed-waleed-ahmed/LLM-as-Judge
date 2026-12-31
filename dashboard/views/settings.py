@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import streamlit as st
 
 from dashboard.background import forget_runs
@@ -28,6 +30,18 @@ st.caption(
     "Server-wide settings come from environment variables or Streamlit secrets and are shown "
     "read-only. The options under This session apply to your session only."
 )
+
+
+_ADDRESS = re.compile(r"https?://[^\s,']+")
+
+
+def _for_visitors(detail: str) -> str:
+    """A provider's details as a visitor of a demo may read them: without the server's addresses.
+
+    The address of a judge can name a host inside a network or an account. The person who runs
+    the app reads it here; a visitor of a public demo has no use for it.
+    """
+    return _ADDRESS.sub("(address not shown in a demo)", detail) if settings.demo_mode else detail
 
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -82,7 +96,7 @@ st.dataframe(
             "description": provider_info(name).description,
             "cost": provider_info(name).cost,
             "settings present": "yes" if configuration_status(name, settings)[0] else "no",
-            "details": configuration_status(name, settings)[1],
+            "details": _for_visitors(configuration_status(name, settings)[1]),
         }
         for name in provider_names()
     ],
@@ -109,7 +123,7 @@ st.caption(
 )
 if st.button("Check provider health", key="set:health", icon=":material/monitor_heart:"):
     st.session_state["set:health_results"] = [
-        {"provider": name, "healthy": "yes" if ok else "no", "detail": detail}
+        {"provider": name, "healthy": "yes" if ok else "no", "detail": _for_visitors(detail)}
         for name in provider_names()
         if configuration_status(name, settings)[0]
         for ok, detail in [_health(name)]

@@ -6,6 +6,22 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.10.0] - 2026-12-31
+
+A release of security fixes, from a review of the server and of every path that takes content from
+outside. A login in the address of a judge is no longer shown anywhere, the text log and the
+terminal spell control characters out, the public demo keeps tracebacks and addresses to itself,
+and inputs that kept a server busy have limits.
+
+Before you upgrade:
+
+- A YAML dataset holds at most 100,000 values, about 9,000 rows of five columns. Save a larger
+  one as CSV or JSON Lines.
+- The `experiment` and `run_name` of a job take at most 200 characters, and an agent trace has
+  limits on its tools and names. The Changed entries below have the numbers.
+- If the base URL of your judge holds a login, the rows of a checkpoint are judged again when
+  it is resumed.
+
 ### Security
 
 - A login in the address of a judge was shown. `JUDGE_OLLAMA_BASE_URL`, `JUDGE_OPENAI_BASE_URL`
@@ -1537,7 +1553,8 @@ of scripts into an installable, tested, and documented framework.
 - Legacy flat modules (`config.py`, `judge.py`, `prompts.py`) superseded by the
   package.
 
-[Unreleased]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.9.1...HEAD
+[Unreleased]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.10.0...HEAD
+[2.10.0]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.9.1...v2.10.0
 [2.9.1]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.9.0...v2.9.1
 [2.9.0]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.8.0...v2.9.0
 [2.8.0]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.7.0...v2.8.0

@@ -34,19 +34,19 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   cell `m;"=1+1;z` is written with its quotes doubled, which a spreadsheet set to `;` as the
   separator reads as an empty quoted text and then the formula. It gets the single quote now.
 - Small inputs could keep a server busy for seconds or minutes:
-  - A dataset of 40,000 columns took 13 seconds to check and one of 40,000 rows with repeated
-    ids took 9. They take under a second now.
-  - A YAML dataset of 200 kB took 5 seconds and 69 MB to read, and nothing but the size of the
-    file limited it. A YAML dataset now holds at most 100,000 values, and validating one
-    through the REST API counts as a running evaluation.
-  - An agent trace of 12 kB made 1 MB of messages, each naming every missing argument. The
-    lists and names of a trace have limits now, and a message names five arguments at most.
-    The dashboard draws the first 50 checks of a trace, and in demo mode its trace box takes
-    ten times the demo's input limit.
-  - A judge's reply in a code fence that was filled with spaces took 19 seconds to read at
-    100 kB. It takes milliseconds now.
-  - A job could be given an experiment or run name of any length, which every list of runs
-    then returned. Both take 200 characters at most.
+    - A dataset of 40,000 columns took 13 seconds to check and one of 40,000 rows with repeated
+      ids took 9. They take under a second now.
+    - A YAML dataset of 200 kB took 5 seconds and 69 MB to read, and nothing but the size of the
+      file limited it. A YAML dataset now holds at most 100,000 values, and validating one
+      through the REST API counts as a running evaluation.
+    - An agent trace of 12 kB made 1 MB of messages, each naming every missing argument. The
+      lists and names of a trace have limits now, and a message names five arguments at most.
+      The dashboard draws the first 50 checks of a trace, and in demo mode its trace box takes
+      ten times the demo's input limit.
+    - A judge's reply in a code fence that was filled with spaces took 19 seconds to read at
+      100 kB. It takes milliseconds now.
+    - A job could be given an experiment or run name of any length, which every list of runs
+      then returned. Both take 200 characters at most.
 
 ### Changed
 

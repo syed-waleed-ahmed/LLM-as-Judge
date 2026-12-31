@@ -19,7 +19,7 @@ from ...datasets import (
     kind_of,
     load_sample,
 )
-from ...experiments import record_dataset_run
+from ...experiments import StoreUnavailableError, record_dataset_run
 from ...job_files import JobFolder
 from ...jobs import (
     IdempotencyConflictError,
@@ -29,7 +29,7 @@ from ...jobs import (
     QueueFullError,
     new_job_id,
 )
-from ..errors import ApiError
+from ..errors import ApiError, store_unavailable
 from ..schemas import BenchmarkJobRequest, CriterionInput, JobRequest, RowsPage
 from ..state import AppState, State, require_admin
 from .common import clamp_page, to_criteria, to_records, to_row_result
@@ -97,14 +97,17 @@ def _work(state: AppState, job_id: str, payload: dict[str, Any]) -> JobWork:
     def record(report: RunReport, job: Job) -> str | None:
         if not job.experiment:
             return None
-        recorded = record_dataset_run(
-            state.store(),
-            report,
-            judge,
-            experiment=job.experiment,
-            name=job.run_name,
-            dataset_source=source,
-        )
+        try:
+            recorded = record_dataset_run(
+                state.store(),
+                report,
+                judge,
+                experiment=job.experiment,
+                name=job.run_name,
+                dataset_source=source,
+            )
+        except StoreUnavailableError as exc:  # it becomes the error of the job
+            raise store_unavailable(exc) from None
         return recorded.id
 
     return JobWork(records, run, record)
@@ -183,7 +186,17 @@ def get_job(job_id: str, state: State) -> JobInfo:
 def get_job_rows(job_id: str, state: State, offset: int = 0, limit: int = 50) -> RowsPage:
     job = _require_job(state, job_id)
     offset, limit = clamp_page(offset, limit)
-    judged = job.rows()
+    try:
+        judged = job.rows()
+    except (DatasetError, OSError) as exc:
+        # The rows of a job from before a restart are read from the server's folder. The reason
+        # names a file there, and no request caused it.
+        logger.error("The rows of job %s can't be read: %s", job_id, exc)
+        raise ApiError(
+            500,
+            "job_rows_unreadable",
+            "The rows of this job can't be read. The server's log says why.",
+        ) from None
     rows = [to_row_result(row).model_dump(mode="json") for row in judged[offset : offset + limit]]
     return RowsPage(offset=offset, limit=limit, total=len(judged), rows=rows)
 

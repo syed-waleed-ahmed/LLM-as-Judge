@@ -9,7 +9,7 @@ import threading
 import pytest
 
 from llm_judge import jobs
-from llm_judge.datasets import PairwiseRecord, RunReport
+from llm_judge.datasets import DatasetError, PairwiseRecord, RunReport
 from llm_judge.jobs import Job, JobManager
 
 RECORD = PairwiseRecord(id="1", task_description="t", output_a="a", output_b="b")
@@ -111,7 +111,7 @@ def test_a_job_can_be_waited_for():
 
     def run(records, stop, progress):
         release.wait(10)
-        raise RuntimeError("broken")
+        raise DatasetError("broken")
 
     job, _ = manager.submit([], "pairwise", run, payload=1)
     waiting, _ = manager.submit([], "pairwise", run, payload=2)
@@ -121,4 +121,24 @@ def test_a_job_can_be_waited_for():
     release.set()
     assert job.wait(10)
     assert (job.status, job.error, job.active) == ("failed", "broken", False)
+    manager.shutdown(wait=False)
+
+
+def test_only_a_library_error_is_worded_for_the_reader_of_a_job(caplog):
+    """Another error's text may name a file of the machine it happened on, so the log gets it."""
+    manager = JobManager()
+
+    def unexpected(records, stop, progress):
+        raise PermissionError(13, "Permission denied", "/srv/private-folder/rows.jsonl")
+
+    def worded(records, stop, progress):
+        raise DatasetError("Record ids must be unique to run (and resume) a dataset.")
+
+    with caplog.at_level("ERROR"):
+        first, _ = manager.submit([], "pairwise", unexpected, payload=1)
+        second, _ = manager.submit([], "pairwise", worded, payload=2)
+        assert first.wait(10) and second.wait(10)
+    assert first.status == "failed" and "private-folder" not in first.error
+    assert "private-folder" in caplog.text  # the person who runs the program reads it there
+    assert second.error == "Record ids must be unique to run (and resume) a dataset."
     manager.shutdown(wait=False)

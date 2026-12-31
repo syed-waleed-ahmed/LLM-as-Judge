@@ -650,7 +650,9 @@ def test_a_login_in_the_base_url_is_sent_but_never_shown(kind):
     with pytest.raises(ProviderError) as error:
         provider.complete_json(MESSAGES)
     assert len(sent) == 2 and all(login == BASIC for login, _ in sent)
-    assert provider.base_url.startswith("https://llm.internal.example:8443")
+    assert provider.base_url == "https://llm.internal.example:8443" + (
+        "" if kind == "ollama" else "/v1"
+    )
     assert not health.ok
     assert _no_login_in(
         provider.base_url, health.detail, str(error.value), *(url for _, url in sent)

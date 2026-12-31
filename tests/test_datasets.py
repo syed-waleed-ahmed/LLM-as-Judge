@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 import threading
 import time
 
@@ -923,8 +924,10 @@ def test_a_yaml_number_too_long_to_print_is_a_dataset_error(tmp_path, number, pl
     pytest.importorskip("yaml")
     text = "- task_description: t\n  output: o\n"
     text += f"  ? {number}\n  : extra\n" if place == "? key" else f"  {place}: {number}\n"
-    with pytest.raises(DatasetError, match="invalid YAML .a number has too many digits"):
+    with pytest.raises(DatasetError, match="invalid YAML") as error:
         load_dataset(_write(tmp_path / "d.yaml", text), settings=_settings())
+    # A newer PyYAML refuses a long base-60 number itself, in its own words.
+    assert re.search("a number has too many digits|exceeded maximum", str(error.value))
 
 
 def test_a_yaml_dataset_has_a_limit_on_its_values(tmp_path, monkeypatch):

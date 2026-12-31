@@ -933,7 +933,7 @@ All settings are read from the environment (or `.env`). See
 | `JUDGE_MAX_DATASET_ROWS` | `100000` | Maximum rows per dataset. |
 | `JUDGE_BATCH_MAX_WORKERS` | `4` | Concurrency for batch mode (doubled when parallel bias runs are on). |
 | `LOG_LEVEL` | `INFO` | Logging verbosity. |
-| `LOG_FORMAT` | `text` | `json` logs one object per line, and one line per evaluation (never the texts). |
+| `LOG_FORMAT` | `text` | `json` logs one object per line, and one line per evaluation (never the texts). Any other value is the text format. |
 
 <!-- --8<-- [end:configuration] -->
 ---

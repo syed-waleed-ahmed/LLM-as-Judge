@@ -53,6 +53,10 @@ class CallBudget:
         self._lock = threading.Lock()
         self._used = 0
         self._window_start = clock()
+        #: The window of each thread's last call. A call that is given back when its window
+        #: is over (the provider took that long to say "try again later") must not be taken
+        #: off the next window, which never counted it.
+        self._last_call = threading.local()
 
     def _roll(self) -> None:
         if self.window_seconds and self._clock() - self._window_start >= self.window_seconds:
@@ -77,11 +81,14 @@ class CallBudget:
             if self._used + n > self.limit:
                 return False
             self._used += n
+            self._last_call.window = self._window_start
             return True
 
     def refund(self, n: int = 1) -> None:
+        """Give ``n`` calls back, unless this thread made them in a window that is over."""
         with self._lock:
-            self._used = max(0, self._used - n)
+            if getattr(self._last_call, "window", self._window_start) == self._window_start:
+                self._used = max(0, self._used - n)
 
 
 class QuotaProvider(RequestProvider):

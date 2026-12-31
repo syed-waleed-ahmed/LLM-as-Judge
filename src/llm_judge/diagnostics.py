@@ -204,28 +204,36 @@ def related_models(models: Sequence[str]) -> list[str]:
 
 
 def self_preference_warnings(
-    judge_models: str | Iterable[str], candidate_models: dict[str, str | None]
+    judge_models: str | Iterable[str] | None = None,
+    candidate_models: dict[str, str | None] | None = None,
+    *,
+    judge_model: str | None = None,
 ) -> list[EvaluationWarning]:
     """Warn when a candidate is related to a model that judged it.
 
     ``judge_models`` is every model that answered: more than one when a fallback provider
     took over for part of an evaluation. A candidate gets at most one warning.
+    ``judge_model`` is the name that ``judge_models`` had before 2.7.0.
     """
+    if judge_models is None:
+        judge_models = judge_model
+    if judge_models is None or candidate_models is None:
+        raise TypeError("self_preference_warnings() needs judge_models and candidate_models")
     judges = [judge_models] if isinstance(judge_models, str) else list(judge_models)
     warnings: list[EvaluationWarning] = []
     for label, candidate in candidate_models.items():
         if not candidate:
             continue
         family = _relatives(candidate)
-        judge_model = next((judge for judge in judges if _relatives(judge) & family), None)
-        if judge_model:
+        relative = next((judge for judge in judges if _relatives(judge) & family), None)
+        if relative:
             warnings.append(
                 EvaluationWarning(
                     code="self_preference_risk",
                     candidate=label,
                     message=(
                         f"{describe_candidate(label)} ({candidate}) comes from the same "
-                        f"model family as the judge ({judge_model}). LLM judges tend to "
+                        f"model family as the judge ({relative}). LLM judges tend to "
                         "favour outputs from their own family; consider an independent "
                         "judge model."
                     ),

@@ -87,13 +87,17 @@ def _t_975(freedom: int) -> float:
 
 
 def confidence_interval(
-    values: list[float], *, seed: int = 0
+    values: list[float] | None = None, *, seed: int = 0, deltas: list[float] | None = None
 ) -> tuple[float, float, Literal["t", "bootstrap", "normal"]]:
     """95% interval for the mean of at least two independent values, and its method.
 
     Student's t for fewer than 30 values, a seeded percentile bootstrap for up to 5,000, and
-    a normal approximation for more.
+    a normal approximation for more. ``deltas`` is the name that ``values`` had before 2.7.0.
     """
+    if values is None:
+        values = deltas
+    if values is None:
+        raise TypeError("confidence_interval() needs the values")
     n = len(values)
     if n <= _T_MAX_VALUES:
         mean = fmean(values)

@@ -6,6 +6,38 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- A dataset run that was cut off exactly between a row and its line break lost that row at the
+  next start. The resume counted the row as judged and removed its line from the checkpoint. A
+  job of the REST API then showed one row fewer than it counted after a second restart, and the
+  CLI judged the row again. The line now stays.
+- A `DatasetRunner` that had stopped itself, on a spent call budget, the provider's daily quota
+  or Ctrl+C, judged nothing when `run()` was called again. It starts afresh now. A stop that
+  the caller asked for through `stop_event` still holds.
+- On Linux and macOS, "Record this run" in the dashboard removed the checkpoint also while
+  another session was judging the same rows again, and that run went on without one. The file
+  now stays while a run writes to it.
+- A job of the REST API that was being cancelled when the server was killed came back with a
+  count of judged rows below the rows it showed. It counts the rows it has.
+- A call that a provider refused with "try again later" only after the window of a call budget
+  had ended was given back to the next window, which then allowed one call too many.
+- `LOG_FORMAT` with any value but `text` or `json` stopped every command with "invalid
+  settings", also `JSON` in capitals and an empty value. The name has no prefix, so it can be
+  in the environment for another program, and before 2.7.0 it was not read at all. Now `json`
+  in any case is the JSON format, and every other value is the text format.
+- The OpenAPI document and `Criterion.model_json_schema(mode="serialization")` have described
+  a criterion as an object without fields since 2.7.0. They name its fields again.
+- `confidence_interval(deltas=...)` and `self_preference_warnings(judge_model=...)` have raised
+  a `TypeError` since 2.7.0, which renamed the two parameters to `values` and `judge_models`.
+  The old names work again.
+- `llm_judge.api.jobs` was missing after `import llm_judge.api` alone, although the notes of
+  2.7.0 say that the old import path still works. It is there again.
+- The notes of 2.7.0 did not say that `schema_version` in results went from "1.3" to "1.4".
+  They say so now.
+- SECURITY.md said that the cap on concurrent evaluations answers 503 for jobs too. It limits
+  the workers of a job, and a full job queue answers 429.
+
 ## [2.10.0] - 2026-12-31
 
 A release of security fixes, from a review of the server and of every path that takes content from
@@ -550,6 +582,8 @@ Before you upgrade:
 - `llm-judge batch` and `benchmark` refuse `--weights` without criteria. They used to ignore it.
 - The background job queue moved from `llm_judge.api.jobs` to `llm_judge.jobs`, so it works
   without the API's dependencies. The old import path still works.
+- Results gained fields, `metadata.usage` among them, so `schema_version` is now "1.4". Results
+  written with "1.3" still load.
 
 ### Fixed
 

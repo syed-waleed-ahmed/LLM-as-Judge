@@ -334,6 +334,10 @@ class JobManager:
             job.started_at, job.finished_at = info.started_at, info.finished_at
             job.run_id, job.summary = info.run_id, info.summary
             job.stored_rows = partial(self.folder.results, stored)
+            if not stored.row_ids:
+                # A server that died while it cancelled the job noted the count before the
+                # rows in flight were judged. The checkpoint has them all.
+                self._show_judged(job)
             job.mark_ended()
         return job
 

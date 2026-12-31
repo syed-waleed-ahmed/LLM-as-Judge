@@ -17,18 +17,21 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping
 from enum import Enum
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 
 from pydantic import (
     BaseModel,
     BeforeValidator,
     ConfigDict,
     Field,
+    GetJsonSchemaHandler,
     SerializerFunctionWrapHandler,
     field_validator,
     model_serializer,
     model_validator,
 )
+from pydantic.json_schema import JsonSchemaValue
+from pydantic_core import CoreSchema
 
 #: Version of the JSON result schema produced by this library.
 RESULT_SCHEMA_VERSION = "1.4"
@@ -259,6 +262,16 @@ class ScoreLevel(BaseModel):
     )
 
 
+def _without_model_serializer(schema: Mapping[str, Any]) -> dict[str, Any]:
+    """The core schema of a model without the model's own serializer, for its JSON schema."""
+    copy = dict(schema)
+    if copy.get("type") == "model":
+        copy.pop("serialization", None)
+    elif isinstance(copy.get("schema"), dict):  # a validator of the model, wrapped around it
+        copy["schema"] = _without_model_serializer(copy["schema"])
+    return copy
+
+
 class Criterion(BaseModel):
     """A single dimension to evaluate outputs against.
 
@@ -293,6 +306,17 @@ class Criterion(BaseModel):
         if not data.get("levels"):
             data.pop("levels", None)
         return data
+
+    @classmethod
+    def __get_pydantic_json_schema__(
+        cls, core_schema: CoreSchema, handler: GetJsonSchemaHandler
+    ) -> JsonSchemaValue:
+        # A serializer of its own makes the schema of what is written "any object", in the
+        # OpenAPI document too. This one only leaves an empty ``levels`` out, so the schema
+        # of the fields is the true one.
+        if handler.mode == "serialization":
+            core_schema = cast(CoreSchema, _without_model_serializer(core_schema))
+        return handler(core_schema)
 
     @model_validator(mode="after")
     def _check_scale(self) -> Criterion:

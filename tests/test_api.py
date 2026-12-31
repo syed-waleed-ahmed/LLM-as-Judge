@@ -86,8 +86,14 @@ def _wait_for_job(client: TestClient, job_id: str, timeout: float = 10.0) -> dic
 
 def test_health_and_openapi(client):
     assert client.get("/health").json()["status"] == "ok"
-    paths = client.get("/openapi.json").json()["paths"]
+    document = client.get("/openapi.json").json()
+    paths = document["paths"]
     assert "/api/v1/evaluate/pairwise" in paths and "/api/v1/jobs" in paths
+    # A generated client reads the fields of a criterion from here.
+    criterion = document["components"]["schemas"]["Criterion"]
+    assert {"name", "description", "scale_min", "scale_max", "weight"} <= set(
+        criterion["properties"]
+    )
 
 
 def test_status_providers_criteria_and_benchmarks(client):

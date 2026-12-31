@@ -36,7 +36,7 @@ from llm_judge.datasets import (
 )
 from llm_judge.datasets import io as dataset_io
 from llm_judge.datasets.records import canonical_columns
-from llm_judge.datasets.runner import clear_checkpoint
+from llm_judge.datasets.runner import clear_checkpoint, delete_checkpoint
 from llm_judge.datasets.samples import get_sample
 from llm_judge.datasets.validation import ensure_single_kind
 from llm_judge.exceptions import ProviderError
@@ -563,6 +563,23 @@ def test_resume_after_a_write_cut_inside_a_character(
     assert set(read_checkpoint(checkpoint, "pairwise")) == {"r0", "r1", "r2"}
 
 
+@pytest.mark.parametrize("left", [b"", b"\r"], ids=["after the row", "between CR and LF"])
+def test_a_row_that_lost_only_its_line_break_stays_in_the_checkpoint(
+    tmp_path, hermetic_settings, single_criterion_payload, left
+):
+    checkpoint = tmp_path / "run.ckpt.jsonl"
+    provider = FakeProvider(single_criterion_payload)
+    judge = Judge(provider=provider, settings=hermetic_settings)
+    DatasetRunner(judge, checkpoint=checkpoint).run(pairwise_records(2))
+    checkpoint.write_bytes(checkpoint.read_bytes().rstrip(b"\r\n") + left)  # a crash there
+    report = DatasetRunner(judge, checkpoint=checkpoint, resume=True).run(pairwise_records(3))
+    assert report.complete and report.resumed == 2 and provider.calls == 3
+    # The resume reported r1 as judged, so the file must still hold it for the next start.
+    assert set(read_checkpoint(checkpoint, "pairwise")) == {"r0", "r1", "r2"}
+    again = DatasetRunner(judge, checkpoint=checkpoint, resume=True).run(pairwise_records(3))
+    assert again.resumed == 3 and provider.calls == 3
+
+
 def test_resume_refuses_changed_records(tmp_path, hermetic_settings, single_criterion_payload):
     checkpoint = tmp_path / "c.jsonl"
     judge = Judge(provider=FakeProvider(single_criterion_payload), settings=hermetic_settings)
@@ -679,6 +696,29 @@ def test_an_exhausted_budget_stops_the_run_with_a_reason():
     # The refused rows were never judged, so they are left to resume, not reported as failed.
     assert (report.succeeded, report.failed) == (2, 0)
     assert report.succeeded == 2 and len(report.outcomes) < 6
+
+
+def test_a_runner_that_stopped_itself_judges_again_at_the_next_run(tmp_path):
+    budget = CallBudget(2, name="session budget")
+    judge = Judge(provider=QuotaProvider(MockProvider(), [budget]), settings=_settings())
+    runner = DatasetRunner(judge, max_workers=1, checkpoint=tmp_path / "rows.jsonl")
+    first = runner.run(pairwise_records(4))
+    assert first.interrupted and first.stop_reason and first.succeeded == 2
+    budget.refund(2)  # the budget is back, as on the next day
+    runner.resume = True
+    second = runner.run(pairwise_records(4))
+    assert second.complete and second.stop_reason is None
+    assert (second.resumed, second.succeeded) == (2, 4)
+
+
+def test_a_stop_that_the_caller_asked_for_holds_for_the_next_run_too():
+    stop = threading.Event()
+    stop.set()
+    judge = Judge(provider=MockProvider(), settings=_settings())
+    runner = DatasetRunner(judge, stop_event=stop)
+    for _ in range(2):
+        report = runner.run(pairwise_records(2))
+        assert report.interrupted and not report.outcomes and stop.is_set()
 
 
 def test_a_checkpoint_survives_unusual_line_separators(tmp_path):
@@ -866,6 +906,8 @@ def test_two_runs_never_share_a_checkpoint(tmp_path):
             refused.append(error)
             with pytest.raises(DatasetError, match="Another run"):
                 clear_checkpoint(checkpoint)
+            with pytest.raises(DatasetError, match="Another run"):
+                delete_checkpoint(checkpoint)
         return make_payload(make_entry("Helpfulness", 8, 3))
 
     judge = Judge(provider=FnProvider(fn), settings=_settings())
@@ -875,6 +917,9 @@ def test_two_runs_never_share_a_checkpoint(tmp_path):
     assert again.resumed == 2
     clear_checkpoint(checkpoint)
     assert read_checkpoint(checkpoint, "pairwise") == {}
+    delete_checkpoint(checkpoint)
+    assert not checkpoint.exists()
+    delete_checkpoint(checkpoint)  # nothing to remove is no error
 
 
 def test_a_fingerprint_names_the_rows_and_how_they_are_judged():

@@ -227,6 +227,16 @@ class Settings(BaseSettings):
     def _normalise_log_level(cls, value: str) -> str:
         return value.upper()
 
+    @field_validator("log_format", mode="before")
+    @classmethod
+    def _lenient_log_format(cls, value: object) -> object:
+        # The name has no prefix, so the environment may hold it for another program, with a
+        # value of that program's own. Whatever isn't "json" is the text format, as before
+        # this setting existed.
+        if isinstance(value, str):
+            return "json" if value.strip().lower() == "json" else "text"
+        return value
+
     @field_validator("provider")
     @classmethod
     def _normalise_provider(cls, value: str) -> str:

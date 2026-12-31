@@ -12,4 +12,8 @@ except ImportError as exc:  # pragma: no cover - depends on the installed extras
         "The REST API needs FastAPI and Uvicorn: pip install 'llm-as-judge-platform[api]'"
     ) from exc
 
+# ``llm_judge.api.jobs`` is where the queue lived before 2.7.0. Loaded here, it is still there
+# for code that imports only this package and then reads ``llm_judge.api.jobs``.
+from . import jobs as jobs  # noqa: E402
+
 __all__ = ["create_app"]

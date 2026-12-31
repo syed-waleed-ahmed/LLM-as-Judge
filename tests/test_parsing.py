@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -193,3 +194,26 @@ def test_whole_text_copies_only_what_it_changes_and_goes_to_any_depth():
     for _ in range(50_000):
         cleaned = cleaned[0]
     assert cleaned == ["\ufffd"]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "```json\n{body}\n```",
+        "```JSON {body} ```",
+        "```\n{body}```",
+        "```json\n{body}",  # the end of the fence was cut off
+        "  ```json\n\n{body}\n\n```  \n",
+    ],
+)
+def test_a_code_fence_of_any_shape_is_removed(reply):
+    result = parse_judge_result(reply.replace("{body}", json.dumps(VALID)))
+    assert result.overall_winner.value == "A" and result.criteria[0].output_a_score == 7
+
+
+def test_a_fenced_reply_full_of_spaces_is_read_quickly():
+    """A pattern for "spaces, then the closing fence" was tried again from every space."""
+    reply = "```json\n" + json.dumps(VALID)[:-1] + " " * 100_000 + "}"
+    started = time.perf_counter()
+    assert parse_judge_result(reply).overall_winner.value == "A"
+    assert time.perf_counter() - started < 2.5  # it took 19 seconds

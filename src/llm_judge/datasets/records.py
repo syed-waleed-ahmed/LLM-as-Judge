@@ -201,6 +201,7 @@ def canonical_columns(columns: Iterable[object]) -> dict[str, str]:
     never silently overwrite each other.
     """
     original = [str(c) for c in columns]
+    names = set(original)  # a set: a file may have tens of thousands of columns
     present = {c.strip() for c in original}
     claimed: set[str] = set()
     mapping: dict[str, str] = {}
@@ -212,7 +213,7 @@ def canonical_columns(columns: Iterable[object]) -> dict[str, str]:
             alias = lowered if lowered in CANONICAL_FIELDS else FIELD_ALIASES.get(lowered)
             if alias and alias not in present:
                 target = alias
-        taken = target in claimed or (target in original and target != col)
+        taken = target in claimed or (target in names and target != col)
         if target in CANONICAL_FIELDS and taken:
             target = col  # a second source for the same field: keep it separate
         claimed.add(target)

@@ -417,3 +417,55 @@ def test_a_run_that_cannot_be_recorded_keeps_the_stores_address_to_the_log(
     assert "db.internal" not in job["error"]
     assert rows["total"] == 4  # the verdicts are not lost with the run
     assert "db.internal" in caplog.text
+
+
+@pytest.mark.parametrize("date", ["yesterday", "2026-12-30T10:00:00"])
+def test_a_job_whose_date_cannot_be_read_is_left_alone(folder, store, date, caplog):
+    """The server did not start: the date was compared with now without a check."""
+    with Server(folder, store) as first:
+        odd, kept = first.submit(), first.submit("second")
+        first.ended(odd), first.ended(kept)
+    path = folder / f"{odd}.json"
+    data = json.loads(path.read_text("utf-8"))
+    data["info"]["created_at"] = date
+    path.write_text(json.dumps(data), "utf-8")
+    with caplog.at_level("WARNING"), Server(folder, store) as second:
+        assert second.client.get(f"/api/v1/jobs/{odd}").status_code == 404
+        assert second.get(kept)["status"] == "completed"
+    assert path.exists()
+    assert f"{odd}.json (its date)" in caplog.text
+
+
+def test_other_files_in_the_folder_are_left_alone(folder, store):
+    """A start deleted every .jsonl file without a job, so also a dataset that was kept there."""
+    folder.mkdir()
+    others = ["draft.tmp", "my_dataset.jsonl", "notes.json", "results.checkpoint.jsonl"]
+    for name in others:
+        (folder / name).write_text('{"task_description": "t"}\n', "utf-8")
+    left_behind = folder / f"{'0' * 32}.jsonl"  # the checkpoint of a job whose file is gone
+    left_behind.write_text("{}\n", "utf-8")
+    with Server(folder, store) as server:
+        server.ended(server.submit())
+    assert not left_behind.exists()
+    assert (
+        sorted(
+            path.name
+            for path in folder.iterdir()
+            if path.stem in {"draft", "my_dataset", "notes", "results.checkpoint"}
+        )
+        == others
+    )
+
+
+def test_the_copy_that_a_dying_server_was_writing_goes_at_the_next_start(folder, store):
+    """A server that died while it wrote a new job left its texts in a file for good."""
+    with Server(folder, store, hold_after=1) as first:
+        job_id = first.submit()
+        assert first.holding.wait(20)
+        first.stop_now()
+    never_added = folder / f"{'1' * 32}.tmp"
+    shutil.copy(folder / f"{job_id}.json", never_added)
+    assert TEXT in never_added.read_text("utf-8")
+    with Server(folder, store) as second:
+        assert second.ended(job_id)["status"] == "completed"
+    assert not never_added.exists()

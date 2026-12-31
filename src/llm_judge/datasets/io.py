@@ -2,8 +2,10 @@
 
 Rows are parsed one at a time where the format allows it (CSV, JSONL). Every
 read is bounded by a byte limit and a row limit, so a huge or hostile file
-fails fast with a clear error instead of exhausting memory. Nothing in a
-dataset is ever executed: YAML is read with ``safe_load``.
+fails fast with a clear error instead of exhausting memory. A JSON or YAML
+document is parsed whole before its rows are counted, and YAML has a limit of
+its own on the values in it (:data:`MAX_YAML_VALUES`), because its parser is
+slow. Nothing in a dataset is ever executed: YAML is read with ``safe_load``.
 
 The parsers raise a plain ``ValueError`` for well-formed values that Python can't
 hold, such as an integer with 5,000 digits or the date 2024-13-45.
@@ -20,6 +22,12 @@ from typing import Any
 from ..exceptions import ValidationError
 
 SUPPORTED_FORMATS = (".csv", ".jsonl", ".ndjson", ".json", ".yaml", ".yml")
+
+#: The most values a YAML dataset may hold: its keys, cells and list items, and the rows and
+#: lists that hold them. PyYAML reads YAML in Python, and a value costs it about 50
+#: microseconds and 700 bytes however short it is: one megabyte of short values took 20
+#: seconds and 350 MB. The limit is about 9,000 rows of five columns.
+MAX_YAML_VALUES = 100_000
 
 # The csv module refuses fields over 131,072 characters by default. Long outputs
 # are legitimate (they are truncated later, with a warning), and the per-file byte
@@ -102,17 +110,42 @@ def _rows(path: Path, suffix: str) -> Iterator[dict[str, Any]]:
         yield from _document_rows(path, suffix)
 
 
-def _no_alias_loader(yaml: Any) -> Any:
-    class _NoAliasSafeLoader(yaml.SafeLoader):
+class _TooManyValues(Exception):
+    """A YAML document holds more values than :data:`MAX_YAML_VALUES`."""
+
+
+def _dataset_loader(yaml: Any) -> Any:
+    """A SafeLoader for datasets: no aliases, a limit on the values, no number too long to print."""
+
+    class _DatasetLoader(yaml.SafeLoader):
+        values = 0
+
         def compose_node(self, parent: Any, index: Any) -> Any:
+            # Anchors and aliases let a tiny file expand into gigabytes ("billion laughs").
             if self.check_event(yaml.events.AliasEvent):
                 event = self.peek_event()
                 raise yaml.composer.ComposerError(
                     None, None, "YAML aliases are not allowed in datasets", event.start_mark
                 )
+            self.values += 1
+            if self.values > MAX_YAML_VALUES:
+                raise _TooManyValues
             return super().compose_node(parent, index)
 
-    return _NoAliasSafeLoader
+    def whole_number(loader: Any, node: Any) -> int:
+        # 0x..., 0b... and 1:2:3 are read without a limit on their digits, but Python refuses
+        # to write a number of several thousand digits as text, which every cell becomes.
+        number: int = yaml.SafeLoader.construct_yaml_int(loader, node)
+        try:
+            str(number)
+        except ValueError:
+            raise yaml.constructor.ConstructorError(
+                None, None, "a number has too many digits", node.start_mark
+            ) from None
+        return number
+
+    _DatasetLoader.add_constructor("tag:yaml.org,2002:int", whole_number)
+    return _DatasetLoader
 
 
 def _document_rows(path: Path, suffix: str) -> Iterator[dict[str, Any]]:
@@ -131,9 +164,12 @@ def _document_rows(path: Path, suffix: str) -> Iterator[dict[str, Any]]:
                 "Reading YAML datasets needs PyYAML: pip install 'llm-as-judge-platform[yaml]'."
             ) from None
         try:
-            # A SafeLoader that also forbids aliases: anchors and aliases let a tiny
-            # file expand into gigabytes ("billion laughs").
-            data = yaml.load(text, Loader=_no_alias_loader(yaml))  # nosec B506 - SafeLoader subclass
+            data = yaml.load(text, Loader=_dataset_loader(yaml))  # nosec B506 - SafeLoader subclass
+        except _TooManyValues:
+            raise DatasetError(
+                f"{path.name} holds more than {MAX_YAML_VALUES:,} values (keys, cells and list "
+                "items). YAML is slow to read: save a dataset of this size as CSV or JSON Lines."
+            ) from None
         except (yaml.YAMLError, ValueError, RecursionError) as exc:
             raise DatasetError(f"{path.name}: invalid YAML ({exc}).") from None
 

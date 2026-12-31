@@ -25,7 +25,7 @@ import httpx
 
 from ..config import Settings
 from ..exceptions import ConfigurationError, ProviderError
-from .base import RETRYABLE_STATUS, retry_after_seconds, shorten
+from .base import RETRYABLE_STATUS, retry_after_seconds, shorten, split_login
 
 logger = logging.getLogger(__name__)
 
@@ -71,9 +71,12 @@ class _HttpEmbeddings:
     ) -> None:
         if not base_url or not model:
             raise ConfigurationError("An embedding provider needs a base URL and a model.")
-        self.base_url = base_url.rstrip("/")
+        url, login = split_login(base_url)
+        self.base_url = url.rstrip("/")
         self.model = model
-        self._client = httpx.Client(timeout=timeout, headers=headers or {}, transport=transport)
+        self._client = httpx.Client(
+            auth=login, timeout=timeout, headers=headers or {}, transport=transport
+        )
 
     def _post(self, path: str, payload: dict[str, Any]) -> Any:
         try:

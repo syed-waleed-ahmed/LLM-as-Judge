@@ -15,7 +15,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
-from typing import TextIO
+from typing import Any, TextIO
 
 #: What the running work is, such as the id of a request, for every line that it logs.
 _CONTEXT: ContextVar[dict[str, str]] = ContextVar("llm_judge_log_context")
@@ -55,7 +55,42 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(line, ensure_ascii=False, default=str)
 
 
-_TEXT = logging.Formatter("%(asctime)s %(levelname)-8s %(name)s: %(message)s")
+#: Characters that start a new line or steer a terminal, and how a line of text shows them:
+#: the control characters but the tab, and the two line separators of Unicode.
+CONTROL_ESCAPES = {code: f"\\x{code:02x}" for code in (*range(32), *range(0x7F, 0xA0))} | {
+    ord("\t"): "\t",
+    ord("\n"): "\\n",
+    ord("\r"): "\\r",
+    0x2028: "\\u2028",
+    0x2029: "\\u2029",
+}
+
+
+class TextFormatter(logging.Formatter):
+    """One entry per record: only its first line starts at the left edge.
+
+    Texts from outside reach the log, such as the id of a row or the error of a judge's
+    server. A line break in one would start what looks like another entry, so a message is
+    written on one line with its control characters spelled out, and the lines of a
+    traceback are indented.
+    """
+
+    def formatMessage(self, record: logging.LogRecord) -> str:
+        return super().formatMessage(record).translate(CONTROL_ESCAPES)
+
+    def formatException(self, ei: Any) -> str:
+        return _indented(super().formatException(ei))
+
+    def formatStack(self, stack_info: str) -> str:
+        return _indented(super().formatStack(stack_info))
+
+
+def _indented(text: str) -> str:
+    lines = (line.translate(CONTROL_ESCAPES) for line in text.split("\n"))
+    return "\n".join("    " + line if line else line for line in lines)
+
+
+_TEXT = TextFormatter("%(asctime)s %(levelname)-8s %(name)s: %(message)s")
 _HANDLER = _StderrHandler()
 
 

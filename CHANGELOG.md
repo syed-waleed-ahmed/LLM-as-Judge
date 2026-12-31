@@ -6,6 +6,73 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- A login in the address of a judge was shown. `JUDGE_OLLAMA_BASE_URL`, `JUDGE_OPENAI_BASE_URL`
+  and `JUDGE_EMBEDDINGS_BASE_URL` can be written as `https://user:password@host/v1`, for a
+  server behind HTTP basic authentication. The whole address, password included, was part of
+  `GET /api/v1/providers` and `GET /api/v1/system/status`, of 502 and 503 replies, of the error
+  of a row, which a recorded run keeps, of the dashboard's Settings page and of the `Settings`
+  repr. The login is now taken out of the address when the provider is built and sent as a
+  header, so no reply, log line or stored run has it.
+- A text of a request could write lines into the text log. A row id with a line break started
+  a new line there, which could be made to look like an entry of its own. A line of the text
+  log now shows control characters spelled out, as `\n` or `\x1b`, and the lines of a
+  traceback are indented under their entry. JSON logs were not affected.
+- The public demo showed a traceback and the addresses of its judges. In demo mode an
+  unexpected error on a page came with its traceback, which names folders of the server. The
+  page now says that it failed, and the traceback goes to the log. The Settings page showed
+  the base URLs of the judges, also inside the answer of a health check, where the address of
+  a hosted model can hold an account id. In demo mode it leaves the addresses out. Outside
+  demo mode both are as before.
+- Control characters of a dataset reached the terminal. `llm-judge datasets validate` and the
+  other commands print ids, column names and messages as they are, so an escape sequence in a
+  file from somebody else could clear the screen or set the title of the window. On a terminal
+  these characters are now spelled out, as `\x1b`. Output that goes to a file or to another
+  program is unchanged, and so is `llm-judge serve`, whose web server colours its own lines.
+- A formula behind `;` or a tab could hide behind double quotes in an exported CSV file. The
+  cell `m;"=1+1;z` is written with its quotes doubled, which a spreadsheet set to `;` as the
+  separator reads as an empty quoted text and then the formula. It gets the single quote now.
+- Small inputs could keep a server busy for seconds or minutes:
+    - A dataset of 40,000 columns took 13 seconds to check and one of 40,000 rows with repeated
+      ids took 9. They take under a second now.
+    - A YAML dataset of 200 kB took 5 seconds and 69 MB to read, and nothing but the size of the
+      file limited it. A YAML dataset now holds at most 100,000 values, and validating one
+      through the REST API counts as a running evaluation.
+    - An agent trace of 12 kB made 1 MB of messages, each naming every missing argument. The
+      lists and names of a trace have limits now, and a message names five arguments at most.
+      The dashboard draws the first 50 checks of a trace, and in demo mode its trace box takes
+      ten times the demo's input limit.
+    - A judge's reply in a code fence that was filled with spaces took 19 seconds to read at
+      100 kB. It takes milliseconds now.
+    - A job could be given an experiment or run name of any length, which every list of runs
+      then returned. Both take 200 characters at most.
+
+### Changed
+
+- A YAML dataset holds at most 100,000 values (keys, cells and list items), which is about
+  9,000 rows of five columns. A larger one is refused with a message that says to save it as
+  CSV or JSON Lines.
+- `experiment` and `run_name` of `POST /api/v1/jobs` and of a benchmark job take at most 200
+  characters. A longer one is a 422.
+- An agent trace takes at most 1,000 tools and 1,000 expected tools, 100 required arguments
+  for a tool, and names of 200 characters.
+- Rows that were judged through an address with a login are judged again when their
+  checkpoint is resumed, because the address is part of what a checkpoint is checked against.
+
+### Fixed
+
+- A server with `JUDGE_API_JOBS_DIR` did not start when a job file held a date it could not
+  read. Such a job is now left out and named in the log. At its start the server also deleted
+  every `.jsonl` file of that folder that belonged to no job, also one that was never its own.
+  It now deletes only files that are named like a job's. Among them is the unfinished copy of
+  a job that a killed server left behind, which held the texts to judge and used to stay.
+- `Retry-After: inf` from a judge's server ended in a 500 from the REST API. A wait that is
+  no finite number is now ignored, and one that the error message names is still read.
+- `POST /api/v1/jobs` with a row nested hundreds of levels deep answered 500. It answers 422.
+- A YAML dataset with a number of thousands of digits ended in a bare `ValueError`. It is a
+  dataset error now, which the CLI and the REST API report like any other.
+
 ## [2.9.1] - 2026-12-31
 
 ### Security

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -33,6 +34,9 @@ logger = logging.getLogger(__name__)
 #: Files of older jobs are deleted when a server starts, whatever became of the job.
 KEEP_DAYS = 30
 
+#: The name of a file that a server wrote for a job: the id that the queue gave it.
+_JOB_ID = re.compile(r"[0-9a-f]{32}")
+
 
 class StoredJob(BaseModel):
     """The content of a job's file."""
@@ -49,6 +53,15 @@ class StoredJob(BaseModel):
     payload: dict[str, Any] | None = None
     #: The ids of the judged rows in the order of the request, once the job has ended.
     row_ids: list[str] = Field(default_factory=list)
+
+
+def _created(stored: StoredJob) -> datetime | None:
+    """When a stored job was created, or None for a date that can't be compared with now."""
+    try:
+        created = datetime.fromisoformat(stored.info.created_at)
+    except ValueError:
+        return None
+    return created if created.tzinfo else None
 
 
 @dataclass(frozen=True)
@@ -119,10 +132,14 @@ class JobFolder:
     def delete(self, job_id: str) -> None:
         """Forget a job. A file that is being read (on Windows) goes when a server starts next."""
         for path in (self._file(job_id), self.checkpoint(job_id)):
-            try:
-                path.unlink(missing_ok=True)
-            except OSError as exc:
-                logger.warning("Can't delete %s yet (%s).", path, type(exc).__name__)
+            self._remove(path)
+
+    @staticmethod
+    def _remove(path: Path) -> None:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("Can't delete %s yet (%s).", path, type(exc).__name__)
 
     def load(self) -> list[StoredJob]:
         """The jobs of earlier servers, oldest first. Files that can't be read are left alone."""
@@ -132,12 +149,23 @@ class JobFolder:
             stored = self._read(path)
             if stored is None or stored.info.id != path.stem:
                 continue
-            if datetime.fromisoformat(stored.info.created_at) < oldest:
+            created = _created(stored)
+            if created is None:
+                logger.warning("Can't read the job in %s (its date).", path)
+                continue
+            if created < oldest:
                 self.delete(path.stem)
                 continue
             jobs.append(stored)
-        for path in self.path.glob("*.jsonl"):
-            if not self._file(path.stem).exists():
+        # What a server left behind without its job: a checkpoint, or the copy of a job that it
+        # was writing when it died, which still holds the texts to judge. Only files with the
+        # name of a job go, because the folder may hold somebody's other files.
+        for path in (*self.path.glob("*.jsonl"), *self.path.glob("*.tmp")):
+            if not _JOB_ID.fullmatch(path.stem):
+                continue
+            if path.suffix == ".tmp":
+                self._remove(path)
+            elif not self._file(path.stem).exists():
                 self.delete(path.stem)
         jobs.sort(key=lambda job: job.created_ns)
         if jobs:  # the jobs of this server come after them, even if the clock was set back

@@ -15,6 +15,7 @@ with warnings.catch_warnings():
     warnings.simplefilter("ignore")
     from fastapi.testclient import TestClient
 
+import httpx
 import uvicorn
 
 import llm_judge.config as config_module
@@ -29,7 +30,12 @@ from llm_judge.exceptions import ProviderError
 from llm_judge.experiments import ExperimentStore, StoreUnavailableError
 from llm_judge.judge import Judge
 from llm_judge.logging_config import configure_logging
-from llm_judge.providers import CallBudget, MockProvider, QuotaProvider
+from llm_judge.providers import (
+    CallBudget,
+    MockProvider,
+    OpenAICompatibleProvider,
+    QuotaProvider,
+)
 
 from .conftest import (
     AGENT_TRACE,
@@ -935,6 +941,73 @@ def test_a_job_with_a_blank_experiment_name_is_refused_before_judging(path, body
     assert response.status_code == 422
     assert "experiment" in json.dumps(response.json())
     assert client.app.state.llm_judge.jobs.list() == []  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    "path, body",
+    [
+        ("/api/v1/jobs", {"rows": [{"id": "1", **PAIR}]}),
+        ("/api/v1/benchmarks/safety/jobs", {}),
+    ],
+)
+@pytest.mark.parametrize("field", ["experiment", "run_name"])
+def test_a_job_with_a_very_long_name_is_refused(path, body, field, client):
+    """Names are kept for good and come back in every list of runs: 480 kB of name did too."""
+    kept = client.post(path, json={**body, "experiment": "e", field: "n" * 200})
+    assert kept.status_code == 202
+    assert _wait_for_job(client, kept.json()["id"])["status"] == "completed"
+    refused = client.post(path, json={**body, "experiment": "e", field: "n" * 201})
+    assert refused.status_code == 422 and field in json.dumps(refused.json())
+
+
+def test_a_job_with_a_row_nested_too_deeply_is_refused(client):
+    """Read in, but too deep to be written out again for the queue: that was a 500."""
+    row = json.dumps({"id": "deep", **PAIR}).replace('"deep"', "[" * 900 + "]" * 900)
+    raw = '{"rows": [' + row + "]}"
+    response = client.post(
+        "/api/v1/jobs", content=raw.encode(), headers={"Content-Type": "application/json"}
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] in ("invalid_request", "validation_error")
+    assert client.app.state.llm_judge.jobs.list() == []  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("wait", ["inf", "nan", "1e308", "-5"])
+def test_a_judge_server_that_asks_for_an_impossible_wait_is_a_clean_error(wait, monkeypatch):
+    """'Retry-After: inf' is a number to float(): the reply that passed it on was a 500."""
+    monkeypatch.setattr("llm_judge.judge._sleep", lambda seconds: None)
+    provider = OpenAICompatibleProvider(
+        "https://judge.example/v1",
+        "m",
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(429, text="slow down", headers={"Retry-After": wait})
+        ),
+    )
+    settings = _settings(provider="openai_compatible", openai_base_url="https://judge.example/v1")
+    client = _client(judge=Judge(provider=provider, settings=settings))
+    response = client.post(
+        "/api/v1/evaluate/pointwise", json={"task_description": "t", "output": "o"}
+    )
+    assert response.status_code in (429, 502, 503), response.text
+    assert response.json()["error"]["code"] != "internal_error"
+
+
+def test_validating_yaml_counts_as_an_evaluation(client):
+    """Reading it takes seconds where the other formats take milliseconds, and had no cap."""
+    pytest.importorskip("yaml")
+    yaml_body = {"content": "- {task_description: t, output: o}\n", "format": "yaml"}
+    csv_body = {"content": "task_description,output\nt,o\n", "format": "csv"}
+    slots = client.app.state.llm_judge.slots  # type: ignore[attr-defined]
+    acquired = [slots.acquire(blocking=False) for _ in range(4)]
+    try:
+        busy = client.post("/api/v1/datasets/validate", json=yaml_body)
+        assert busy.status_code == 503 and busy.json()["error"]["code"] == "server_busy"
+        assert client.post("/api/v1/datasets/validate", json=csv_body).status_code == 200
+    finally:
+        for ok in acquired:
+            if ok:
+                slots.release()
+    assert client.post("/api/v1/datasets/validate", json=yaml_body).json()["valid_rows"] == 1
 
 
 # --- serve command -----------------------------------------------------------------------------

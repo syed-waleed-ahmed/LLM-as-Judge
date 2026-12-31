@@ -32,7 +32,7 @@ from importlib.metadata import entry_points
 from ..config import Settings
 from ..diagnostics import related_models
 from ..exceptions import ConfigurationError
-from .base import LLMProvider
+from .base import LLMProvider, split_login
 
 logger = logging.getLogger(__name__)
 
@@ -224,10 +224,11 @@ def configuration_status(name: str, settings: Settings) -> tuple[bool, str]:
             return True, f"GROQ_API_KEY set; model {settings.groq_model}"
         return False, "set GROQ_API_KEY (free key: https://console.groq.com/keys)"
     if name == "ollama":
-        return True, f"{settings.ollama_base_url}, model {settings.ollama_model}"
+        return True, f"{split_login(settings.ollama_base_url)[0]}, model {settings.ollama_model}"
     if name == "openai_compatible":
         if settings.openai_base_url and settings.openai_model:
-            return True, f"{settings.openai_base_url}, model {settings.openai_model}"
+            shown = split_login(settings.openai_base_url)[0]
+            return True, f"{shown}, model {settings.openai_model}"
         return False, "set JUDGE_OPENAI_BASE_URL and JUDGE_OPENAI_MODEL"
     if name == "panel":
         return _panel_status(settings)

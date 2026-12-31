@@ -12,6 +12,7 @@ session-only storage); see docs/project/deployment.md.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import streamlit as st
@@ -23,7 +24,11 @@ reload_if_stale(ROOT)  # before anything below imports the package
 
 from dashboard.inputs import keep_inputs  # noqa: E402
 from dashboard.layout import render_accessible_styles, render_sidebar_status  # noqa: E402
-from dashboard.session import keep_judge_choices, package_version_mismatch  # noqa: E402
+from dashboard.session import (  # noqa: E402
+    app_settings,
+    keep_judge_choices,
+    package_version_mismatch,
+)
 from dashboard.text import plain  # noqa: E402
 from llm_judge.experiments import StoreUnavailableError  # noqa: E402
 
@@ -83,4 +88,15 @@ except StoreUnavailableError as exc:
         icon=":material/cloud_off:",
     )
     st.button("Try again", icon=":material/refresh:")
+except Exception:
+    # Streamlit shows an error with its traceback, which names the folders of the server.
+    # That is for the person who runs the app. The visitor of a demo gets a plain message,
+    # and the log gets the traceback.
+    if not app_settings().demo_mode:
+        raise
+    logging.getLogger("llm_judge.dashboard").exception("A page of the demo failed.")
+    st.error(
+        "This page ran into an error and can't show a result. Try again, or with other input.",
+        icon=":material/error:",
+    )
 render_sidebar_status()  # after the page, so quota counts are current

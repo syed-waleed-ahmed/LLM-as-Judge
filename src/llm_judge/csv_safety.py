@@ -8,9 +8,10 @@ prefixed with a single quote. Numbers are left untouched.
 
 A spreadsheet set to another separator starts a cell at every ``;`` or tab of
 the file, also inside a cell of ours, so one of these characters after a ``;``
-or a tab gets the quote too. A line break inside a cell is left as it is: the
-lines of a judge's feedback often start with ``-``. Such a cell is safe only
-where the file is read as the comma-separated one it is.
+or a tab gets the quote too, also when double quotes stand between them. A line
+break inside a cell is left as it is: the lines of a judge's feedback often
+start with ``-``. Such a cell is safe only where the file is read as the
+comma-separated one it is.
 """
 
 from __future__ import annotations
@@ -23,8 +24,10 @@ from pathlib import Path
 from typing import Any
 
 _TRIGGERS = ("=", "+", "-", "@", "\t", "\r")
-#: The place between ";" or a tab and a character that starts a formula.
-_BEHIND_A_SEPARATOR = re.compile(r"(?<=[;\t])(?=[=+\-@])")
+#: The place behind ";" or a tab where a formula would start. Quotes may stand before its first
+#: character: a file that is read with that separator has them doubled, which reads as an
+#: empty quoted text and then the formula.
+_BEHIND_A_SEPARATOR = re.compile(r"""(?<=[;\t])(?="*[=+\-@])""")
 
 
 def safe_cell(value: Any) -> Any:

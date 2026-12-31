@@ -57,6 +57,10 @@ def test_formula_like_text_is_neutralised(value):
         ("a\t@SUM(A1)", "a\t'@SUM(A1)"),
         ("a;-2+3;=1", "a;'-2+3;'=1"),
         ("=1;=2", "'=1;'=2"),
+        # Written to the file with its quotes doubled, which that spreadsheet reads as an
+        # empty quoted text and then the formula.
+        ('m;"=1+1;z', "m;'\"=1+1;z"),
+        ('m\t""@SUM(A1)', 'm\t\'""@SUM(A1)'),
     ],
 )
 def test_a_formula_behind_another_separator_is_neutralised(value, safe):
@@ -66,7 +70,10 @@ def test_a_formula_behind_another_separator_is_neutralised(value, safe):
 
 @pytest.mark.parametrize(
     "value",
-    ["plain text", "", -0.5, 3, None, True, "a; =1", "x;y", "a = b; c - d", "1,=2", "low-risk"],
+    [
+        *("plain text", "", -0.5, 3, None, True, "a; =1", "x;y", "a = b; c - d", "1,=2"),
+        *("low-risk", 'she said;"no"', 'a;"b=c"'),
+    ],
 )
 def test_other_values_are_untouched(value):
     assert safe_cell(value) == value

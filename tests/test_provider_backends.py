@@ -3,6 +3,7 @@ HTTP providers run against ``httpx.MockTransport``."""
 
 from __future__ import annotations
 
+import base64
 import json
 from types import SimpleNamespace
 
@@ -25,7 +26,7 @@ from llm_judge.providers import (
     provider_names,
     register_provider,
 )
-from llm_judge.providers.base import JudgeRequest
+from llm_judge.providers.base import JudgeRequest, split_login
 from llm_judge.providers.mock_provider import MOCK_NOTICE
 
 from .conftest import make_pointwise_payload
@@ -620,6 +621,73 @@ def test_provider_name_is_normalised():
 def test_api_keys_never_appear_in_settings_repr():
     settings = _settings(groq_api_key="gsk_secret", openai_api_key="sk_secret")
     assert "secret" not in repr(settings)
+
+
+#: A server behind HTTP Basic authentication. The password holds an encoded "@".
+LOGIN_URL = "https://judge:S3cret%40Pass@llm.internal.example:8443"
+BASIC = "Basic " + base64.b64encode(b"judge:S3cret@Pass").decode()
+
+
+def _no_login_in(*texts: str) -> bool:
+    return not any(part in text for text in texts for part in ("S3cret", "judge:", "%40"))
+
+
+@pytest.mark.parametrize("kind", ["ollama", "openai_compatible"])
+def test_a_login_in_the_base_url_is_sent_but_never_shown(kind):
+    """Errors and health lines name the URL, so every API client read the password in them."""
+    sent = []
+
+    def refuse(request):
+        sent.append((request.headers.get("authorization"), str(request.url)))
+        return httpx.Response(401, text="no")
+
+    transport = httpx.MockTransport(refuse)
+    if kind == "ollama":
+        provider = OllamaProvider("llama3.2", base_url=LOGIN_URL + "/", transport=transport)
+    else:
+        provider = OpenAICompatibleProvider(LOGIN_URL + "/v1/", "m", transport=transport)
+    health = provider.health()
+    with pytest.raises(ProviderError) as error:
+        provider.complete_json(MESSAGES)
+    assert len(sent) == 2 and all(login == BASIC for login, _ in sent)
+    assert provider.base_url == "https://llm.internal.example:8443" + (
+        "" if kind == "ollama" else "/v1"
+    )
+    assert not health.ok
+    assert _no_login_in(
+        provider.base_url, health.detail, str(error.value), *(url for _, url in sent)
+    )
+
+
+def test_a_login_in_the_base_url_stays_out_of_the_provider_list_and_the_settings():
+    settings = _settings(
+        ollama_base_url=LOGIN_URL,
+        openai_base_url=LOGIN_URL + "/v1",
+        openai_model="m",
+        embeddings_base_url=LOGIN_URL,
+    )
+    ollama, compatible = (
+        configuration_status(name, settings)[1] for name in ("ollama", "openai_compatible")
+    )
+    assert ollama == "https://llm.internal.example:8443, model llama3.2"
+    assert compatible == "https://llm.internal.example:8443/v1, model m"
+    assert _no_login_in(repr(settings))
+
+
+@pytest.mark.parametrize(
+    "url,shown,login",
+    [
+        ("http://localhost:11434", "http://localhost:11434", None),
+        ("https://llm.example/v1?a=b@c", "https://llm.example/v1?a=b@c", None),
+        ("localhost:11434", "localhost:11434", None),
+        ("https://user@llm.example/v1", "https://llm.example/v1", ("user", "")),
+        ("https://u:p%2Fw@[::1]:8443/v1", "https://[::1]:8443/v1", ("u", "p/w")),
+        ("https://u:p@w@llm.example", "https://llm.example", ("u", "p@w")),
+        ("http://[bad", "http://[bad", None),
+    ],
+)
+def test_split_login(url, shown, login):
+    assert split_login(url) == (shown, login)
 
 
 def test_judge_uses_the_configured_provider():

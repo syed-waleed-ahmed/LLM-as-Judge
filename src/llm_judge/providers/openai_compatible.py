@@ -27,6 +27,7 @@ from .base import (
     response_format,
     retry_after_seconds,
     shorten,
+    split_login,
 )
 
 logger = logging.getLogger(__name__)
@@ -64,7 +65,8 @@ class OpenAICompatibleProvider(SchemaProvider):
         headers = {"Content-Type": "application/json"}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
-        self.base_url = base_url.rstrip("/")
+        url, login = split_login(base_url)
+        self.base_url = url.rstrip("/")
         self.model = model
         self.usage = UsageTracker()
         self._temperature = temperature
@@ -73,7 +75,11 @@ class OpenAICompatibleProvider(SchemaProvider):
         self._max_tokens = max_tokens
         # httpx.Client is thread-safe, so one instance serves concurrent workers.
         self._client = httpx.Client(
-            base_url=self.base_url, headers=headers, timeout=timeout, transport=transport
+            base_url=self.base_url,
+            auth=login,
+            headers=headers,
+            timeout=timeout,
+            transport=transport,
         )
 
     def _send(self, request: JudgeRequest) -> JudgeReply:

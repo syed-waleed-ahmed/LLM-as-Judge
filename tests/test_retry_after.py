@@ -42,6 +42,11 @@ PAYLOAD = make_payload(make_entry("Helpfulness", 8, 4))
         (None, "Please try again in 1h12m3.5s.", 4323.5),
         (None, "Please try again in a while", None),
         ({"Retry-After": "not-a-number"}, "try again in 3s", 3.0),
+        # Numbers to float(), but no wait a program can keep or write into a reply.
+        ({"Retry-After": "inf"}, "", None),
+        ({"Retry-After": "-inf"}, "", None),
+        ({"Retry-After": "nan"}, "try again in 3s", 3.0),
+        ({"Retry-After": "-5"}, "", 0.0),
         ({}, "no hint here", None),
         (None, "", None),
     ],

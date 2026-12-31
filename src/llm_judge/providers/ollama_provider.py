@@ -30,6 +30,7 @@ from .base import (
     read_reply,
     retry_after_seconds,
     shorten,
+    split_login,
     token_count,
 )
 
@@ -70,7 +71,8 @@ class OllamaProvider(SchemaProvider):
         super().__init__(strict_json=strict_json)
         if not model:
             raise ConfigurationError("OllamaProvider needs a model name, e.g. 'llama3.2'.")
-        self.base_url = base_url.rstrip("/")
+        url, login = split_login(base_url)
+        self.base_url = url.rstrip("/")
         self.model = model
         self.usage = UsageTracker()
         self._options: dict[str, Any] = {"temperature": temperature}
@@ -81,7 +83,9 @@ class OllamaProvider(SchemaProvider):
         self._think: str | bool | None = reasoning_effort or None
         if reasoning_effort == "none":
             self._think = False
-        self._client = httpx.Client(base_url=self.base_url, timeout=timeout, transport=transport)
+        self._client = httpx.Client(
+            base_url=self.base_url, auth=login, timeout=timeout, transport=transport
+        )
 
     def _send(self, request: JudgeRequest) -> JudgeReply:
         body: dict[str, Any] = {

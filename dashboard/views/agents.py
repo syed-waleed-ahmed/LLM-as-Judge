@@ -11,9 +11,15 @@ from dashboard.inputs import kept
 from dashboard.judge_bar import judge_bar, run_button
 from dashboard.render import metric_row, render_pointwise
 from dashboard.results import ask, saved_result
-from dashboard.session import current_judge
+from dashboard.session import app_settings, current_judge
 from dashboard.text import plain
 from llm_judge.agents import AgentTrace
+
+settings = app_settings()
+#: A trace is JSON around its texts, so the demo gives it ten times the room of one text.
+max_chars = settings.demo_max_input_chars * 10 if settings.demo_mode else None
+#: Checks that the page draws; a trace can have more than a thousand.
+_SHOWN_CHECKS = 50
 
 EXAMPLE = {
     "task": "What is the weather in Paris right now? Answer in one sentence.",
@@ -58,12 +64,22 @@ if upload:
     except UnicodeDecodeError:
         default = ""
         st.error(f"Can't read {plain(upload.name)}: it's not valid UTF-8 text. Save it as UTF-8.")
+    if max_chars and len(default) > max_chars:
+        st.error(
+            f"{plain(upload.name)} has {len(default):,} characters; this demo takes a trace of "
+            f"up to {max_chars:,}."
+        )
+        default = ""
 # Keyed by the upload, so a new file replaces the text instead of being ignored
 # (a keyed widget keeps its old value when only ``value=`` changes).
 if upload:
-    text = st.text_area("Trace", value=default, height=360, key=f"ag:trace:{upload.file_id}")
+    text = st.text_area(
+        "Trace", value=default, height=360, key=f"ag:trace:{upload.file_id}", max_chars=max_chars
+    )
 else:
-    text = st.text_area("Trace", height=360, key=kept("ag:trace:example", default))
+    text = st.text_area(
+        "Trace", height=360, key=kept("ag:trace:example", default), max_chars=max_chars
+    )
 
 if run_button("Evaluate", key="ag:run"):
     try:
@@ -91,13 +107,15 @@ if result := saved_result("ag", text):
     if result.checks:
         st.markdown("#### Trajectory checks")
         st.caption("Deterministic checks of the trace; no LLM is involved.")
-        for check in result.checks:
+        for check in result.checks[:_SHOWN_CHECKS]:
             where = f"step {check.step}: " if check.step else ""
             message = f"{where}{plain(check.message)}"
             if check.severity == "error":
                 st.error(message, icon=":material/error:")
             else:
                 st.warning(message, icon=":material/warning:")
+        if len(result.checks) > _SHOWN_CHECKS:
+            st.caption(f"And {len(result.checks) - _SHOWN_CHECKS:,} more of the same kinds.")
     else:
         st.success("No trajectory problems found.", icon=":material/check_circle:")
     st.markdown("#### Judged grade")

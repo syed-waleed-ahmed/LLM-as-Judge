@@ -27,7 +27,7 @@ from ..exceptions import LLMJudgeError
 from ..logging_config import configure_logging
 from . import datasets, evaluations, experiments, service
 from .common import CliError, Commands
-from .output import make_console_safe
+from .output import for_a_terminal, make_console_safe
 
 # In the order in which --help lists them.
 _ADD_COMMANDS: tuple[Callable[[Commands], None], ...] = (
@@ -85,8 +85,13 @@ def main(argv: list[str] | None = None) -> int:
         args.log_level or os.environ.get("LOG_LEVEL", "INFO"), os.environ.get("LOG_FORMAT", "text")
     )
     handler: Callable[[argparse.Namespace], int] = args.handler
+    stdout, stderr = sys.stdout, sys.stderr
+    if not getattr(args, "terminal_as_is", False):
+        sys.stdout, sys.stderr = for_a_terminal(stdout), for_a_terminal(stderr)
     try:
         return handler(args)
     except (LLMJudgeError, CliError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    finally:
+        sys.stdout, sys.stderr = stdout, stderr

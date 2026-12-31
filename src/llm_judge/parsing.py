@@ -11,7 +11,7 @@ from pydantic import ValidationError as PydanticValidationError
 from .exceptions import ResponseParsingError, describe_problems
 from .models import JudgeResult
 
-_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+_FENCE_OPEN = re.compile(r"```(?:json)?\s*", re.IGNORECASE)
 
 # A reasoning tag, or the start of what may be a JSON object.
 _MARK_RE = re.compile(r"<(/?)think(?:ing)?>|\{", re.IGNORECASE)
@@ -28,8 +28,11 @@ _MAX_DECODE_ATTEMPTS = 200
 def _strip_code_fences(text: str) -> str:
     """Remove a surrounding ```json ... ``` fence if the model added one."""
     stripped = text.strip()
-    if stripped.startswith("```"):
-        stripped = _FENCE_RE.sub("", stripped).strip()
+    opening = _FENCE_OPEN.match(stripped)
+    if opening:
+        # The end by hand: a pattern for "spaces, then the fence" is tried again from every
+        # space of the reply, and a model that fills its reply with spaces is a known failure.
+        stripped = stripped[opening.end() :].removesuffix("```").strip()
     return stripped
 
 

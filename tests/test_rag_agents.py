@@ -338,3 +338,49 @@ def test_a_trace_without_steps_has_no_step_left_out():
     text = render_trace(trace, max_chars=4000)
     assert "(no steps)" in text and "step(s) omitted" not in text
     assert len(text) <= 4000 and text.endswith("Final answer: Done.")
+
+
+def test_what_the_checks_say_stays_near_the_size_of_the_trace():
+    """Every step repeated all missing arguments: a trace of 130 kB got 25 MB of messages."""
+    arguments = [f"a{n}" for n in range(100)]
+    steps = [{"type": "tool_call", "tool": "t"}] * 200
+    trace = _trace(tools=[{"name": "t", "required_args": arguments}], steps=steps)
+    _, checks = check_trace(trace)
+    missing = [check.message for check in checks if check.code == "missing_arguments"]
+    assert len(missing) == 200
+    assert missing[0] == (
+        "'t' is missing required argument(s) ['a0', 'a1', 'a2', 'a3', 'a4'] and 95 more."
+    )
+    assert sum(len(check.message) for check in checks) < 2 * len(trace.model_dump_json())
+
+
+def test_up_to_five_missing_arguments_are_all_named():
+    steps = [{"type": "tool_call", "tool": "t"}]
+    tools = [{"name": "t", "required_args": ["a", "b", "c", "d", "e"]}]
+    _, checks = check_trace(_trace(tools=tools, steps=steps))
+    assert checks[0].message == "'t' is missing required argument(s) ['a', 'b', 'c', 'd', 'e']."
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"tools": [{"name": "t", "required_args": ["a"] * 101}]},
+        {"tools": [{"name": "t", "required_args": ["a" * 201]}]},
+        {"tools": [{"name": "t" * 201}]},
+        {"tools": [{"name": f"t{n}"} for n in range(1001)]},
+        {"expected_tools": [f"t{n}" for n in range(1001)]},
+        {"expected_tools": ["t" * 201]},
+    ],
+    ids=["arguments", "argument name", "tool name", "tools", "expected tools", "expected name"],
+)
+def test_a_trace_has_limits_on_its_tools_and_their_names(change):
+    """The checks repeat these names, so 1 MB of expected tools became 100,000 checks."""
+    with pytest.raises(PydanticValidationError):
+        _trace(**change)
+
+
+def test_a_trace_at_its_limits_is_checked():
+    tools = [{"name": f"t{n}", "required_args": ["a" * 200] * 100} for n in range(1000)]
+    metrics, checks = check_trace(_trace(tools=tools, expected_tools=["t" * 200] * 1000))
+    assert metrics.expected_tool_recall == 0.0
+    assert [check.code for check in checks] == ["unknown_tool", "expected_tool_unused"]

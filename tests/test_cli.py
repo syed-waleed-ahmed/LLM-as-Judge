@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -12,7 +13,14 @@ import llm_judge.judge as judge_module
 import llm_judge.providers.registry as registry
 from llm_judge import __version__
 from llm_judge.cli import main
-from llm_judge.cli.output import json_text, make_console_safe, print_judgment
+from llm_judge.cli.common import CliError
+from llm_judge.cli.output import (
+    for_a_terminal,
+    json_text,
+    make_console_safe,
+    over_the_line,
+    print_judgment,
+)
 from llm_judge.config import Settings
 from llm_judge.criteria import resolve_criterion
 from llm_judge.models import Criterion, CriterionScore, EvaluationWarning, JudgeResult, Winner
@@ -458,3 +466,108 @@ def test_json_output_is_lossless_on_non_utf8_consoles(monkeypatch):
     assert r"a\u202fb" in escaped and "\u202f" not in escaped
     monkeypatch.setattr("sys.stdout", io.TextIOWrapper(io.BytesIO(), encoding="utf-8"))
     assert "a\u202fb" in json_text({"t": "a\u202fb"})
+
+
+# --- control characters on a terminal ---------------------------------------------
+
+ESC, BEL = "\x1b", "\x07"
+
+
+class _Terminal(io.StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+def _dataset_with_escape_sequences(tmp_path):
+    clear_screen, window_title = f"{ESC}[2J{ESC}[H", f"{ESC}]0;x{BEL}"
+    row = {"task_description": "t", "output": "o", "id": "r1" + clear_screen}
+    row["note" + window_title] = 1
+    path = tmp_path / "d.jsonl"
+    path.write_text(f"{json.dumps(row)}\n{json.dumps(row)}\n", encoding="utf-8")
+    return path
+
+
+def test_a_terminal_shows_the_control_characters_of_a_dataset_instead_of_obeying_them(
+    tmp_path, monkeypatch
+):
+    out, err = _Terminal(), _Terminal()
+    monkeypatch.setattr("sys.stdout", out)
+    monkeypatch.setattr("sys.stderr", err)
+    assert main(["datasets", "validate", str(_dataset_with_escape_sequences(tmp_path))]) == 1
+    shown = out.getvalue() + err.getvalue()
+    assert ESC not in shown and BEL not in shown
+    assert r"r1\x1b[2J\x1b[H" in shown and r"note\x1b]0;x\x07" in shown
+    assert sys.stdout is out and sys.stderr is err  # put back when the command ends
+
+
+def test_output_for_a_file_or_another_program_stays_as_it_is(tmp_path, capsys):
+    assert main(["datasets", "validate", str(_dataset_with_escape_sequences(tmp_path))]) == 1
+    captured = capsys.readouterr()
+    assert f"r1{ESC}[2J{ESC}[H" in captured.out + captured.err
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        ("a\x1b[2Jb", r"a\x1b[2Jb"),
+        ("bell\x07", r"bell\x07"),
+        ("over\rdrawn", r"over\rdrawn"),
+        ("\rfrom the start", r"\rfrom the start"),
+        ("back\x08space", r"back\x08space"),
+        ("del\x7f", r"del\x7f"),
+        ("one byte csi\x9b2J", r"one byte csi\x9b2J"),
+        ("line\u2028separator", r"line\u2028separator"),
+        ("two\nlines", "two\nlines"),
+        ("windows\r\nlines", "windows\r\nlines"),
+        ("a\ttab", "a\ttab"),
+        ("na\u00efve caf\u00e9 \u2713 \u65e5\u672c", "na\u00efve caf\u00e9 \u2713 \u65e5\u672c"),
+    ],
+)
+def test_what_a_terminal_shows(text, shown):
+    terminal = _Terminal()
+    print(text, end="", file=for_a_terminal(terminal))
+    assert terminal.getvalue() == shown
+
+
+def test_lines_written_together_are_spelled_out_too():
+    terminal = _Terminal()
+    for_a_terminal(terminal).writelines([f"a{ESC}[2J\n", "b\n"])
+    assert terminal.getvalue() == "a\\x1b[2J\nb\n"
+
+
+def test_only_a_terminal_gets_a_stand_in():
+    stream, closed = io.StringIO(), io.StringIO()
+    closed.close()
+    assert for_a_terminal(stream) is stream
+    assert for_a_terminal(closed) is closed
+    assert for_a_terminal(_Terminal()).encoding is None  # everything else is the terminal's
+
+
+def test_the_progress_line_is_still_drawn_over_the_last_one():
+    terminal, piped = _Terminal(), io.StringIO()
+    for stream in (for_a_terminal(terminal), piped):
+        over_the_line("  1/2 done", stream)
+        over_the_line("  2/2 done", stream)
+    assert terminal.getvalue() == piped.getvalue() == "\r  1/2 done\r  2/2 done"
+
+
+def test_an_error_on_a_terminal_is_spelled_out_and_the_web_server_keeps_its_colours(monkeypatch):
+    seen = {}
+
+    def serve(args):
+        seen["serve"] = sys.stdout
+        return 0
+
+    def version(args):
+        seen["version"] = sys.stdout
+        raise CliError(f"no such file: a{ESC}[2Jb")
+
+    monkeypatch.setattr("llm_judge.cli.service._serve", serve)
+    monkeypatch.setattr("llm_judge.cli.service._version", version)
+    out, err = _Terminal(), _Terminal()
+    monkeypatch.setattr("sys.stdout", out)
+    monkeypatch.setattr("sys.stderr", err)
+    assert main(["serve"]) == 0 and main(["version"]) == 2
+    assert seen["serve"] is out and seen["version"] is not out
+    assert err.getvalue() == "error: no such file: a\\x1b[2Jb\n"
+    assert sys.stdout is out and sys.stderr is err

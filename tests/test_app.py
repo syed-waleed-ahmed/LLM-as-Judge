@@ -664,6 +664,55 @@ def test_settings_health_check_and_reset(app, monkeypatch):
     assert app.slider(key="set:temperature").value == 0.0
 
 
+def test_the_demo_does_not_show_the_addresses_of_the_servers_judges(tmp_path, monkeypatch):
+    """Every visitor read the base URLs whole, with a login or an account id in them."""
+    address = "https://gateway.internal.example/accounts/0123456789abcdef/ai/v1"
+    monkeypatch.setenv("JUDGE_OLLAMA_BASE_URL", "http://ollama.internal.example:11434")
+    monkeypatch.setenv("JUDGE_OPENAI_BASE_URL", address)
+    monkeypatch.setenv("JUDGE_OPENAI_MODEL", "some-model")
+
+    def unreachable(settings, name=None):
+        raise RuntimeError(f"Could not reach {address}: refused")
+
+    monkeypatch.setattr(registry, "build_provider", unreachable)
+    at = _open(_demo_app(tmp_path, monkeypatch), "settings")
+    at.button(key="set:health").click().run()
+    assert not at.exception
+    tables = " ".join(frame.value.to_string() for frame in at.dataframe)
+    assert "model some-model" in tables and "Could not reach" in tables
+    assert "internal.example" not in tables and "0123456789abcdef" not in tables
+
+
+def test_outside_a_demo_the_settings_page_shows_the_addresses(app, monkeypatch):
+    monkeypatch.setenv("JUDGE_OLLAMA_BASE_URL", "http://ollama.internal.example:11434")
+    _open(app, "settings")
+    assert "ollama.internal.example" in " ".join(f.value.to_string() for f in app.dataframe)
+
+
+def _failing(*args, **kwargs):
+    raise RuntimeError(r"boom in D:\server\folder")
+
+
+def test_a_demo_page_that_fails_shows_no_traceback(tmp_path, monkeypatch, capsys):
+    """An unhandled error showed every visitor the traceback, with the server's folders."""
+    at = _demo_app(tmp_path, monkeypatch)
+    monkeypatch.setattr("dashboard.judge_bar.judge_bar", _failing)
+    _open(at, "rag")
+    assert not at.exception
+    assert [e.value for e in at.error if "error" in e.value] == [
+        "This page ran into an error and can't show a result. Try again, or with other input."
+    ]
+    assert "boom in D:" in capsys.readouterr().err  # the person who runs the demo reads it
+
+
+def test_outside_a_demo_a_page_that_fails_shows_its_traceback(app, monkeypatch):
+    monkeypatch.setattr("dashboard.judge_bar.judge_bar", _failing)
+    app.switch_page("dashboard/views/rag.py")
+    app.main.children.clear()
+    app.run()
+    assert [e.message for e in app.exception] == [r"boom in D:\server\folder"]
+
+
 def test_demo_settings_can_delete_the_session_runs(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("JUDGE_PROVIDER", "mock")
@@ -809,6 +858,40 @@ def test_agent_page_reads_a_trace_saved_with_a_byte_order_mark(app):
     app.button(key="ag:run").click().run()
     assert not app.exception and not app.error
     assert any(m.label == "Tool calls" for m in app.metric)
+
+
+def test_the_demo_limits_the_length_of_a_trace(tmp_path, monkeypatch):
+    """Every other text box of the demo had a limit; a trace of any length was evaluated."""
+    monkeypatch.setenv("JUDGE_DEMO_MAX_INPUT_CHARS", "200")
+    at = _open(_demo_app(tmp_path, monkeypatch), "agents")
+    assert at.text_area(key="ag:trace:example").proto.max_chars == 2000
+    # A browser keeps to the limit of the box. Streamlit cuts what another client sends.
+    at.session_state["ag:trace:example"] = json.dumps({"task": "t", "final_answer": "x" * 2000})
+    at.button(key="ag:run").click().run()
+    assert not at.exception
+    assert any("The trace is not valid" in e.value for e in at.error)
+    assert not any(m.label == "Tool calls" for m in at.metric)
+
+
+@uploads
+def test_the_demo_refuses_an_uploaded_trace_that_is_too_long(tmp_path, monkeypatch):
+    monkeypatch.setenv("JUDGE_DEMO_MAX_INPUT_CHARS", "200")
+    at = _open(_demo_app(tmp_path, monkeypatch), "agents")
+    trace = json.dumps({"task": "t", "final_answer": "x" * 2000}).encode()
+    at.file_uploader(key="ag:upload").set_value(("t.json", trace, "application/json")).run()
+    assert not at.exception
+    assert any("this demo takes a trace of up to 2,000" in e.value for e in at.error)
+
+
+def test_the_agent_page_draws_a_limited_number_of_checks(app):
+    """One box per check, drawn again at every rerun: 20,000 of them took the page 4 seconds."""
+    _open(app, "agents")
+    trace = {"task": "t", "final_answer": "x", "expected_tools": [f"t{n}" for n in range(120)]}
+    app.text_area(key="ag:trace:example").set_value(json.dumps(trace))
+    app.button(key="ag:run").click().run()
+    assert not app.exception
+    assert len(app.warning) == 50
+    assert any("And 70 more" in c.value for c in app.caption)
 
 
 def test_agent_page_names_the_field_that_is_wrong(app):

@@ -6,6 +6,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.9.1] - 2026-12-31
+
 ### Security
 
 - An error of the REST API could name a file or the database of the server. `GET
@@ -1468,7 +1470,8 @@ of scripts into an installable, tested, and documented framework.
 - Legacy flat modules (`config.py`, `judge.py`, `prompts.py`) superseded by the
   package.
 
-[Unreleased]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.9.0...HEAD
+[Unreleased]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.9.1...HEAD
+[2.9.1]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.9.0...v2.9.1
 [2.9.0]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.8.0...v2.9.0
 [2.8.0]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.7.0...v2.8.0
 [2.7.0]: https://github.com/syed-waleed-ahmed/LLM-as-Judge/compare/v2.6.4...v2.7.0

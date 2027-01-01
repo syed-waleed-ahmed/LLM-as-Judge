@@ -153,10 +153,14 @@ def test_a_changed_download_is_refused(tmp_path, monkeypatch):
     assert list(tmp_path.iterdir()) == []
 
 
+def _published(name: str) -> list[dict[str, str]]:
+    with (ROOT / "benchmarks/mtbench" / name).open(encoding="utf-8") as handle:
+        return list(csv.DictReader(handle))
+
+
 def test_the_published_figures_follow_from_the_published_verdicts():
     """The benchmarks page must not drift from benchmarks/mtbench/*.csv, or the other way round."""
-    with (ROOT / "benchmarks/mtbench/gpt-oss-120b.csv").open(encoding="utf-8") as handle:
-        rows = list(csv.DictReader(handle))
+    rows, groq = (_published(name) for name in ("gpt-oss-120b.csv", "gpt-oss-120b-groq.csv"))
     judged = [
         _result(
             row["id"],
@@ -168,7 +172,9 @@ def test_the_published_figures_follow_from_the_published_verdicts():
     ]
     judge = study.score_labels(judged, {r["id"]: r["judge"] for r in rows}, "judge")
     gpt4 = study.score_labels(judged, {r["id"]: r["gpt4"] for r in rows}, "gpt-4")
-    flips = sum(r["original_order"] != r["swapped_order"] for r in rows)
+    flips, groq_flips = (
+        sum(r["original_order"] != r["swapped_order"] for r in table) for table in (rows, groq)
+    )
 
     def cell(estimate) -> str:
         return f"{estimate.value:.1%} ({estimate.ci_low:.1%} to {estimate.ci_high:.1%})"
@@ -181,6 +187,31 @@ def test_the_published_figures_follow_from_the_published_verdicts():
     assert f"| Two people | {cell(ceiling.human)} |" in text
     assert f"{judge.items} pairs, {judge.votes} human votes" in text
     assert f"changed the verdict on {flips} of {len(rows)} pairs" in text
+
+    prose = " ".join(text.split())
+    traded = sum({r["original_order"], r["swapped_order"]} == {"A", "B"} for r in rows)
+    assert f"On {traded} of them A and B traded places" in prose
+    assert f"The judge called {sum(r['judge'] == 'tie' for r in rows)} ties" in prose
+    alone = [
+        vote == r[order]
+        for r in rows
+        for vote in r["human_votes"].split("|")
+        for order in ("original_order", "swapped_order")
+    ]
+    gain = judge.agreement.value - sum(alone) / len(alone)
+    assert f"added {gain * 100:.1f} points of agreement" in prose
+
+    # The pairs that Groq judged too.
+    here = {r["id"]: r for r in rows}
+    shared = [here[r["id"]] for r in groq]
+    same = sum(a["judge"] == b["judge"] for a, b in zip(shared, groq, strict=True))
+    assert f"same verdict on {same} of {len(groq)} pairs" in prose
+    shared_flips = sum(r["original_order"] != r["swapped_order"] for r in shared)
+    assert f"changed {groq_flips} verdict on Groq and {shared_flips} on Cloudflare" in prose
+    for table in (shared, groq):
+        hits = [vote == r["judge"] for r in table for vote in r["human_votes"].split("|")]
+        agreed = f"{sum(hits) / len(hits):.1%} of their {len(hits)} votes"
+        assert f"Each host agrees with {agreed}" in prose
 
 
 # --- explanation or score first ---------------------------------------------------------------

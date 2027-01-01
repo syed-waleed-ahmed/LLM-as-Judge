@@ -14,44 +14,51 @@ Every number below was measured, and each table states how to reproduce it.
 
 ## Agreement with people (MT-Bench)
 
-**This is a pilot on 30 pairs.** It shows that the judge does better than a coin
-flip when neither side calls a tie. The intervals are too wide to rank it
-against GPT-4 or against people.
+**On 200 pairs, the default judge model agrees with human votes about as often as
+two people agree with each other, and about as often as GPT-4 does.** The
+intervals reach 6 to 10 points to either side, so this doesn't rank the three.
 
 The [MT-Bench human judgments](https://huggingface.co/datasets/lmsys/mt_bench_human_judgments)
 ([Zheng et al., 2023](https://arxiv.org/abs/2306.05685), CC-BY-4.0) hold expert
 votes on pairs of answers from six models, and GPT-4's verdicts on the same
-pairs. A fixed random sample of the first turns was judged on 2026-12-23 with
-Groq `openai/gpt-oss-120b`, the Helpfulness criterion, prompt 2.1, temperature 0
-and tie margin 0.06. Those are the defaults, except that each pair was judged in
-both orders.
+pairs. A fixed random sample of the first turns was judged from 2026-12-29 to
+2027-01-01 with `openai/gpt-oss-120b`, the Helpfulness criterion, prompt 2.1,
+temperature 0 and tie margin 0.06. Those are the defaults, with two exceptions:
+each pair was judged in both orders, and the model ran on Cloudflare Workers AI
+instead of Groq.
 
-30 pairs, 57 human votes, with 95% intervals:
+200 pairs, 364 human votes, with 95% intervals:
 
 | Judge | Agrees with a human vote | Agrees when neither side said tie |
 |---|---|---|
-| `openai/gpt-oss-120b` | 71.9% (54.3% to 84.7%) | 81.6% (63.5% to 91.9%) |
-| GPT-4, published verdicts | 61.4% (43.8% to 76.5%) | 78.6% (59.0% to 90.3%) |
-| Always the most common label | 49.1% | |
-| Two people | 65.6% (40.7% to 84.1%) | |
+| `openai/gpt-oss-120b` | 66.2% (59.9% to 72.0%) | 86.0% (80.0% to 90.5%) |
+| GPT-4, published verdicts | 67.0% (60.8% to 72.8%) | 84.2% (77.9% to 88.9%) |
+| Always the most common label | 37.4% | |
+| Two people | 65.8% (56.2% to 74.3%) | |
 
-"Two people" is how often two voters agree with each other on the 15 pairs that
-have several votes. On those same pairs the judge agrees with a voter 72.9% of
-the time. A judge can beat that figure without being wiser than people: it only
-has to side with the majority.
+"Two people" is how often two voters agree with each other on the 102 pairs that
+have several votes. On those same pairs the judge agrees with a voter 65.5% of
+the time, and GPT-4 69.0%. A judge can beat that figure without being wiser than
+people: it only has to side with the majority.
 
 What else the run showed:
 
-- **Order.** Swapping the answers changed the verdict on 1 of 30 pairs (3.3%,
-  interval 0.6% to 17.0%), and the first answer won 51.7% of the time.
-  Judging both orders added 1.8 points of agreement (0.0 to 6.4) for twice the
-  calls. That is too little evidence to change the default, which judges once.
-- **Length.** The judge picked the longer answer in 65.3% of the votes where
-  both sides chose one, and people did in 63.3%. The difference, 2.0 points
-  (-15.6 to 18.4), shows no length bias, but it can't rule out a moderate one.
-- **Ties and split votes.** The judge called 1 tie, while people voted tie 8
-  times out of 57. Of its 16 disagreements with a vote, 15 involve a tie or a
+- **Order.** Swapping the answers changed the verdict on 39 of 200 pairs (19.5%,
+  interval 14.6% to 25.6%). On 20 of them A and B traded places, and on the other
+  19 one of the two orders gave a tie. The changes go both ways: the first answer
+  won 50.7% of the time (45.6% to 55.8%). Judging both orders added 0.4 points of
+  agreement (-2.8 to 3.6) for twice the calls, so the default judges once. Judge
+  both when a single close verdict matters: that shows whether it holds.
+- **Length.** The judge picked the longer answer in 70.9% of the votes where
+  both sides chose one, and people did in 68.7%. The difference, 2.2 points
+  (-3.8 to 8.4), shows no length bias, but it can't rule out a small one.
+- **Ties and split votes.** The judge called 42 ties, and people voted tie 97
+  times out of 364. Of its 123 disagreements with a vote, 118 involve a tie or a
   pair on which the voters themselves disagreed.
+- **Host.** Groq judged the first 30 of these pairs with the same settings on
+  2026-12-23. Each host agrees with 71.9% of their 57 votes, and both gave the
+  same verdict on 27 of 30 pairs. The order changed 1 verdict on Groq and 5 on
+  Cloudflare, which is too few to tell whether the hosts differ in that.
 
 For scale, these are fixed verdicts scored on all 906 usable first-turn pairs
 (1,680 votes):
@@ -76,17 +83,24 @@ Limits:
   that with `llm-judge validate` on your own labels.
 
 The verdicts behind the first table are in
-[benchmarks/mtbench/gpt-oss-120b.csv](../../benchmarks/mtbench/gpt-oss-120b.csv), and a
-test checks the table against them. To reproduce or extend the run (Groq's free
-plan allows 100 requests a day, enough for 50 pairs):
+[benchmarks/mtbench/gpt-oss-120b.csv](../../benchmarks/mtbench/gpt-oss-120b.csv), those of
+the 30 pairs on Groq in
+[gpt-oss-120b-groq.csv](../../benchmarks/mtbench/gpt-oss-120b-groq.csv), and a test checks
+this section against them. To reproduce or extend the run (200 pairs take 400
+requests, and Groq's free plan allows 100 a day):
 
 ```bash
 python scripts/mtbench_study.py prepare .llm_judge/mtbench
-llm-judge validate --input .llm_judge/mtbench/labelled.jsonl \
+llm-judge validate --input .llm_judge/mtbench/labelled.jsonl --limit 200 \
   --output .llm_judge/mtbench/results.jsonl --report .llm_judge/mtbench/report.md --max-calls 90
 # on later days, repeat the validate command with --resume
 python scripts/mtbench_study.py publish .llm_judge/mtbench --verdicts verdicts.csv
 ```
+
+For Cloudflare, set `JUDGE_PROVIDER=openai_compatible`, `JUDGE_OPENAI_BASE_URL` and
+`JUDGE_OPENAI_API_KEY` to your account's address and token,
+`JUDGE_OPENAI_MODEL=@cf/openai/gpt-oss-120b`, and `JUDGE_OPENAI_MAX_TOKENS=4096`.
+Without the last one the server cuts most replies off.
 
 ### Scores or explanations first
 

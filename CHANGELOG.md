@@ -6,6 +6,15 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The default judge model's agreement with people is now measured on 200 MT-Bench pairs (364
+  votes) instead of 30. It agrees with 66.2% of the votes (95% interval 59.9% to 72.0%), about as
+  often as two people agree with each other (65.8%) and as GPT-4 does (67.0%). The
+  [benchmarks](docs/project/benchmarks.md#agreement-with-people-mt-bench) have the details, and
+  `benchmarks/mtbench/` has every verdict. The 30 verdicts of the pilot on Groq are in
+  `gpt-oss-120b-groq.csv`.
+
 ## [2.10.1] - 2026-12-31
 
 ### Fixed

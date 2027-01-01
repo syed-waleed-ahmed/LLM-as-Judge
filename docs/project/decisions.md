@@ -77,8 +77,9 @@ found that reasoning first often hurts the scores.
 
 ### Judging both orders is optional
 
-It doubles the calls. In the MT-Bench pilot it raised agreement with people by
-1.8 points, with an interval from 0.0 to 6.4.
+It doubles the calls. On [200 MT-Bench pairs](benchmarks.md#agreement-with-people-mt-bench)
+it raised agreement with people by 0.4 points, with an interval from -2.8 to 3.6.
+What it does show is which verdicts depend on the order: about one in five did.
 
 - **So:** it is off by default, and one switch turns it on. The dashboard says how
   many calls each button takes.

@@ -18,9 +18,10 @@ What comes next, and the constraints that every change has to meet. The
 These are open and welcome contributions. Open an issue to discuss an approach
 before starting.
 
-- **A larger judge validation.** The MT-Bench pilot in the
-  [benchmarks](benchmarks.md) covers 30 of 906 pairs with one judge. The run is resumable, so anyone with a
-  free key (Groq, Cloudflare Workers AI) or a local model can extend it or add another judge.
+- **A second judge on human votes.** The MT-Bench study in the
+  [benchmarks](benchmarks.md) covers 200 of 906 pairs with one judge model. The run is
+  resumable, so anyone with a free key (Groq, Cloudflare Workers AI) or a local model can
+  add another judge or more pairs.
 - **More providers.** Further free or local backends, through the provider
   registry or the `llm_judge.providers` entry-point group.
 - **More benchmark samples.** Nine ship today. More small, synthetic, clearly

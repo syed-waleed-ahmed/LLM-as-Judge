@@ -672,10 +672,11 @@ once more on that page, or set `JUDGE_STORE_INPUTS=true` before the run.
 
 #### The default judge
 
-The default judge has been measured on public MT-Bench votes. In a
-30-pair pilot it agreed with 72% of the human votes (95% interval 54% to 85%),
-and with 82% of those where neither side said tie (64% to 92%). See
-the [benchmarks](docs/project/benchmarks.md#agreement-with-people-mt-bench)
+The default judge model has been measured on public MT-Bench votes. On 200
+pairs it agreed with 66% of the human votes (95% interval 60% to 72%), about as
+often as two people agree with each other (66%), and with 86% of those where
+neither side said tie (80% to 90%). See the
+[benchmarks](docs/project/benchmarks.md#agreement-with-people-mt-bench)
 for the method, the comparison with GPT-4 and the limits.
 
 ### Judge reliability

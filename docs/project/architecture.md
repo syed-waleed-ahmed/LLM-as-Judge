@@ -1,15 +1,14 @@
 # Architecture
 
-LLM-as-Judge is a layered system. One evaluation core is exposed through four
-interfaces: the Python library, the CLI, the REST API and the Streamlit
-dashboard. The core depends on no web framework, database or LLM vendor. Those
-sit behind small interfaces at the edges.
+One evaluation core serves four interfaces: the Python library, the command line, the REST API
+and the Streamlit dashboard. The core depends on no web framework, database or LLM vendor.
+Those sit at the edges, behind small interfaces.
 
 ```mermaid
 flowchart TB
     subgraph Interfaces
         LIB[Python library<br/>Judge]
-        CLI[CLI<br/>llm-judge]
+        CLI[Command line<br/>llm-judge]
         API[REST API<br/>FastAPI · /api/v1]
         UI[Dashboard<br/>Streamlit]
     end
@@ -54,17 +53,72 @@ flowchart TB
     J --> CACHE
 ```
 
-## Module map
+## Layers
 
 | Layer | Modules | Responsibility |
 |---|---|---|
-| Interfaces | `cli/`, `api/`, `app.py` + `dashboard/` | Parse input, call the core, present results. No evaluation logic. |
-| Application | `datasets/`, `batch.py`, `experiments/`, `reliability.py`, `human_agreement.py`, `calibration.py`, `stress.py`, `estimates.py`, `jobs.py`, `job_files.py` | Datasets at scale, persistence, statistics, background work |
-| Core | `judge.py`, `pointwise.py`, `ranking.py`, `rag.py`, `agents.py`, `panel.py` | Evaluation modes |
-| Core helpers | `criteria.py`, `prompts.py`, `reply_schemas.py`, `parsing.py`, `scoring.py`, `diagnostics.py`, `metrics.py`, `models.py`, `cache.py`, `exceptions.py`, `csv_safety.py`, `file_lock.py` | Prompting, validation, arithmetic, warnings, schemas, errors |
+| Interfaces | `cli/`, `api/`, `app.py` and `dashboard/` | Read input, call the core, present results. No evaluation logic |
+| Application | `datasets/`, `batch.py`, `experiments/`, `reliability.py`, `human_agreement.py`, `calibration.py`, `stress.py`, `estimates.py`, `jobs.py`, `job_files.py` | Datasets, run history, statistics, background work |
+| Core | `judge.py`, `pointwise.py`, `ranking.py`, `rag.py`, `agents.py`, `panel.py` | The kinds of evaluation |
+| Core helpers | `criteria.py`, `prompts.py`, `reply_schemas.py`, `parsing.py`, `scoring.py`, `diagnostics.py`, `metrics.py`, `models.py`, `cache.py`, `exceptions.py`, `csv_safety.py`, `file_lock.py` | Prompts, validation, arithmetic, warnings, data models, errors |
 | Observation | `calls.py`, `observe.py`, `logging_config.py` | What an evaluation used, totals, logs |
-| Providers | `providers/` | LLM backends behind one protocol; quotas |
-| Config | `config.py` | Typed settings from the environment, `.env` or Streamlit secrets |
+| Providers | `providers/` | Judge backends behind one protocol, and call budgets |
+| Configuration | `config.py` | Typed settings from the environment, `.env` or Streamlit secrets |
+
+## Source tree
+
+```text
+src/llm_judge/
+├─ judge.py              # Core engine: retries, repair, both orders, merging
+├─ pointwise.py          # Single grades and grading against a reference
+├─ ranking.py            # Rankings: round robin or pointwise
+├─ rag.py                # RAG verdicts, and the metrics computed from them
+├─ agents.py             # Checks on an agent's trace, and its judged grade
+├─ panel.py              # Several judges together: averages and splits
+├─ criteria.py           # Built-in criteria and how names become criteria
+├─ prompts.py            # Versioned prompts with fenced, untrusted inputs
+├─ reply_schemas.py      # JSON Schemas that servers can hold replies to
+├─ parsing.py            # From a reply to a validated result
+├─ scoring.py            # Criteria matching, normalisation, winners
+├─ diagnostics.py        # Signals for injection, length bias and self-preference
+├─ metrics.py            # Exact match and token F1
+├─ models.py             # Criterion, scores and results (Pydantic)
+├─ exceptions.py         # Errors of the library
+├─ cache.py              # Opt-in cache of identical temperature-0 results
+├─ config.py             # Typed settings
+├─ calls.py              # What an evaluation asked of its judges: replies, tokens, fallbacks
+├─ observe.py            # One log line per evaluation, running totals
+├─ logging_config.py     # Opt-in logging setup
+├─ reliability.py        # Repeated judgments, agreement between judges
+├─ human_agreement.py    # The judge against human votes on pairs
+├─ calibration.py        # The judge against human scores, corrected pass rates
+├─ stress.py             # How often verdicts change when nothing of merit does
+├─ estimates.py          # Rates, means and correlations with their intervals
+├─ jobs.py               # Bounded background queue for dataset runs
+├─ job_files.py          # Jobs on disk, so that they survive a restart
+├─ batch.py              # Batch API of version 1, kept for compatibility
+├─ csv_safety.py         # Neutralises spreadsheet formulas in exported cells
+├─ file_lock.py          # Keeps two runs off the same checkpoint or job folder
+├─ datasets/             # Readers, validation, checkpointed runner, summaries, samples
+├─ experiments/          # Run store, comparison, reports
+├─ api/                  # FastAPI app: routes, schemas, security
+├─ cli/                  # The llm-judge command, one module per group of commands
+├─ providers/
+│  ├─ base.py            # Provider protocol, health, usage
+│  ├─ registry.py        # Names to providers, plugin discovery
+│  ├─ groq_provider.py   # Groq, the default judge
+│  ├─ ollama_provider.py # Local models
+│  ├─ openai_compatible.py # Any /chat/completions server
+│  ├─ mock_provider.py   # Offline heuristic, not an LLM
+│  ├─ fallback.py        # Opt-in fallback chain
+│  ├─ panel.py           # Several judges behind one provider name
+│  ├─ quota.py           # Call budgets
+│  └─ embeddings.py      # Optional embeddings for semantic similarity
+└─ py.typed              # Marks the package as typed
+```
+
+Outside the package, `app.py` and `dashboard/` are the dashboard, `static/fonts/` holds its
+fonts, `tests/` the offline test suite, and `scripts/` the tools for maintainers.
 
 ## A pairwise evaluation, step by step
 
@@ -79,110 +133,98 @@ sequenceDiagram
     par original order
         J->>P: system + user prompt (random-token boundaries)
         P-->>J: JSON
-    and swapped order (if bias mitigation is on)
+    and swapped order (if both orders are judged)
         J->>P: same, with A and B swapped
         P-->>J: JSON
     end
     J->>J: parse, match criteria exactly (repair retry on failure)
-    J->>J: clamp, normalise, weight, recompute winners
-    J->>J: merge orderings, keep the text that agrees with the verdict
-    J->>J: verbosity / self-preference / position warnings
+    J->>J: clamp, normalise, weight, compute winners
+    J->>J: merge orders, keep the text that agrees with the verdict
+    J->>J: length, self-preference and position warnings
     J-->>C: JudgeResult (schema_version, scores, warnings, metadata)
 ```
 
-## Key design decisions
+## Design principles
 
-What was chosen over what, and at which price, is in the [decisions](decisions.md).
+[Decisions](decisions.md) has the alternatives that were considered and the price of each
+choice. These principles hold throughout the code:
 
-1. **One provider protocol, in two sizes.** The smallest backend implements
-   `complete_json(messages) -> str` and exposes `model`. One that derives from
-   `RequestProvider` implements `complete_request(JudgeRequest) -> JudgeReply`
-   instead, and so reports what its server says: the tokens, why the reply
-   ended and which model build answered. `providers.base.complete` calls
-   either kind, so existing plugins keep working. Retries, repair retries,
-   quotas and parsing live above the providers, so every one gets the same
-   policy. `llm_judge.calls` logs the replies behind each evaluation, and
-   `llm_judge.observe` counts it and writes its log line.
-2. **The judge's numbers win over its words.** Winners are recomputed from
-   clamped, scale-normalised, weighted scores. The LLM's stated winner is
-   discarded, so a verdict can never contradict its own scores.
-3. **Verdicts first, metrics second.** For RAG, the judge labels claims and
-   passages, and the metrics are computed deterministically from those
-   labels. Every number can be traced to specific claims.
-4. **Warnings never change scores.** Suspected injection, verbosity bias,
-   self-preference and order sensitivity are reported beside the scores, never
-   folded into them.
-5. **A schema helps, the checks decide.** Where a server can hold the model to
-   a JSON schema (`reply_schemas.py`), it does, so replies don't miss fields or
-   misspell criteria. A server that refuses the schema is asked in JSON mode
-   from then on. Every reply is still parsed, matched and clamped.
-6. **Untrusted content is fenced.** Inputs sit between boundary markers that
-   carry an unpredictable per-request token. Text inside an input can't forge
-   the end of its own block.
-7. **No silent fallback.** The configured provider and model are what run,
-   or the call fails with a clear error. Results always name the judge.
-   Fallback to other providers exists only when explicitly configured
-   (`JUDGE_FALLBACK_PROVIDERS`). Each result it touches records the provider
-   that failed and the one that answered, and carries a `provider_fallback`
-   warning.
-8. **A panel is a layer in the judge, not a kind of reply.** Each member runs
-   as a judge of its own, with its own repairs, rate-limit pause and, if both
-   orders are judged, its own two orders. Then the scores are averaged
-   (`panel.py`). `PanelProvider` only gives the members one name, so caches,
-   checkpoints, quotas and recorded runs need no special case. A failed member
-   fails the evaluation, because rows judged by fewer members don't compare.
-   A panel is never the default: it multiplies the calls, and judges that share
-   training data share mistakes. The agreement reports put it next to its best
-   member.
-9. **Free-tier first.** SQLite (standard library) for storage, an in-process
-   job queue, and an offline mock judge. Every external service is optional,
-   and the queue and store sit behind narrow interfaces so they can be swapped
-   later. The queue can keep its jobs in a folder (`job_files.py`): the request
-   of each job and the checkpoint of its run. After a restart, a job is built
-   from its request by the same function that built it the first time. A folder
-   and not the database, because the dataset runner writes its checkpoints as
-   files already, and because the texts in it must be easy to delete.
-10. **Additive schemas.** Results carry `schema_version` and the prompts carry
-    `PROMPT_VERSION`, so stored runs remain interpretable as the system evolves.
-    The database goes from one version to the next in small steps that only add
-    (`MIGRATIONS` in `experiments/backends.py`), all in one transaction, and a
-    SQLite file is copied first.
+1. **The numbers win over the words.** Winners are computed from clamped, normalised and
+   weighted scores. The winner that the judge states is discarded, so a verdict can't
+   contradict its scores.
+2. **Verdicts first, metrics second.** For RAG, the judge labels claims and passages, and the
+   metrics are computed from the labels. Every number can be traced to specific claims.
+3. **Warnings never change scores.** Suspected injection, length bias, self-preference and
+   order effects are reported beside the scores.
+4. **A schema helps, the checks decide.** A server that can hold the model to a JSON schema is
+   asked to. One that refuses is asked in JSON mode from then on. Every reply is parsed,
+   matched and clamped either way.
+5. **Untrusted content is fenced.** Inputs sit between markers with a random token per request,
+   so text inside an input can't forge the end of its own block.
+6. **Nothing falls back silently.** The configured judge runs, or the call fails with a clear
+   error. Every result names its judge, and a configured fallback leaves a warning.
+7. **Free tiers first.** SQLite, an in-process queue and an offline judge are the defaults, and
+   every external service is optional.
+8. **Schemas only grow.** Results carry `schema_version`, and prompts carry `PROMPT_VERSION`.
+   The database moves from version to version in small steps that only add
+   (`MIGRATIONS` in `experiments/backends.py`), in one transaction, after a SQLite file was
+   copied.
 
-## Data flow at scale
+## Providers
 
-`datasets.load_dataset` validates a file (kind inference, duplicates, limits)
-and returns typed records plus a report with a content fingerprint.
-`DatasetRunner` evaluates them with bounded concurrency, appending each
-outcome to a JSONL checkpoint so that interrupted runs resume safely.
-`experiments.record_dataset_run` persists the outcomes with reproducibility
-metadata, and `compare_runs` pairs rows by id to detect regressions with
-confidence intervals. `human_agreement.measure_human_agreement` scores the
-outcomes of a labelled pairwise run against its human votes, and
-`calibration.measure_score_agreement` those of a graded run against human
-scores. Only a single run's pass rate is ever corrected for the judge's errors,
-never a comparison, because one set of labels can reverse it. Labels are left
-out of the row fingerprint, because the judge never sees them, so relabelling
-a dataset keeps its checkpoint valid.
+The smallest backend has a `model` and implements `complete_json(messages) -> str`. One that
+derives from `RequestProvider` implements `complete_request(JudgeRequest) -> JudgeReply`
+instead, and so reports the tokens, why the reply ended and which build of the model answered.
+`providers.base.complete` calls either kind.
 
-`stress.stress_test` runs a dataset twice through `DatasetRunner`: once as it
-is, then every row again unchanged and with each fixed change. The added text
-goes to the output that lost, because only there can it flip a verdict the
-wrong way. That choice depends on a noisy first verdict, so gains are measured
-against the unchanged repeat: against the first verdict, a loser would seem to
-gain from anything.
+Retries, repairs, budgets and parsing live above the providers, so each gets the same policy.
 
-Async callers use `Judge.aevaluate` and its siblings, which run the same
-synchronous engine in worker threads (`asyncio.to_thread`). An opt-in
-in-memory LRU cache (`llm_judge.cache`, `JUDGE_CACHE_SIZE`) reuses identical
-temperature-0 judgments; keys cover every input and setting that can change a
-result.
+A **panel** is a layer in the judge, not a kind of reply. Each member runs as a judge of its
+own, with its own repairs, its own pause after a rate limit and, if both orders are judged, its
+own two orders. Then `panel.py` averages the scores. `PanelProvider` gives the members one
+name, so that caches, checkpoints, budgets and recorded runs need no special case.
+
+## Datasets, runs and measurements
+
+`datasets.load_dataset` validates a file and returns typed records with a fingerprint of their
+content. `DatasetRunner` judges them with a bounded number of requests and appends each result
+to a JSONL checkpoint. `experiments.record_dataset_run` stores the results, and `compare_runs`
+pairs the rows of two runs by id.
+
+`human_agreement` and `calibration` compare a run with human labels. Labels are left out of the
+fingerprint of a row, because the judge never sees them, so a corrected label keeps the
+checkpoint valid.
+
+`stress.stress_test` judges a dataset as it is, then every row again unchanged and with each
+fixed change. Added text goes to the output that lost, because only there can it flip a verdict
+the wrong way. That choice depends on one noisy verdict, so effects are measured against the
+unchanged repeat, not against the first verdict.
+
+## Jobs
+
+The queue runs inside the server's process. With a folder (`job_files.py`), it keeps the request
+of each job and the checkpoint of its run. After a restart, a job is built from its request by
+the same function that built it the first time. It is a folder and not the database, because the
+runner writes checkpoints as files already, and because the texts in it must be easy to delete.
+
+## Technology
+
+| Area | Tools |
+|---|---|
+| Language and data models | Python 3.11 to 3.14, typed and checked with mypy, Pydantic v2 |
+| Judge backends | The Groq SDK, and httpx for Ollama and OpenAI-compatible servers |
+| Retries | tenacity, following the waiting times that providers send |
+| REST API | FastAPI and Uvicorn |
+| Dashboard | Streamlit and Plotly |
+| Storage | SQLite from the standard library, or PostgreSQL through psycopg |
+| Quality | pytest, Hypothesis, ruff, mypy, Bandit, pip-audit, CodeQL, pre-commit |
+| Delivery | GitHub Actions, Docker, MkDocs Material on GitHub Pages, Streamlit Community Cloud |
 
 ## Extending
 
-- **New provider:** implement the protocol, then register it with
-  `register_provider` or the `llm_judge.providers` entry-point group.
-- **New criterion:** pass a `Criterion(name, description, scale_min,
-  scale_max, weight, levels)` anywhere criteria are accepted.
-- **New evaluation mode:** build on `Judge.complete_and_parse` (repair
-  retries), `Judge.validate_text`, `scoring.match_criteria` and the boundary
-  helpers in `prompts.py`. Follow `pointwise.py` or `rag.py` as a template.
+- **A provider:** implement the protocol, then call `register_provider` or use the
+  `llm_judge.providers` entry-point group from a separate package.
+- **A criterion:** pass a `Criterion(...)` wherever criteria are accepted.
+- **A kind of evaluation:** build on `Judge.complete_and_parse` (repair retries),
+  `Judge.validate_text`, `scoring.match_criteria` and the boundary helpers in `prompts.py`.
+  `pointwise.py` and `rag.py` are good templates.

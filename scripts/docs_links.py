@@ -1,9 +1,9 @@
 """MkDocs hook: make repository-relative links work on the documentation site.
 
-Docs pages include repository files (README sections, CHANGELOG.md, ...) or link to
-them, so some links are relative to the repository, such as ``SECURITY.md`` or
-``../../.env.example``. Those would 404 on the site. This hook rewrites each one in the
-rendered HTML:
+Docs pages show files from the repository's root (CHANGELOG.md, SECURITY.md, ...) or link
+to files outside ``docs/``, so some links are relative to the repository, such as
+``SECURITY.md`` or ``../../.env.example``. Those would 404 on the site. This hook rewrites
+each one in the rendered HTML:
 
 - a file that a docs page renders, or a page under ``docs/``, links to that page;
 - any other repository file links to it on GitHub.

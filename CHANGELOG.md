@@ -14,6 +14,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   [benchmarks](docs/project/benchmarks.md#agreement-with-people-mt-bench) have the details, and
   `benchmarks/mtbench/` has every verdict. The 30 verdicts of the pilot on Groq are in
   `gpt-oss-120b-groq.csv`.
+- The documentation is rewritten. The README is a short introduction, and the details are in guides
+  under `docs/`, which read the same on GitHub and on the
+  [documentation site](https://syed-waleed-ahmed.github.io/LLM-as-Judge/). New guides cover
+  evaluations, validating the judge, the dashboard and the REST API, and the deployment page covers
+  Docker. Tests check that every setting is documented with its default and that links between the
+  documents work.
 
 ## [2.10.1] - 2026-12-31
 

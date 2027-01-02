@@ -55,7 +55,7 @@ has tests.
 |---|---|---|
 | A public demo that uses up the quota | Call budgets per session and day, counted at the provider with every retry, and caps on inputs, rows, candidates and uploads. | `providers/quota.py`, `dashboard/session.py` |
 | An overloaded or open REST API | Authentication and rate limiting run before the body is parsed. Keys are compared in constant time, and failed attempts are rate limited too. A client is its *authenticated* key or its address, never an unverified header. `X-Forwarded-For` counts only from a proxy named in `JUDGE_API_TRUSTED_PROXIES`. Admin routes are off without `JUDGE_API_ADMIN_KEY`. There are limits on body size, also for chunked bodies, on concurrent work, and on the job queue. | `api/security.py`, `api/app.py`, `cli/service.py`, `jobs.py` |
-| Vulnerable dependencies | `pip-audit` runs on every push and every week, over every optional group that the Docker image installs. It fails on any advisory except those accepted below. | `.github/workflows/ci.yml` |
+| Vulnerable dependencies | `pip-audit` runs on every pull request, on every push to `main` and every week, over every optional group that the Docker image installs. It fails on any advisory except those accepted below. | `.github/workflows/ci.yml` |
 
 ### Who can see what
 

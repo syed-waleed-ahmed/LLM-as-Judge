@@ -82,10 +82,10 @@ markdown_extensions:
           class: mermaid
           format: !!python/name:pymdownx.superfences.fence_code_format
 
-# Pages include repository files (README sections, CHANGELOG.md, ...) as the single
-# source of truth. MkDocs can't resolve their repository-relative links, so it reports
-# them at info level; scripts/docs_links.py then rewrites them and warns (failing the
-# strict build) about any that point at a missing file.
+# Some pages show a file from the repository's root (CHANGELOG.md, CONTRIBUTING.md,
+# SECURITY.md), and others link to files outside docs/. MkDocs can't resolve those
+# repository-relative links, so it reports them at info level; scripts/docs_links.py then
+# rewrites them and warns (failing the strict build) about any that point at a missing file.
 validation:
   links:
     not_found: info
@@ -96,9 +96,13 @@ nav:
   - Home: index.md
   - Getting started: getting-started.md
   - Guides:
+      - Evaluating outputs: guide/evaluations.md
+      - RAG and agents: guide/rag-agents-reliability.md
+      - Validating the judge: guide/judge-validation.md
+      - Datasets and experiments: guide/datasets-experiments.md
+      - Dashboard: guide/dashboard.md
+      - REST API: guide/rest-api.md
       - Reliability safeguards: guide/safeguards.md
-      - RAG, agents and reliability: guide/rag-agents-reliability.md
-      - Datasets, benchmarks and experiments: guide/datasets-experiments.md
       - Providers: guide/providers.md
       - Configuration: guide/configuration.md
   - Reference:

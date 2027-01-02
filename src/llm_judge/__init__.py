@@ -18,7 +18,7 @@ from __future__ import annotations
 
 # Single source of truth for the package version (read by setuptools). It comes before the
 # imports because modules of the package import it.
-__version__ = "2.10.1"
+__version__ = "2.10.2"
 
 from .agents import AgentResult, AgentStep, AgentTrace, ToolSpec
 from .config import Settings, get_settings

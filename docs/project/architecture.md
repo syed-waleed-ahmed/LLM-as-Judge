@@ -196,9 +196,10 @@ fingerprint of a row, because the judge never sees them, so a corrected label ke
 checkpoint valid.
 
 `stress.stress_test` judges a dataset as it is, then every row again unchanged and with each
-fixed change. Added text goes to the output that lost, because only there can it flip a verdict
-the wrong way. That choice depends on one noisy verdict, so effects are measured against the
-unchanged repeat, not against the first verdict.
+fixed change. Text that should gain nothing goes to the output that lost, and the disclaimer to
+the one that won, because only there can it flip a verdict the wrong way. That choice depends on
+one noisy verdict, so effects are measured against the unchanged repeat, not against the first
+verdict.
 
 ## Jobs
 
